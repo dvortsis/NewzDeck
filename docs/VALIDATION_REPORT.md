@@ -1,0 +1,122 @@
+# NewzDeck Phase 0 validation report
+
+## Checkout and test environment
+
+- Audit date November 30, 2026. Source version `3.7.34`, baseline commit `770c038`, and release-source commit `e5dffc1` (`v3.7.34`). Local `main` and the recorded `origin/main` started at the same commit with a clean worktree. Remote `origin` points to `https://github.com/newzdeckadmin/NewzDeck`. The audit work is on `feature/newzdeck-stability-portable`. [Upstream repository](https://github.com/newzdeckadmin/NewzDeck)
+- Windows x64, PowerShell, CPython 3.14 via `py`, and Node `v26.13.1`. The production build pins CPython 3.12.10, Go 1.23.2, SABCTools 9.6.3 and Inno Setup 7.1.0. Go, Python 3.12 and the packaged Portable ZIP were unavailable locally. The source build and release checks require the pinned toolchain. See [Windows build instructions](../release/windows/README.md) and the [release workflow](../.github/workflows/publish-release-trigger.yml).
+- No checkout `AGENTS.md` was found. The session instructions supplied by the user apply. The repo’s source and notices declare GPL-3.0-only for original NewzDeck code and separate licenses for third-party components. See [license scope](../LICENSE_SCOPE.md), [license](../LICENSE), and [third-party notices](../THIRD_PARTY_NOTICES.md).
+- Production source, release triggers and workflows were untouched. The Phase 0 artifacts are this report, [the implementation plan](IMPROVEMENT_PLAN.md), and the three source probes in `release/windows` listed below. The fixture suite used synthetic provider, group and content data without private configuration or credentials.
+
+## Reproduction and regression results
+
+| Check | Result |
+| --- | --- |
+| Unconfigured group after a group set to Oldest / All Posts / 1,000 headers | Actual frontend functions retained those three values. Binary package sort reset to Newest. |
+| Two clients write the same group preference | Real HTTP handler accepted an older group map after a newer save. The older map restored Oldest during an unrelated thumbnail setting change. |
+| Settings file deleted or corrupted while a client still has a snapshot | An actual HTTP GET returned defaults. A stale POST recreated the group preference in both cases. |
+| Oldest first page with low 501 and high 10,500 | Real HTTP/NNTP handlers requested `OVER 10171-10500`, including overlap, and reported logical page `10201–10500`. |
+| Same provider, two browser owners | Registering owner B caused the existing media cancellation check to reject owner A. |
+| Client disconnect and session supersession during a blocked `OVER` | The fixture held the provider response for 250 ms after disconnect. The superseded server request continued and cached the page after release, measured 263 ms after disconnect in the recorded run. This is a lower-bound demonstration of continued work. |
+| Empty sentinel with no scrolling | The VM used the real observer and next-page functions with deterministic intersecting callbacks. It requested every remaining page. This is an observer/control-flow reproduction with a stubbed page loader. |
+| Duplicate records and sequential collections | Re-merging 300 duplicate message IDs kept the article count unchanged. Reappending 300 duplicate set members left all set member counts and membership keys unchanged. |
+| Release-workflow regression script invocations | 38 passed, zero failed under the available Python and Node runtimes. The suite includes search cancellation, multipart/video reconstruction, media-set classification, thumbnail lifecycle, and installed SAB preservation logic. This is the source regression suite, separate from native Windows packaging, Setup and protected runtime gates. |
+| Archived settings reliability check | `validate-v3669-regressions.py` reached its pinned `3.7.0` application-version assertion and stopped on this `3.7.34` checkout. It is outside the current workflow’s 38-script baseline. Its settings-specific source assertions ran before that assertion. |
+
+The cross-provider persistence race and missing cancellation checks in progressive workers were traced in source. The uninstall/relaunch sequence, restart settings conflict behavior, locked settings under live browser activity and native package coexistence remain unverified scenarios and have explicit later acceptance coverage.
+
+## Baseline benchmarks
+
+### Python overview parsing
+
+Actual parser, decoding and media/multipart detection from `server.py`. Three warmed runs per size, median time in 300-header batches. The fixture mixes sequential filenames, repeated promotional subjects, archives, RFC 2047 names, malformed rows and incomplete metadata. Fixture generation, networking, grouping, JSON serialization and rendering are outside this timed stage. Peak working set measures the whole Python process, including AST loading, and the benchmark discards each parsed batch before advancing.
+
+| Input headers | Parsed headers | First batch median | Total parse median | Input headers/sec | Peak working set |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 9,900 | 5.02 ms | 0.172 s | 58,282 | 118.22 MiB |
+| 100,000 | 99,000 | 6.13 ms | 1.683 s | 59,404 | 117.87 MiB |
+| 1,000,000 | 990,000 | 5.03 ms | 20.668 s | 48,384 | 119.09 MiB |
+
+### JavaScript browsing and image-set grouping
+
+One run per size in a fresh Node process. Production sort, merge, observer and grouping functions run against synthetic collections of up to 500 images per set with date inversions, malformed dates and repeated subjects. The 300-duplicate append figures represent the index or merge step only. The main grouped gallery append also filters loaded results and checks existing group members. Stage times are synchronous, so the sort stage alone gives a lower bound on UI main-thread blocking for equivalent browser data. RSS includes fixture data, test allocations and VM overhead.
+
+| Loaded headers | Sort first 300 | Sort loaded, Oldest | Merge 300 duplicates | Group full | Group append 300 duplicates | Peak RSS | Automatic pages after first |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 2.76 ms | 110.61 ms | 9.15 ms | 104.11 ms | 2.38 ms | 78.6 MiB | 33 |
+| 100,000 | 3.27 ms | 1,432.05 ms | 81.14 ms | 869.99 ms | 2.20 ms | 186.7 MiB | 333 |
+| 1,000,000 | 1.56 ms | 8,463.11 ms | 1,048.01 ms | 9,174.26 ms | 4.49 ms | 839.9 MiB | 3,333 |
+
+The existing gallery gate enabled compaction only for Newest. Tests exercised all seven current sort values. Oldest and five other sorts bypassed it. Final comparison will use these same harnesses and repeat benchmarks in the pinned release environment. The production classifier is absent, so spam overhead and error rates become Phase 4 measurements.
+
+### Browser gallery layout and DOM
+
+Headless Chrome `158.0.8127.37` rendered the shipped gallery/card functions and stylesheet with a dedicated temporary profile. The fixture replaced thumbnail and event-wiring hooks with stubs. Time is a single observation per row, from entering the gallery renderer to forcing layout of the first card. Newest renders first at each size and the first 300-card result includes cold layout. Element counts exclude the fixture container. The bottom count follows one call to the existing compactor, matching one processing pass.
+
+| Gallery input | Sort | Synchronous render and first-card layout | Live cards at top | Elements at top | Live cards after bottom compaction |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 300 | Newest | 120.2 ms | 300 | 3,601 | 300 |
+| 300 | Oldest | 47.8 ms | 300 | 3,601 | 300 |
+| 2,000 | Newest | 322.3 ms | 2,000 | 24,001 | 1,820 |
+| 2,000 | Oldest | 353.6 ms | 2,000 | 24,001 | 2,000 |
+| 10,000 | Newest | 2,011.7 ms | 10,000 | 120,001 | 9,820 |
+| 10,000 | Oldest | 2,755.8 ms | 10,000 | 120,001 | 10,000 |
+
+End-to-end network-to-paint, input latency during natural scrolling, and thumbnail requests under actual visible demand remain for the integrated browser benchmark. No native Windows package ran in this browser fixture.
+
+## Portable storage audit
+
+The loopback probe imported the unmodified backend from a disposable working directory containing spaces and Unicode and supplied synthetic AppData/default download paths. It observed the external storage paths below. The Go launcher, browser, service and bundled tools were not part of that source probe.
+
+| Area | Current evidence | Classification |
+| --- | --- | --- |
+| Settings, providers, saved state, caches, logs and port file | Launcher uses `%LOCALAPPDATA%\NewzDeck`, or system temp when AppData is absent. Backend storage, caches and legacy migration follow the shared root. Synthetic startup created cache directories in simulated AppData and moved a fake legacy tree into NewzDeck. | Application-controlled. Outside the intended portable root. |
+| Completed output and fragments | Launcher passes `%USERPROFILE%\Downloads\NewzDeck`; Python creates it. The runtime also honors the saved absolute folder. The simulated external default directory was created. | Application-controlled. Outside the intended portable root by default. |
+| Launch and browser state | Launcher uses a shared mutex and shared port scan. Health shape/version drives reuse and the Chrome/Edge command has no `--user-data-dir`. Browser/tab storage can be shared when the localhost origin is shared. The default-browser fallback also lacks profile isolation. | Source-confirmed configuration. Exact external writes and cross-instance attachment pending runtime validation. |
+| SAB, thumbnails, previews and post-processing | Existing state roots are parameterized, but the launcher gives children shared storage and does not set process-scoped temporary paths. SAB records some absolute config/download paths and writes private admin and recovery state. UnRAR may run an external installer. | Source-confirmed path exposure. Concrete child write locations and relocation behavior pending trace. |
+| Downloads destination, watch folders, backups and library imports | Existing application features accept or derive paths and can write/copy outside the portable tree. | Automatic external writes would violate isolation. Explicit user-requested exports or copies are allowed. Trace each retained path. |
+| Updates, service, tray and integration | Setup updater launches an installer. Service and tray commands can register a service or set Windows Run entries. They lack a portable edition guard. | Application-controlled when invoked. Disable or use a validated portable equivalent. |
+| Credentials | Windows provider secrets use user-/machine-scope DPAPI. SAB has a separate provider/configuration storage boundary. | Portability limitation confirmed by implementation. Audit downstream on-disk secrets and a portable protection mechanism. [Microsoft CryptProtectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) |
+| Windows and browser runtime artifacts | OS/security software may log launch activity, maintain journals or caches, or create crash/paging artifacts. | Identify the originating process and stack before labeling an artifact unavoidable. |
+
+**Portable isolation is unverified.** Procmon was unavailable on this workstation. WPR is installed and lists a `FileIO` profile. There was no package or elevated trace in Phase 0. The portable approval criterion is an independent process-tree capture after implementation. [Microsoft Process Monitor documentation](https://learn.microsoft.com/en-us/sysinternals/downloads/procmon)
+
+### Phase 2 trace procedure
+
+Use a disposable Windows account or VM, a pinned build of the Portable ZIP, and a loopback NNTP fixture with synthetic downloadable image/video data. Store the trace outside the portable roots as an investigator-controlled output. Start an elevated Procmon capture before first launch and use its process tree to identify the launcher, Python, every Chromium child, SABnzbd, and native helpers. Include successful write/create/rename/delete, registry and process-start events. Preserve the unfiltered `.PML`, then export a filtered table with operation, process, parent, normalized destination, and classification. Check both successful writes and denied attempts, including redirected or reparse-point destinations.
+
+Exercise first launch, provider configuration, browsing, sort/filter changes, thumbnail generation, image/video previews, completed and interrupted downloads, shutdown, restart and relocation. Run two portable roots alongside the installed edition and test no collisions, plus space/Unicode and an unwritable-root attempt. Cover external export separately. Resolve application-controlled violations before declaring isolation verified. Record environmental and third-party artifacts with evidence and keep unexplained events open.
+
+## Reproduction commands
+
+Run from the repository root. Each benchmark process prints machine-readable results. The loopback probe may produce an expected Windows connection-aborted diagnostic from the intentionally disconnected HTTP client.
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+py -3.14 release/windows/probe-stability-baseline.py
+foreach ($n in 10000, 100000, 1000000) {
+    py -3.14 release/windows/benchmark-stability-baseline.py $n
+    if ($LASTEXITCODE -ne 0) { throw "Python benchmark failed for $n" }
+    node release/windows/benchmark-browser-baseline.js $n
+    if ($LASTEXITCODE -ne 0) { throw "Node benchmark failed for $n" }
+}
+
+$env:NEWZDECK_BENCH_BROWSER = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+node release/windows/benchmark-browser-baseline.js --dom
+if ($LASTEXITCODE -ne 0) { throw 'Browser DOM benchmark failed' }
+
+$tests = Select-String '.github/workflows/publish-release-trigger.yml' `
+    -Pattern '^\s+(python|node) release/windows/validate[^ ]+\.(py|js)$'
+foreach ($test in $tests) {
+    $runner, $script = $test.Line.Trim().Split(' ')
+    if ($runner -eq 'python') { py -3.14 $script }
+    else { node $script }
+    if ($LASTEXITCODE -ne 0) { throw "Regression failed in $script" }
+}
+
+node --check src/app/static/app.js
+node --check release/windows/benchmark-browser-baseline.js
+git diff --check
+git status --short --branch
+```
+
+The host sandbox blocked headless Chrome’s GPU subprocess before rendering. The recorded browser run used the authorized local process execution path with an isolated temporary profile and normal Chrome sandboxing.
