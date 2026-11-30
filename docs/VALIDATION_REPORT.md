@@ -88,7 +88,7 @@ Exercise first launch, provider configuration, browsing, sort/filter changes, th
 
 ## Reproduction commands
 
-Run from the repository root. Each benchmark process prints machine-readable results. The loopback probe may produce an expected Windows connection-aborted diagnostic from the intentionally disconnected HTTP client.
+Run the historical benchmark commands from the repository root at `aeabc2d`, which contains the Phase 0 probes and renderer. Each benchmark process prints machine-readable results. The loopback probe may produce an expected Windows connection-aborted diagnostic from the intentionally disconnected HTTP client.
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE = '1'
@@ -132,3 +132,34 @@ The locally built ZIP started in Edge and Chrome app mode from separate temporar
 The pinned SABnzbd Windows binary writes its API URL and key to a shared registry entry and removes that entry at shutdown. The portable candidate uses NewzDeck’s in-process download engine. The Windows Setup edition continues using SABnzbd. [SABnzbd startup](https://github.com/sabnzbd/sabnzbd/blob/5.1.3/SABnzbd.py), [SABnzbd registry implementation](https://github.com/sabnzbd/sabnzbd/blob/5.1.3/sabnzbd/utils/apireg.py)
 
 The independent process-tree file and registry audit remains open. The workstation account could not access an isolated Hyper-V guest or run an administrator-level capture. Optional FFmpeg, PAR2 and archive utilities still require coverage in that audit. Portable credentials are session-only. Persistent credential storage and the Windows installer integration smoke run remain separate release checks.
+
+## Phase 3 gallery and Image Sets
+
+Chrome `158.0.8127.37` exercised the production DOM, controls, thumbnail scheduler and viewer with synthetic header and image responses. The 1,200 × 650 px gallery with 10,000 loaded results mounted **30 cards at the top and 28 at the bottom** for all seven sorts. Phase 0 mounted 10,000 at the top. The Related Media pane mounted **12 cards** at either end of 1,200 sets. A narrower 100,000-header gallery reached its first and last cards and restored a middle item to its requested offset after the scrollbar exceeded the browser layout budget.
+
+| Loaded headers | Sort | Phase 0 render and layout | Phase 3 render and layout |
+| ---: | --- | ---: | ---: |
+| 300 | Newest | 120.2 ms | 66.1–66.6 ms |
+| 300 | Oldest | 47.8 ms | 9.8–10.0 ms |
+| 2,000 | Newest | 322.3 ms | 11.7–12.4 ms |
+| 2,000 | Oldest | 353.6 ms | 10.0–10.1 ms |
+| 10,000 | Newest | 2,011.7 ms | 18.3–19.8 ms |
+| 10,000 | Oldest | 2,755.8 ms | 13.8–15.0 ms |
+
+The table reports synchronous render and first-card layout. Phase 0 isolated the renderer and stubbed thumbnail and event wiring. Two Phase 3 runs exercised the production render path and thumbnail scheduler against a mock provider. They issued 31–34 image thumbnail requests over the interaction sequence and peaked at five concurrent requests. An Arrow Down event that moved to an unmounted row took 6.8–8.0 ms in the handler and 27.3–28.8 ms to the next animation frame. The fixture document reported first contentful paint at 336–348 ms and 65–78 MiB of JavaScript heap after the 100,000-header scenario.
+
+| Loaded headers | Original → Phase 3 sort of unsorted records | Original → Phase 3 reverse date order | Append 300 duplicate records | Append 300 records at the tail | Peak Node RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 336 → 155 ms | 83 → 60 ms | 0.23 ms | 0.92 ms | 147 MiB |
+| 1,000,000 | 5,016 → 2,813 ms | 509 → 563 ms | 0.19 ms | 6.97 ms | 510 MiB |
+
+The Node fixture compares both sort implementations on equal input orders. It measures appends after building the loaded-article index. The reverse-date case at one million headers was slower in this run. A page that changes ordering still requires reindexing, and the browser retains loaded article records so earlier content and selection can be restored. The one-million-header RSS figure covers the Node process. The browser figure measures JavaScript heap.
+
+The 38 existing release-workflow source validators passed. The Phase 3 fixture covered selected items and viewer return after remount, duplicate overlap, updated article identity, set promotion and demotion, and membership changes after filename resolution. The measurements use synthetic data, with live NNTP network-to-paint timing and packaged Windows release verification still open.
+
+```powershell
+node release/windows/validate-browse-stability.js 100000
+node release/windows/validate-browse-stability.js 1000000
+$env:NEWZDECK_BENCH_BROWSER = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+node release/windows/validate-browse-stability.js --browser
+```

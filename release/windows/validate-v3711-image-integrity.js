@@ -21,8 +21,17 @@ for(const marker of [
   "const size=64,canvas=document.createElement('canvas')",
   'function queueLoadedImageQualityCheck(img)',
   "if(img.isConnected&&a?.media?.kind==='image'&&articleKey(a)===stable&&group===state.selectedGroup&&provider===state.providerId)",
-  'const live=batch.filter(x=>x.group===group&&x.provider===provider&&articleKey(state.articles[x.index])===articleKey(x.a));',
-  'if(!card||card.dataset.articleKey!==articleKey(a))return false;card.remove();return true;',
 ])assert(app.includes(marker),`missing lifecycle guard: ${marker}`);
+const image={message_id:'image'},replace={message_id:'image'};
+const state={selectedGroup:'active',providerId:'p',articles:[{},image],unavailableHideQueue:new Map()};
+let renders=0;
+const queueContext={state,els:{contentFilter:{value:'images'}},articleKey:a=>a.message_id,
+  loadedArticlePosition:key=>state.articles.findIndex(a=>a.message_id===key),renderArticles:()=>renders++};
+vm.runInNewContext(slice('function flushUnavailableMediaHides(', 'function queueUnavailableMediaHide('),queueContext);
+for(const [item,group,provider,expected] of [[replace,'active','p',0],[image,'old','p',0],[image,'active','old',0],[image,'active','p',1]]){
+  state.unavailableHideQueue.set('image',{a:item,group,provider,index:0});
+  queueContext.flushUnavailableMediaHides();
+  assert.equal(renders,expected,'Only a live matching article can update the viewport');
+}
 assert(!slice('function runLoadedImageQualityChecks(', 'function handleThumbnailImageLoaded(').includes('generation===state.galleryGeneration'), 'generation changes must not drop same-article quality check');
 console.log('validate-v3711-image-integrity.js: PASS (black, noisy gray, four-edge partial, normal-image protection, stale-article lifecycle)');

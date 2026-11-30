@@ -25,8 +25,8 @@ if(key('Vacation_001.jpg','', 'Bob <bob@example.com>')===key('Vacation_002.jpg')
 if(key('Vacation_001.jpg','', 'Alice <alice@example.com>','alt.other')===key('Vacation_002.jpg'))throw Error('group isolation failed');
 if(key('Vacation_001.jpg','', 'Alice <alice@example.com>','alt.test','video')===key('Vacation_002.jpg'))throw Error('kind isolation failed');
 const uiChecks=[
- "state.groupRelatedMedia?appendContinuousGroupedGallery(previousKeys):appendContinuousGallery(previousKeys)",
- "if(state.groupRelatedMedia){renderGroupedGallery(items);return}",
+ "const built=appendMediaSetIndex(added)",
+ "const built=state.groupRelatedMedia?buildMediaSets(items):null",
  "grouped=(!isAllPostsMode()&&state.groupRelatedMedia)?buildMediaSets(items):null",
  "els.groupRelatedBtn.textContent=active?'▦ Image Sets: ON':'▦ Image Sets: OFF'",
  "resetMediaSetIndex();recalculatePreviewConcurrency();updateGroupRelatedButton();saveUiSettings();renderArticles({preserveScroll:false})",

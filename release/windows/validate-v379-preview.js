@@ -8,7 +8,7 @@ const must=(needle)=>assert(app.includes(needle),`Missing preview guard: ${needl
 // Indexed duplicate suppression stays O(n), not O(n^2), for larger Image Sets.
 {
   let keyLookups=0;
-  const state={mediaSetIndexBuckets:new Map(),mediaSetIndexSingles:new Map(),mediaSetIndexSeenKeys:new Map(),mediaSetIndexValid:false};
+  const state={mediaSetIndexBuckets:new Map(),mediaSetIndexValid:false};
   const ctx={state,mediaSetKey:()=>"alt.test|image|album|poster@example.com",articleKey:a=>{keyLookups++;return a.id;}};
   vm.createContext(ctx);
   vm.runInContext(slice('function resetMediaSetIndex(){','function mediaSetIndexSnapshot('),ctx);
@@ -20,7 +20,7 @@ const must=(needle)=>assert(app.includes(needle),`Missing preview guard: ${needl
   assert.strictEqual(keyLookups,5001,'Dedupe must use one article identity lookup per insertion, not scan every prior member');
   assert.strictEqual(changed.size,1);
   ctx.resetMediaSetIndex();
-  assert.strictEqual(state.mediaSetIndexSeenKeys.size,0,'Seen index must clear along with buckets');
+  assert.strictEqual(state.mediaSetMembership.size,0,'Membership must clear along with buckets');
 }
 
 // A deferral is bounded even when thumbnails/downloads never reach strict idle.
