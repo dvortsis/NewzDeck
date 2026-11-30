@@ -1,6 +1,6 @@
-# NewzDeck Phase 0 validation report
+# NewzDeck stabilization validation report
 
-## Checkout and test environment
+## Phase 0 checkout and test environment
 
 - Audit date November 30, 2026. Source version `3.7.34`, baseline commit `770c038`, and release-source commit `e5dffc1` (`v3.7.34`). Local `main` and the recorded `origin/main` started at the same commit with a clean worktree. Remote `origin` points to `https://github.com/newzdeckadmin/NewzDeck`. The audit work is on `feature/newzdeck-stability-portable`. [Upstream repository](https://github.com/newzdeckadmin/NewzDeck)
 - Windows x64, PowerShell, CPython 3.14 via `py`, and Node `v26.13.1`. The production build pins CPython 3.12.10, Go 1.23.2, SABCTools 9.6.3 and Inno Setup 7.1.0. Go, Python 3.12 and the packaged Portable ZIP were unavailable locally. The source build and release checks require the pinned toolchain. See [Windows build instructions](../release/windows/README.md) and the [release workflow](../.github/workflows/publish-release-trigger.yml).
@@ -120,3 +120,15 @@ git status --short --branch
 ```
 
 The host sandbox blocked headless Chrome’s GPU subprocess before rendering. The recorded browser run used the authorized local process execution path with an isolated temporary profile and normal Chrome sandboxing.
+
+## Phase 2 portable isolation
+
+The Phase 2 candidate was built locally on Windows with Go 1.23.2, CPython 3.12.10 and Inno Setup 7.1.0. The checksum-verified v3.7.34 release supplied SABCTools 9.6.3 for the local build. The CP312 yEnc, CRC and concurrency validator passed. The ZIP contained the root `NewzDeck.portable` marker, and the Setup compiler omitted it from the payload. Setup was compiled without installing it on the workstation.
+
+All 38 release-workflow source regression invocations passed. The new loopback validator exercised an installed-mode backend alongside two portable roots, a copied port record and port collision, duplicate backend startup, generation-scoped shutdown, a stable port after clean restart, and location changes with spaces and Unicode. It also checked that portable startup leaves installed legacy data alone, rejects external, blocked and hard-linked storage paths, and preserves settings when the target file is locked. The download fixture verified authenticated transfer, completed history after relocation, restart of an interrupted transfer, and clean stop and resume after re-entering the session password.
+
+The locally built ZIP started in Edge and Chrome app mode from separate temporary packages. Both windows produced desktop heartbeats and used their package-local profiles with the sync-disable flag. Each package retrieved and served a synthetic NNTP image, generated a WIC thumbnail under `storage/thumbnail-cache`, and rejected direct invocation of its service and tray helpers.
+
+The pinned SABnzbd Windows binary writes its API URL and key to a shared registry entry and removes that entry at shutdown. The portable candidate uses NewzDeck’s in-process download engine. The Windows Setup edition continues using SABnzbd. [SABnzbd startup](https://github.com/sabnzbd/sabnzbd/blob/5.1.3/SABnzbd.py), [SABnzbd registry implementation](https://github.com/sabnzbd/sabnzbd/blob/5.1.3/sabnzbd/utils/apireg.py)
+
+The independent process-tree file and registry audit remains open. The workstation account could not access an isolated Hyper-V guest or run an administrator-level capture. Optional FFmpeg, PAR2 and archive utilities still require coverage in that audit. Portable credentials are session-only. Persistent credential storage and the Windows installer integration smoke run remain separate release checks.

@@ -38,6 +38,7 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') {
 $requiredFiles = @(
     'version.txt',
     'NewzDeck.exe',
+    'NewzDeck.portable',
     'NewzDeck.ico',
     'NewzDeckService.exe',
     'NewzDeckTray.exe',
@@ -47,6 +48,7 @@ $requiredFiles = @(
     'flat_output.py',
     'sab_engine.py',
     'automation_engine.py',
+    'portable_runtime.py',
     'yenc_decoder.py',
     'sabctools/__init__.py',
     'sabctools/sabctools.cp312-win_amd64.pyd',
@@ -74,6 +76,9 @@ foreach ($retiredFile in @('NewzDeckBootstrap.exe', 'NewzDeckCore.exe', 'NewzDec
 $payloadVersion = (Get-Content -LiteralPath (Join-Path $PayloadDirectory 'version.txt') -Raw).Trim()
 if ($payloadVersion -cne $Version) {
     throw "Payload version '$payloadVersion' does not match requested version '$Version'."
+}
+if ((Get-Content -LiteralPath (Join-Path $PayloadDirectory 'NewzDeck.portable') -Raw).Trim() -cne 'NewzDeck Portable 1') {
+    throw 'The Portable payload edition marker is invalid.'
 }
 
 $sourceManifest = Get-Content -LiteralPath (Join-Path $PayloadDirectory 'SOURCE_MANIFEST.json') -Raw | ConvertFrom-Json

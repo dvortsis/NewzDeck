@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as t:
    return SimpleNamespace(stdout=json.dumps({'streams':[{'width':1920,'height':1080,'codec_name':'h264','avg_frame_rate':'30/1'}],'format':{'duration':'12.5'}}),returncode=0)
   mock_subprocess=SimpleNamespace(run=run,DEVNULL=subprocess.DEVNULL,PIPE=subprocess.PIPE,CREATE_NO_WINDOW=0x08000000)
   mock_sys=SimpleNamespace(platform='win32' if win else 'linux')
-  ctx={'Path':Path,'subprocess':mock_subprocess,'sys':mock_sys,'json':json,
+  ctx={'Path':Path,'subprocess':mock_subprocess,'sys':mock_sys,'json':json,'PORTABLE':None,
        'cached_thumbnail_result':lambda token:None,'_ffmpeg_path':lambda:'ffmpeg.exe',
        'thumbnail_cache_path':lambda token:root/(('win-' if win else 'posix-')+token+'.jpg'),
        'thumbnail_cache_url':lambda token,p:'url/'+token,

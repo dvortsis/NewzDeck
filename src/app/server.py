@@ -59,10 +59,6 @@ STATIC_DIR = APP_DIR / "static"
 # server is executed directly from source; remove only NewzDeck's adjacent app
 # bytecode cache before loading sibling modules and do not recreate it.
 sys.dont_write_bytecode = True
-try:
-    shutil.rmtree(APP_DIR / "__pycache__", ignore_errors=True)
-except Exception:
-    pass
 
 def _load_app_source_module(module_name: str, module_path: Path):
     """Load one NewzDeck-owned sibling module from the current source bytes.
@@ -87,6 +83,13 @@ def _load_app_source_module(module_name: str, module_path: Path):
         sys.modules.pop(module_name, None)
         raise
     return module
+
+PORTABLE = None
+if os.path.lexists(APP_DIR / "NewzDeck.portable"):
+    _portable_module = _load_app_source_module("newzdeck_portable_runtime", APP_DIR / "portable_runtime.py")
+    PORTABLE = _portable_module.PortableRuntime.from_launcher(APP_DIR)
+else:
+    shutil.rmtree(APP_DIR / "__pycache__", ignore_errors=True)
 
 # The embedded Windows Python runtime may not place APP_DIR on sys.path.
 # Load NewzDeck-owned source through the existing bytecode-safe mechanism.
@@ -148,10 +151,11 @@ def _merge_rebrand_tree(source: Path, target: Path) -> None:
     except OSError:
         pass
 
-USER_ROOT = user_data_root()
-_merge_rebrand_tree(legacy_user_data_root(), USER_ROOT)
+USER_ROOT = PORTABLE.storage if PORTABLE else user_data_root()
+if not PORTABLE:
+    _merge_rebrand_tree(legacy_user_data_root(), USER_ROOT)
 DATA_DIR = USER_ROOT / "data"
-BACKEND_STARTUP_LOG_FILE = DATA_DIR / "backend-startup.log"
+BACKEND_STARTUP_LOG_FILE = (USER_ROOT / "logs" if PORTABLE else DATA_DIR) / "backend-startup.log"
 
 def _rotate_backend_startup_log() -> None:
     """Keep backend startup diagnostics bounded while retaining two prior files."""
@@ -209,7 +213,7 @@ PROVIDERS_FILE = DATA_DIR / "providers.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 DOWNLOADS_FILE = DATA_DIR / "downloads.json"
 SAVED_SEARCHES_FILE = DATA_DIR / "saved-searches.json"
-DIAGNOSTICS_LOG_FILE = DATA_DIR / "diagnostics.log"
+DIAGNOSTICS_LOG_FILE = (USER_ROOT / "logs" if PORTABLE else DATA_DIR) / "diagnostics.log"
 NAME_RESOLUTION_CACHE_FILE = DATA_DIR / "name-resolution-cache.json"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -326,8 +330,8 @@ BACKEND_PROCESS_STARTED_AT = time.monotonic()
 
 def _is_installed_runtime() -> bool:
     """Recognize both current Inno Setup installs and the retired legacy marker."""
-    return (APP_DIR / "unins000.exe").exists() or (APP_DIR / "Uninstall.exe").exists()
-DEFAULT_DOWNLOAD_DIR = Path(os.environ.get("NEWZDECK_DEFAULT_DOWNLOAD_DIR", "").strip() or (Path.home() / "Downloads" / "NewzDeck"))
+    return not PORTABLE and ((APP_DIR / "unins000.exe").exists() or (APP_DIR / "Uninstall.exe").exists())
+DEFAULT_DOWNLOAD_DIR = USER_ROOT / "downloads" if PORTABLE else Path(os.environ.get("NEWZDECK_DEFAULT_DOWNLOAD_DIR", "").strip() or (Path.home() / "Downloads" / "NewzDeck"))
 DOWNLOAD_DIR = DEFAULT_DOWNLOAD_DIR
 
 UNRAR_MANAGED_VERSION = "7.23"
@@ -345,8 +349,8 @@ PAR2_MANAGED_DIR = DATA_DIR / "tools" / f"par2cmdline-turbo-{PAR2_MANAGED_VERSIO
 PAR2_MANAGED_EXE = PAR2_MANAGED_DIR / "par2.exe"
 PAR2_TOOL_STATUS_FILE = DATA_DIR / "par2-tool-status.json"
 
-SERVICE_MODE = os.environ.get("NEWZDECK_SERVICE") == "1"
-DESKTOP_MODE = (os.environ.get("NEWZDECK_DESKTOP") == "1" or os.environ.get("USENET_BROWSER_DESKTOP") == "1") and not SERVICE_MODE
+SERVICE_MODE = not PORTABLE and os.environ.get("NEWZDECK_SERVICE") == "1"
+DESKTOP_MODE = bool(PORTABLE) or ((os.environ.get("NEWZDECK_DESKTOP") == "1" or os.environ.get("USENET_BROWSER_DESKTOP") == "1") and not SERVICE_MODE)
 _desktop_heartbeat_lock = threading.Lock()
 _desktop_last_heartbeat = time.monotonic()
 _desktop_heartbeat_seen = False
@@ -902,6 +906,10 @@ def settings_save_reliability_snapshot() -> dict[str, Any]:
         }
 
 def _settings_json_write(value: Any) -> None:
+    if PORTABLE and isinstance(value, dict):
+        value = dict(value)
+        for key, subtree in (("download_folder", "downloads"), ("watch_folder", "watch-nzb")):
+            value[key] = PORTABLE.stored_path(value.get(key) or subtree, within=subtree)
     text = json.dumps(value, indent=2, ensure_ascii=False)
     started = time.perf_counter()
     with _SETTINGS_SAVE_WRITE_LOCK:
@@ -963,18 +971,46 @@ def _load_download_dir_setting() -> Path:
     try:
         raw = json_read(SETTINGS_FILE, {})
         configured = str(raw.get("download_folder", "") or "").strip() if isinstance(raw, dict) else ""
-        p = Path(configured).expanduser() if configured else DEFAULT_DOWNLOAD_DIR
+        p = _managed_folder(configured, DEFAULT_DOWNLOAD_DIR, "downloads")
         p.mkdir(parents=True, exist_ok=True)
         return p
     except Exception:
         DEFAULT_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
         return DEFAULT_DOWNLOAD_DIR
 
+def _managed_folder(value: str, default: Path, subtree: str) -> Path:
+    if PORTABLE:
+        return PORTABLE.path(value or default, within=subtree)
+    return Path(value).expanduser() if value else default
+
+def _portable_settings_view(settings: dict[str, Any]) -> dict[str, Any]:
+    settings = dict(settings)
+    for key, subtree in (("download_folder", "downloads"), ("watch_folder", "watch-nzb")):
+        try:
+            settings[key] = str(PORTABLE.path(settings.get(key) or subtree, within=subtree))
+        except (ValueError, OSError):
+            settings[key] = str(PORTABLE.path(subtree))
+            if key == "watch_folder":
+                settings["watch_folder_enabled"] = False
+    return settings
+
+
 DOWNLOAD_DIR = _load_download_dir_setting()
+_portable_secrets: dict[str, str] = {}
+_portable_secrets_lock = threading.Lock()
 
 def protect_secret(secret: str, machine_scope: bool | None = None) -> str:
     if not secret:
         return ""
+    if PORTABLE:
+        with _portable_secrets_lock:
+            key = next((key for key, value in _portable_secrets.items() if value == secret), "")
+            if not key:
+                if len(_portable_secrets) >= 1024:
+                    raise ValueError("Too many credentials in this portable session. Restart NewzDeck and re-enter the credentials you need.")
+                key = "session:" + secrets.token_hex(24)
+                _portable_secrets[key] = secret
+            return key
     raw = secret.encode("utf-8")
     if sys.platform == "win32":
         if machine_scope is None:
@@ -996,6 +1032,9 @@ def protect_secret(secret: str, machine_scope: bool | None = None) -> str:
 def unprotect_secret(value: str) -> str:
     if not value:
         return ""
+    if PORTABLE:
+        with _portable_secrets_lock:
+            return _portable_secrets.get(value, "")
     if (value.startswith("dpapi:") or value.startswith("dpapim:")) and sys.platform == "win32":
         prefix_len = 7 if value.startswith("dpapim:") else 6
         protected = base64.b64decode(value[prefix_len:])
@@ -1429,6 +1468,8 @@ _taskbar_identity_lock = threading.Lock()
 _taskbar_identity_last_launch = 0.0
 
 def _launch_taskbar_identity() -> bool:
+    if PORTABLE:
+        return False
     """Compatibility no-op for the retired picker-based taskbar helper.
 
     NewzDeck v3.6.5+ assigns taskbar identity from NewzDeck.exe itself. Keeping
@@ -1711,7 +1752,7 @@ def public_provider(provider: dict[str, Any]) -> dict[str, Any]:
         "port": provider.get("port", 563),
         "ssl": bool(provider.get("ssl", True)),
         "username": provider.get("username", ""),
-        "has_password": bool(provider.get("password_protected")),
+        "has_password": bool(unprotect_secret(str(provider.get("password_protected") or ""))) if PORTABLE else bool(provider.get("password_protected")),
         "connections": int(provider.get("connections", 20)),
         "pipeline_depth": max(0, min(NNTP_PIPELINE_MAX_DEPTH, int(provider.get("pipeline_depth", 0) or 0))),
         "enabled": bool(provider.get("enabled", True)),
@@ -2056,7 +2097,13 @@ class NntpClient:
             except Exception:
                 pass
             try:
-                sock.close()
+                if sys.platform == "win32" and isinstance(sock, socket.socket):
+                    # makefile() defers close() while its buffered reader is
+                    # alive. Winsock may leave the other thread in select until
+                    # the native handle is actually closed.
+                    socket.close(sock.detach())
+                else:
+                    sock.close()
             except Exception:
                 pass
 
@@ -4146,6 +4193,8 @@ def save_unknown_fragment(provider_id: str, group: str, item: dict[str, Any]) ->
         raise ValueError("yEnc CRC32 mismatch; nothing saved")
     token = hashlib.sha256(f"{provider_id}|{group}|{target}".encode("utf-8")).hexdigest()[:16].upper()
     folder = DOWNLOAD_DIR / "Unidentified Fragments"
+    if PORTABLE:
+        PORTABLE.path(folder, within='downloads')
     folder.mkdir(parents=True, exist_ok=True)
     for n in range(1, 1000):
         suffix = "" if n == 1 else f" ({n})"
@@ -5679,6 +5728,8 @@ def _video_sample_token(provider: dict[str, Any], group: str, segments: list[dic
     return hashlib.sha256(raw).hexdigest()[:32]
 
 def _ffmpeg_path() -> str | None:
+    if PORTABLE:
+        return _find_local_tool(("ffmpeg.exe",))
     candidates = [APP_DIR / "ffmpeg.exe", APP_DIR / "tools" / "ffmpeg.exe"]
     for candidate in candidates:
         if candidate.exists():
@@ -7494,6 +7545,11 @@ def download_failure_info(exc: Exception) -> dict[str, Any]:
 def _find_local_tool(names: Iterable[str]) -> str | None:
     """Find an optional post-processing executable without installing anything."""
     for name in names:
+        if PORTABLE:
+            tool = PORTABLE.path(USER_ROOT / 'tools' / Path(name).name)
+            if tool.is_file():
+                return str(tool)
+            continue
         local = APP_DIR / name
         if local.exists() and local.is_file():
             return str(local)
@@ -7509,7 +7565,7 @@ def _windows_tool_candidates(relative_paths: Iterable[str]) -> Iterable[Path]:
     this simply lets it reuse tools the user already has (including SABnzbd's
     bundled command-line helpers) without requiring PATH changes.
     """
-    if os.name != "nt":
+    if PORTABLE or os.name != "nt":
         return []
     roots: list[Path] = []
     for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
@@ -7578,6 +7634,8 @@ def _unrar_path() -> str | None:
     )))
 
 def _ensure_managed_unrar_tool(*, force: bool = False) -> str | None:
+    if PORTABLE:
+        return None
     """Provision RARLAB's official UnRAR x64 into NewzDeck's managed tools.
 
     The official RARLAB self-extracting UnRAR package is downloaded directly on
@@ -8191,6 +8249,8 @@ class DownloadManager:
         self.wake = threading.Event()
         self.shutdown_event = threading.Event()
         raw = json_read(DOWNLOADS_FILE, {"paused": False, "jobs": []})
+        if PORTABLE:
+            raw = PORTABLE.decode_paths(raw, require_contained=True)
         self.paused = bool(raw.get("paused", False)) if isinstance(raw, dict) else False
         self.jobs = raw.get("jobs", []) if isinstance(raw, dict) and isinstance(raw.get("jobs", []), list) else []
         raw_collections = raw.get("collections", {}) if isinstance(raw, dict) else {}
@@ -8407,10 +8467,11 @@ class DownloadManager:
     def _save(self):
         with self.lock:
             self._reconcile_statistics_locked()
-            json_write_compact(DOWNLOADS_FILE, {
+            state = {
                 "paused": self.paused, "concurrent_downloads": self.concurrent_downloads,
                 "jobs": self.jobs, "collections": self.collections, "statistics": self.statistics,
-            })
+            }
+            json_write_compact(DOWNLOADS_FILE, PORTABLE.encode_paths(state) if PORTABLE else state)
             self._last_hot_save_ts = time.monotonic()
 
     def _save_hot(self, min_interval: float = DOWNLOAD_PROGRESS_PERSIST_INTERVAL) -> bool:
@@ -9557,7 +9618,15 @@ class DownloadManager:
                 candidates, effective_limit = self._queue_item_launch_plan_locked(owner_key) if owner_key else ([], 0)
                 owner_active = sum(1 for jid in self.active_jobs if self._queue_item_key(self._find_job(jid)) == owner_key) if owner_key else 0
                 slots = max(0, effective_limit - owner_active)
-                for job in candidates[:slots]:
+                launching = candidates[:slots]
+                if PORTABLE and launching:
+                    locked = {str(p['id']) for p in get_providers()
+                              if p.get('password_protected') and not unprotect_secret(p['password_protected'])}
+                    for job in launching:
+                        if str(job.get('provider_id')) in locked:
+                            job['status_detail'] = 'Re-enter the provider password to resume this portable download'
+                    launching = [job for job in launching if str(job.get('provider_id')) not in locked]
+                for job in launching:
                     job["status"] = "downloading"
                     job["started_ts"] = time.time()
                     job["speed_bps"] = 0
@@ -9582,7 +9651,7 @@ class DownloadManager:
                     self.job_run_tokens[job_id] = run_token
                     future = self.job_executor.submit(self._run_job, job_id, cancel_event, run_token)
                     self.active_jobs[job_id] = future
-                if candidates[:slots] or retry_ready or stale_abort:
+                if launching or retry_ready or stale_abort:
                     self._save()
             if stale_abort:
                 abort_download_jobs(stale_abort)
@@ -9907,6 +9976,8 @@ class DownloadManager:
                 folder = folder / ("Images" if job.get("kind") == "image" else "Videos" if job.get("kind") == "video" else "Other")
             elif mode == "newsgroup_kind":
                 folder = folder / safe_folder_name(job.get("group") or "Newsgroup") / ("Images" if job.get("kind") == "image" else "Videos" if job.get("kind") == "video" else "Other")
+        if PORTABLE:
+            folder = PORTABLE.path(folder, within='downloads')
         folder.mkdir(parents=True, exist_ok=True)
         base = folder / safe_download_name(filename)
         stem, suffix = base.stem, base.suffix
@@ -10165,6 +10236,9 @@ class DownloadManager:
 
         temp = dest.with_suffix(dest.suffix + f".{job['id']}.part")
         scratch = DOWNLOAD_TEMP_DIR / str(job["id"])
+        if PORTABLE:
+            PORTABLE.path(temp, within='downloads')
+            PORTABLE.path(scratch, within='download-temp')
         scratch.mkdir(parents=True, exist_ok=True)
         journal_path = scratch / "resume-v4.jsonl"
         fallback_dir = scratch / "fallback"
@@ -11993,13 +12067,26 @@ class DownloadManager:
             self._after_download_completed(job)
 
     def stop(self):
-        self.shutdown_event.set()
-        self.wake.set()
         with self.lock:
+            self.shutdown_event.set()
+            if PORTABLE:
+                requeued = False
+                for event in self.job_cancel_events.values():
+                    event.set()
+                for job_id in self.active_jobs:
+                    job = self._find_job(job_id)
+                    if job and job.get('status') == 'downloading':
+                        self.job_run_tokens.pop(job_id, None)
+                        job.update(status='queued', transfer_phase='queued', speed_bps=0, connections_used=0,
+                                   status_detail='Will resume when NewzDeck Portable restarts')
+                        requeued = True
+                if requeued:
+                    self._save()
             for event in self.post_cancel_events.values():
                 event.set()
             for event in self.direct_unpack_cancel_events.values():
                 event.set()
+        self.wake.set()
         self.direct_unpack_wake.set()
         try:
             self.job_executor.shutdown(wait=False, cancel_futures=True)
@@ -12105,7 +12192,7 @@ def image_dimensions(path: Path) -> tuple[int, int] | None:
     return None
 
 def video_metadata(path: Path) -> dict[str, Any]:
-    ffprobe = shutil.which("ffprobe")
+    ffprobe = _find_local_tool(("ffprobe.exe",)) if PORTABLE else shutil.which("ffprobe")
     if not ffprobe:
         ffmpeg = _ffmpeg_path()
         if ffmpeg:
@@ -12183,9 +12270,10 @@ class AutomationManager:
         candidates = providers_for_purpose('downloads')
         return str(candidates[0].get('id') or '') if candidates else ''
     def _watch_once(self):
-        settings = json_read(SETTINGS_FILE, {}); settings = settings if isinstance(settings, dict) else {}
+        settings = _download_settings_snapshot()
         if not bool(settings.get('watch_folder_enabled',False)): return
-        folder = Path(str(settings.get('watch_folder') or DEFAULT_WATCH_FOLDER)).expanduser(); folder.mkdir(parents=True, exist_ok=True)
+        folder = _managed_folder(str(settings.get('watch_folder') or ''), Path(DEFAULT_WATCH_FOLDER), 'watch-nzb')
+        folder.mkdir(parents=True, exist_ok=True)
         provider_id = self._provider_id(settings)
         if not provider_id: return
         all_paths = sorted(folder.glob('*.nzb'))
@@ -12199,8 +12287,13 @@ class AutomationManager:
             scan = []
             self.watch_scan_cursor = 0
         for path, key in scan:
-            try: st=path.stat()
-            except OSError: continue
+            try:
+                if PORTABLE:
+                    PORTABLE.path(path, within='watch-nzb')
+                    PORTABLE.path(folder / 'Processed' / path.name, within='watch-nzb')
+                    PORTABLE.path(folder / 'Failed' / path.name, within='watch-nzb')
+                st=path.stat()
+            except (OSError, ValueError): continue
             prior=self.file_state.get(key); stable=(prior is not None and prior[0]==st.st_size and abs(prior[1]-st.st_mtime)<0.001)
             self.file_state[key]=(st.st_size,st.st_mtime,(prior[2]+1 if stable else 0) if prior else 0)
             if not stable or self.file_state[key][2] < 1: continue
@@ -12226,14 +12319,18 @@ class AutomationManager:
                 try:
                     target=failed/path.name
                     if target.exists(): target=failed/f'{path.stem}-{int(time.time())}{path.suffix}'
-                    shutil.move(str(path),str(target)); target.with_suffix(target.suffix+'.error.txt').write_text(str(exc),encoding='utf-8')
+                    error_file=target.with_suffix(target.suffix+'.error.txt')
+                    if PORTABLE:
+                        PORTABLE.path(target, within='watch-nzb')
+                        PORTABLE.path(error_file, within='watch-nzb')
+                    shutil.move(str(path),str(target)); error_file.write_text(str(exc),encoding='utf-8')
                 except Exception: pass
                 with self.lock: self.watch_failed+=1; self.last_watch_message=f"Failed to import {path.name}: {exc}"; self.last_watch_ts=time.time()
                 DIAGNOSTICS.event('error','watch-folder',self.last_watch_message); self.file_state.pop(key,None)
         for key in list(self.file_state):
             if key not in live: self.file_state.pop(key,None)
     def _notify_completion(self, name: str, folder: str, settings: dict[str, Any]):
-        if sys.platform != 'win32':
+        if PORTABLE or sys.platform != 'win32':
             return
         text = str(name or 'NZB package completed')[:180]
         if bool(settings.get('completion_notification', False)):
@@ -12253,7 +12350,7 @@ class AutomationManager:
                 try: os.startfile(str(folder))
                 except Exception: pass
     def _automation_notify_balloon(self, title: str, text: str) -> None:
-        if sys.platform != 'win32': return
+        if PORTABLE or sys.platform != 'win32': return
         title=str(title or 'NewzDeck Automation')[:80]; text=str(text or 'Automation event')[:220]
         if SERVICE_MODE:
             try: tray_helper_request('notify', title=title, text=text, timeout=3)
@@ -12319,12 +12416,15 @@ class AutomationManager:
 # The legacy engine remains in this source tree only as an explicit diagnostic fallback.
 def _download_settings_snapshot() -> dict[str, Any]:
     value = json_read(SETTINGS_FILE, {})
-    return value if isinstance(value, dict) else {}
+    value = value if isinstance(value, dict) else {}
+    return _portable_settings_view(value) if PORTABLE else value
 
 def _download_dir_snapshot() -> Path:
-    return DOWNLOAD_DIR
+    return PORTABLE.path(DOWNLOAD_DIR, within='downloads') if PORTABLE else DOWNLOAD_DIR
 
-if str(os.environ.get("NEWZDECK_DOWNLOAD_ENGINE", "sab") or "sab").strip().casefold() == "legacy":
+# The pinned Windows SAB binary registers and removes a shared per-user API URL
+# and key on every desktop run. The in-process engine stays inside the package.
+if PORTABLE or str(os.environ.get("NEWZDECK_DOWNLOAD_ENGINE", "sab") or "sab").strip().casefold() == "legacy":
     DOWNLOAD_MANAGER = DownloadManager()
 else:
     def _launch_private_sab_in_user_session(exe: Path, args: list[str], cwd: Path, log_path: Path) -> dict[str, Any]:
@@ -12369,7 +12469,7 @@ else:
 # Legacy post-processing tools are prewarmed only when the diagnostic legacy
 # downloader is explicitly selected. Download Engine v2 delegates repair/unpack
 # to SABnzbd and therefore avoids these extra startup downloads.
-if isinstance(DOWNLOAD_MANAGER, DownloadManager):
+if not PORTABLE and isinstance(DOWNLOAD_MANAGER, DownloadManager):
     threading.Thread(target=_prewarm_par2_tool, name="newzdeck-par2-prewarm", daemon=True).start()
     threading.Thread(target=_prewarm_unrar_tool, name="newzdeck-unrar-prewarm", daemon=True).start()
 
@@ -12412,7 +12512,8 @@ class _LazyMediaAutomation:
                 module = _load_app_source_module('newzdeck_automation_engine', module_path)
                 MediaAutomationEngine = module.MediaAutomationEngine
                 self._engine = MediaAutomationEngine(
-                    DATA_DIR, protect_secret, unprotect_secret, DOWNLOAD_MANAGER, get_providers, APP_VERSION
+                    DATA_DIR, protect_secret, unprotect_secret, DOWNLOAD_MANAGER, get_providers, APP_VERSION,
+                    portable_runtime=PORTABLE,
                 )
                 self._last_error = ''
                 return self._engine
@@ -13463,6 +13564,16 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if PORTABLE and parsed.path in {"/", "/index.html"}:
+            body = (STATIC_DIR / "index.html").read_bytes().replace(
+                b"<title>NewzDeck</title>", b"<title>NewzDeck Portable</title>", 1
+            ).replace(b'<html lang="en">', b'<html lang="en" data-portable="true">', 1)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if parsed.path == "/app-icon.ico":
             icon_path = APP_DIR / "NewzDeck.ico"
             if not icon_path.exists():
@@ -13482,6 +13593,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                 "desktop_heartbeat_seen": bool(heartbeat_seen),
                 "desktop_heartbeat_age_seconds": round(heartbeat_age, 3) if heartbeat_age is not None else None,
             }
+            if PORTABLE:
+                base_health.update(portable=True, package_id=PORTABLE.package_id)
+                if self._portable_generation_matches():
+                    base_health["runtime_generation"] = PORTABLE.generation
             # v3.5.33 startup probes intentionally avoid download-engine pings,
             # PATH/tool scans and other diagnostics. The launcher needs only the
             # identity/mode/heartbeat tuple; all normal UI health calls retain the
@@ -13493,19 +13608,21 @@ class AppHandler(SimpleHTTPRequestHandler):
             base_health.update({
                 "data_dir": str(DATA_DIR), "user_root": str(USER_ROOT), "download_dir": str(DOWNLOAD_DIR),
                 "backend_pid": os.getpid(), "provider_count": len(get_providers()),
-                "background_capable": sys.platform == "win32" and TRAY_HELPER_EXE.exists(),
+                "background_capable": not PORTABLE and sys.platform == "win32" and TRAY_HELPER_EXE.exists(),
                 "ffmpeg": bool(_ffmpeg_path()), "sevenzip": bool(_sevenzip_path()),
                 "unrar": bool(_unrar_path()), "unrar_managed": bool(_managed_unrar_path()),
-                "unrar_managed_version": UNRAR_MANAGED_VERSION, "unrar_auto_install": sys.platform == "win32",
+                "unrar_managed_version": UNRAR_MANAGED_VERSION, "unrar_auto_install": not PORTABLE and sys.platform == "win32",
                 "unrar_install_error": _unrar_install_error, "par2": bool(_par2_path()),
                 "par2_managed": bool(_managed_par2_path()), "par2_auto_install": sys.platform == "win32",
                 "par2_install_error": _par2_install_error,
-                "private_runtime": (APP_DIR / "runtime" / "python.exe").exists(),
+                "private_runtime": bool(PORTABLE) or (APP_DIR / "runtime" / "python.exe").exists(),
                 "installed": _is_installed_runtime(),
-                "download_engine": DOWNLOAD_MANAGER.engine_status() if hasattr(DOWNLOAD_MANAGER, "engine_status") else {"name":"NewzDeck Legacy","ready":True},
+                "download_engine": DOWNLOAD_MANAGER.engine_status() if hasattr(DOWNLOAD_MANAGER, "engine_status") else {"name":"NewzDeck In-Process" if PORTABLE else "NewzDeck Legacy","ready":True},
             })
             return self._json(200, base_health)
         if parsed.path == "/api/service/status":
+            if PORTABLE:
+                return self._json(200, {"available": False, "installed": False, "portable": True})
             return self._json(200, service_status_snapshot())
         if parsed.path == "/api/diagnostics/ping":
             # No download snapshots, disk scans, or SAB control requests here.
@@ -13524,20 +13641,23 @@ class AppHandler(SimpleHTTPRequestHandler):
             query = urllib.parse.parse_qs(parsed.query or "")
             check_online = str((query.get("online") or [""])[0]).lower() in {"1","true","yes"}
             force = str((query.get("force") or [""])[0]).lower() in {"1","true","yes"}
-            online = online_update_status(force=force) if check_online else {"online_feed": True}
+            online = online_update_status(force=force) if check_online and not PORTABLE else {"online_feed": not PORTABLE}
             return self._json(200, {
                 "version": APP_VERSION,
                 "runtime_version": APP_VERSION,
                 "installed_version": installed_version(),
                 "installed": _is_installed_runtime(),
-                "private_runtime": (APP_DIR / "runtime" / "python.exe").exists(),
+                "private_runtime": bool(PORTABLE) or (APP_DIR / "runtime" / "python.exe").exists(),
                 "app_dir": str(APP_DIR),
                 "data_dir": str(USER_ROOT),
                 "launcher_pid": int(os.environ.get("NEWZDECK_LAUNCHER_PID", os.environ.get("USENET_BROWSER_LAUNCHER_PID", "0")) or 0),
                 "service_mode": SERVICE_MODE,
+                "portable": bool(PORTABLE),
                 **online,
             })
         if parsed.path == "/api/runtime/authoritative":
+            if PORTABLE:
+                return self._json(200, {"ok": True, "portable": True, "runtime_version": APP_VERSION, "service_mode": False})
             return self._json(200, _authoritative_runtime_snapshot(int(getattr(self.server, "server_port", 0) or 0)))
         if parsed.path == "/api/providers":
             return self._json(200, {"providers": [public_provider(p) for p in get_providers()]})
@@ -13663,6 +13783,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             settings = json_read(SETTINGS_FILE, defaults)
             if not isinstance(settings, dict):
                 settings = {}
+            if PORTABLE:
+                settings = _portable_settings_view(settings)
             return self._json(200, {**defaults, **settings})
         if parsed.path.startswith("/media/"):
             token = parsed.path.split("/", 2)[2]
@@ -13684,6 +13806,11 @@ class AppHandler(SimpleHTTPRequestHandler):
             try: MEDIA_AUTOMATION.note_discover_request(str(route or 'unknown'),(time.perf_counter()-started)*1000.0,ok=ok)
             except Exception: pass
 
+    def _portable_generation_matches(self) -> bool:
+        return bool(PORTABLE and secrets.compare_digest(
+            self.headers.get("X-NewzDeck-Generation", "").encode("utf-8"), PORTABLE.generation.encode("ascii")
+        ))
+
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         try:
@@ -13693,6 +13820,15 @@ class AppHandler(SimpleHTTPRequestHandler):
                 except Exception:
                     pass
                 return self._json(403, {"error": "Cross-origin requests are not allowed."})
+            if PORTABLE:
+                if parsed.path == "/api/portable/shutdown":
+                    if not self._portable_generation_matches() or self.headers.get("X-NewzDeck-Package") != PORTABLE.package_id:
+                        return self._json(403, {"error": "This request does not own the portable runtime."})
+                    self._json(200, {"ok": True})
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
+                if parsed.path.startswith(("/api/service/", "/api/update/")) or parsed.path == "/api/app/taskbar-identify":
+                    return self._json(403, {"error": "This Windows integration is unavailable in NewzDeck Portable."})
             if parsed.path == "/api/update/online-install":
                 return self.online_update_install_api()
             if parsed.path == "/api/update/install":
@@ -14007,7 +14143,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             "port": int(data.get("port", 563)),
             "ssl": bool(data.get("ssl", True)),
             "username": str(data.get("username", "")),
-            "password_protected": protect_secret(str(data.get("password", ""))),
+            "password_protected": "",
         }
 
     def test_provider_api(self, data: dict[str, Any]):
@@ -14733,7 +14869,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         return self.settings_api(settings)
 
     def choose_watch_folder_api(self, data: dict[str, Any]):
-        current = json_read(SETTINGS_FILE, {})
+        current = _download_settings_snapshot()
         current = current if isinstance(current, dict) else {}
         initial_path = str(current.get('watch_folder') or DEFAULT_WATCH_FOLDER)
         result = _native_folder_picker(initial_path, 'Choose the NewzDeck NZB watch folder')
@@ -14742,7 +14878,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         path = str(result.get('folder') or '').strip()
         if not path:
             return self._json(200, {'ok': True, 'cancelled': True, 'folder': initial_path})
-        Path(path).mkdir(parents=True, exist_ok=True)
+        _managed_folder(path, Path(DEFAULT_WATCH_FOLDER), 'watch-nzb').mkdir(parents=True, exist_ok=True)
         current['watch_folder'] = path
         return self.settings_api(current)
 
@@ -14753,7 +14889,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         path = str(raw_path or '').strip().strip('"')
         if not path:
             raise ValueError('Choose or enter a root folder path.')
-        folder = Path(path)
+        folder = PORTABLE.path(path, within='library') if PORTABLE else Path(path)
         if not folder.exists() or not folder.is_dir():
             raise ValueError(f'Folder does not exist or is not accessible: {path}')
         normalized = os.path.normpath(str(folder))
@@ -14888,7 +15024,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         }
 
     def _write_pre_restore_safety_backup(self, snapshot: dict[str, Any]) -> str:
-        folder=DATA_DIR/'backups'; folder.mkdir(parents=True,exist_ok=True)
+        folder=(USER_ROOT if PORTABLE else DATA_DIR)/'backups'; folder.mkdir(parents=True,exist_ok=True)
         stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
         path=folder/f'NewzDeck-PreRestore-{stamp}.json'
         json_write(path,{'format':'NewzDeckInternalSafetyBackup','schema':1,'created_with':APP_VERSION,'created':datetime.now().astimezone().isoformat(timespec='seconds'),'snapshot':snapshot})
@@ -14923,7 +15059,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         _settings_json_write(old_settings)
         old_folder=str(old_settings.get('download_folder') or '').strip()
         if old_folder:
-            DOWNLOAD_DIR=Path(old_folder).expanduser()
+            DOWNLOAD_DIR=_managed_folder(old_folder, DEFAULT_DOWNLOAD_DIR, 'downloads')
         self._clear_automation_config_caches()
         try: DOWNLOAD_MANAGER.request_sync()
         except Exception: pass
@@ -14966,16 +15102,16 @@ class AppHandler(SimpleHTTPRequestHandler):
     def _sanitize_restore_paths(self, restored: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         out=self._backup_json_clone(restored,{}) if isinstance(restored,dict) else {}
         warnings=[]
-        for key,label in (('download_folder','Download folder'),('watch_folder','NZB watch folder')):
+        for key,label,subtree in (('download_folder','Download folder','downloads'),('watch_folder','NZB watch folder','watch-nzb')):
             value=str(out.get(key) or '').strip()
             if not value: continue
-            try: usable=Path(value).expanduser().is_dir()
-            except OSError: usable=False
+            try: usable=_managed_folder(value, DEFAULT_DOWNLOAD_DIR, subtree).is_dir()
+            except (ValueError, OSError): usable=False
             if not usable:
                 old=str(current.get(key) or '').strip()
                 if old: out[key]=old
                 else: out.pop(key,None)
-                warnings.append(f'{label} was not available on this PC, so the current local path was kept.')
+                warnings.append(f'{label} was unavailable, so the current folder was kept.')
         return out,warnings
 
     def config_restore_api(self, data: dict[str, Any]):
@@ -15012,6 +15148,9 @@ class AppHandler(SimpleHTTPRequestHandler):
         # Automation configuration. A user-supplied TMDB key is handled separately.
         current_auto=current.get('automation_config') if isinstance(current.get('automation_config'),dict) else {}
         restored_config=self._backup_json_clone(config,{})
+        if PORTABLE:
+            restored_config = MEDIA_AUTOMATION.portable_config_for_restore(restored_config)
+            library = MEDIA_AUTOMATION.portable_library_for_restore(library)
         for key in ('metadata_installation_secret_protected','metadata_access_token_protected','metadata_authenticated_at'):
             if key in current_auto: restored_config[key]=current_auto[key]
             else: restored_config.pop(key,None)
@@ -15043,7 +15182,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         return self._json(200,{'ok':True,'settings':saved_settings,'warnings':warnings,'safety_backup':safety_path,'restored_kind':'complete' if has_secrets else 'configuration','restart_recommended':False})
 
     def downloads_open_folder_api(self, data: dict[str, Any]):
-        DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        _download_dir_snapshot().mkdir(parents=True, exist_ok=True)
         if sys.platform == "win32" and SERVICE_MODE:
             tray_helper_request('open_path', path=str(DOWNLOAD_DIR), timeout=10)
         elif sys.platform == "win32":
@@ -15068,7 +15207,9 @@ class AppHandler(SimpleHTTPRequestHandler):
         max_mb = max(10, min(4096, int(settings.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB))))
         saved = []
         errors = []
-        DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        cancel_check = browse_session_cancel_check(str(provider.get('id') or ''), group, str(data.get('browse_session') or ''))
+        directory = _download_dir_snapshot()
+        directory.mkdir(parents=True, exist_ok=True)
         for item in items:
             try:
                 segments = item.get("segments") or []
@@ -15076,13 +15217,15 @@ class AppHandler(SimpleHTTPRequestHandler):
                 result = run_preview_task(prepare_preview, provider, group, segments, media, max_mb, cancel_check)
                 source = Path(_preview_tokens[result["token"]]["path"])
                 name = re.sub(r"[^A-Za-z0-9._ -]+", "_", result["filename"]).strip() or source.name
-                dest = DOWNLOAD_DIR / name
+                dest = directory / name
                 stem, suffix = dest.stem, dest.suffix
                 n = 2
                 while dest.exists() and dest.stat().st_size != source.stat().st_size:
-                    dest = DOWNLOAD_DIR / f"{stem} ({n}){suffix}"
+                    dest = directory / f"{stem} ({n}){suffix}"
                     n += 1
                 if not dest.exists():
+                    if PORTABLE:
+                        PORTABLE.path(dest, within='downloads')
                     shutil.copy2(source, dest)
                 saved.append({"filename": dest.name, "path": str(dest), "size": dest.stat().st_size})
             except Exception as exc:
@@ -15269,19 +15412,24 @@ class AppHandler(SimpleHTTPRequestHandler):
             "completion_notification": bool(merged.get("completion_notification", DEFAULT_COMPLETION_NOTIFICATION)),
             "completion_open_folder": bool(merged.get("completion_open_folder", DEFAULT_COMPLETION_OPEN_FOLDER)),
         }
+        if PORTABLE:
+            settings["ui_theme"] = str(merged.get("ui_theme") or "night")[:40]
+            settings.update(completion_notification=False, completion_open_folder=False)
+            watch = _managed_folder(settings["watch_folder"], Path(DEFAULT_WATCH_FOLDER), "watch-nzb")
+            settings["watch_folder"] = str(watch)
         requested_folder = str(settings.get("download_folder") or "").strip()
         if requested_folder:
-            candidate = Path(requested_folder).expanduser()
+            candidate = _managed_folder(requested_folder, DEFAULT_DOWNLOAD_DIR, "downloads")
             candidate.mkdir(parents=True, exist_ok=True)
             if not candidate.is_dir():
                 raise ValueError("Download folder is not a directory")
-            DOWNLOAD_DIR = candidate
             settings["download_folder"] = str(candidate)
         else:
-            DOWNLOAD_DIR = DEFAULT_DOWNLOAD_DIR
-            DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
-            settings["download_folder"] = str(DOWNLOAD_DIR)
+            candidate = DEFAULT_DOWNLOAD_DIR
+            candidate.mkdir(parents=True, exist_ok=True)
+            settings["download_folder"] = str(candidate)
         _settings_json_write(settings)
+        DOWNLOAD_DIR = candidate
         try:
             DOWNLOAD_MANAGER.request_sync()
         except Exception:
@@ -15448,15 +15596,38 @@ def _deferred_thumbnail_maintenance() -> None:
     except Exception:
         pass
 
+class PortableHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     preferred_port = int(os.environ.get('NEWZDECK_PORT', str(DEFAULT_PORT)) or DEFAULT_PORT)
-    port = find_available_port(start=max(1, min(65510, preferred_port)))
+    if PORTABLE:
+        try:
+            httpd = PortableHTTPServer((HOST, preferred_port if 49152 <= preferred_port <= 65535 else 0), AppHandler)
+        except OSError:
+            httpd = PortableHTTPServer((HOST, 0), AppHandler)
+        port = httpd.server_port
+        try:
+            json_write(PORTABLE.port_record, {"port": port, "package_id": PORTABLE.package_id,
+                                              "runtime_generation": PORTABLE.generation})
+        except Exception:
+            httpd.server_close()
+            raise
+    else:
+        port = find_available_port(start=max(1, min(65510, preferred_port)))
+        httpd = ThreadingHTTPServer((HOST, port), AppHandler)
     url = f"http://{HOST}:{port}"
-    httpd = ThreadingHTTPServer((HOST, port), AppHandler)
     threading.Thread(target=_deferred_backend_managers_start, name="backend-managers-start", daemon=True).start()
     threading.Thread(target=_deferred_preview_maintenance, name="preview-maintenance", daemon=True).start()
     threading.Thread(target=_deferred_thumbnail_maintenance, name="thumbnail-maintenance", daemon=True).start()
-    port_file = os.environ.get("NEWZDECK_PORT_FILE", os.environ.get("USENET_BROWSER_PORT_FILE", "")).strip()
+    port_file = "" if PORTABLE else os.environ.get("NEWZDECK_PORT_FILE", os.environ.get("USENET_BROWSER_PORT_FILE", "")).strip()
     if port_file:
         try:
             Path(port_file).write_text(str(port), encoding="utf-8")
@@ -15480,7 +15651,7 @@ def main():
     safe_print(f"\nNewzDeck v{APP_VERSION}" + (" [Background Service]" if SERVICE_MODE else ""))
     safe_print(f"Local app: {url}")
     safe_print("Press Ctrl+C to stop.\n")
-    if os.environ.get("NEWZDECK_NO_OPEN", os.environ.get("USENET_BROWSER_NO_OPEN", "0")) != "1":
+    if not PORTABLE and os.environ.get("NEWZDECK_NO_OPEN", os.environ.get("USENET_BROWSER_NO_OPEN", "0")) != "1":
         threading.Timer(0.7, lambda: webbrowser.open(url)).start()
     try:
         httpd.serve_forever()

@@ -109,6 +109,7 @@ def decode_fake(client, segment, stage, **kwargs):
     stage.write(content)
     return len(content), {'encoding':'yenc','saw_end':True,'pcrc32':f'{zlib.crc32(content)&0xffffffff:08x}'}
 namespace['retrieve_segment_into_file'] = decode_fake
+namespace['PORTABLE'] = None
 with tempfile.TemporaryDirectory(prefix='newzdeck-v3723-test-') as td:
     namespace['DOWNLOAD_DIR'] = Path(td)
     save = namespace['save_unknown_fragment']

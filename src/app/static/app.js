@@ -1,3 +1,4 @@
+const PORTABLE_EDITION = document.documentElement?.dataset?.portable === 'true';
 const state = {
   providers: [], providerId: '', groups: [], groupsTotal: 0, groupPageSize: 1000,
   selectedGroup: '', articles: [], selectedArticleKey: '', selectedItems: new Map(), selectionAnchorKey: '', articlePage: 1, articlePaging: null, articleSearchTerm: '',
@@ -293,6 +294,7 @@ function saveUiSettings(){
 async function loadUiSettings(){
   try{
     const settings=await api('/api/settings');state.settingsData=settings;
+    if(PORTABLE_EDITION)applyTheme(settings.ui_theme||'night',{persist:true});
     if(els.articleLimit&&[...els.articleLimit.options].some(o=>o.value===String(settings.article_limit)))els.articleLimit.value=String(settings.article_limit);
     state.thumbnailSize=['small','medium','large','xlarge'].includes(settings.thumbnail_size)?settings.thumbnail_size:'medium';
     state.continuousMode=settings.continuous_browse!==false;
@@ -402,6 +404,7 @@ async function saveSettingsModal(){
     post_processing:$('settingsPostProcessing').checked,auto_repair:$('settingsAutoRepair').checked,auto_fetch_par2:$('settingsAutoFetchPar2').checked,auto_extract:$('settingsAutoExtract').checked,direct_unpack_mode:$('settingsDirectUnpackMode').value,extract_subfolder:$('settingsExtractSubfolder').checked,cleanup_archives:$('settingsCleanupArchives').checked,automation_media_cleanup:$('settingsAutomationMediaCleanup').checked,
     thumbnail_cache_gb:Number($('settingsThumbCache').value||2)
   };
+  if(PORTABLE_EDITION)payload.ui_theme=$('settingsTheme').value;
   try{
     const saved=await api('/api/settings/save',payload);applyTheme($('settingsTheme')?.value||savedTheme(),{persist:true});state.settingsData=saved;state.thumbnailSize=saved.thumbnail_size;state.continuousMode=saved.continuous_browse!==false;state.viewMode=saved.view_mode==='list'?'list':'gallery';state.groupRelatedMedia=!!saved.group_related_media;state.downloadOrganization=saved.download_organization||'flat';
     if(els.articleLimit)els.articleLimit.value=String(saved.article_limit);if(els.contentFilter)els.contentFilter.value=saved.content_filter;if(els.downloadOrganization)els.downloadOrganization.value=state.downloadOrganization;
@@ -3124,6 +3127,7 @@ function renderOnlineUpdate(d={}){
   const notes=String(d.release_notes||'').trim();if(notes&&available){els.onlineReleaseNotes.classList.remove('hidden');els.onlineReleaseNotes.innerHTML=`<b>Release notes</b><p>${escapeHtml(notes.slice(0,3000)).replace(/\n/g,'<br>')}</p>`}else els.onlineReleaseNotes.classList.add('hidden');
 }
 async function checkOnlineUpdates(force=false,{quiet=false}={}){
+  if(PORTABLE_EDITION)return null;
   if(els.checkUpdatesBtn){els.checkUpdatesBtn.disabled=true;if(!quiet)els.checkUpdatesBtn.textContent='Checking…'}
   try{const d=await api(`/api/update/status?online=1${force?'&force=1':''}`);renderOnlineUpdate(d);return d}catch(e){if(!quiet)toast(e.message,'error');if(els.onlineUpdateStatus){els.onlineUpdateStatus.textContent='Update check unavailable';els.onlineUpdateDetail.textContent=e.message}return null}finally{if(els.checkUpdatesBtn){els.checkUpdatesBtn.disabled=false;els.checkUpdatesBtn.textContent='Check now'}}
 }
@@ -3154,7 +3158,7 @@ async function openAboutModal(){
     if(els.aboutRuntimeVersion)els.aboutRuntimeVersion.textContent=mismatch?`Installed v${installed} • backend ${runtime?`v${runtime}`:'unknown'} • UI v${UI_VERSION}`:`Backend v${runtime||installed} matches installed v${installed}.`;
     els.aboutInstallPath.textContent=d.app_dir||'';els.aboutInstallPath.title=d.app_dir||'';
     els.aboutDataPath.textContent=d.data_dir||'';els.aboutDataPath.title=d.data_dir||'';
-    els.updatePackageInput.disabled=false;els.installUpdateBtn.disabled=!els.updatePackageInput.files?.[0];
+    els.updatePackageInput.disabled=PORTABLE_EDITION;els.installUpdateBtn.disabled=PORTABLE_EDITION||!els.updatePackageInput.files?.[0];
   }catch(e){if(els.aboutVersion)els.aboutVersion.textContent=`v${UI_VERSION}`;toast(e.message,'error')}
   checkOnlineUpdates(false,{quiet:true});
 }
@@ -3976,6 +3980,7 @@ async function ensureBackendVersion(){
 }
 
 async function ensureDesktopTaskbarIdentity(){
+  if(PORTABLE_EDITION)return;
   try{
     const h=await fetch('/api/health',{cache:'no-store'}).then(r=>r.json());
     if(h?.platform!=='win32')return;
@@ -3984,6 +3989,7 @@ async function ensureDesktopTaskbarIdentity(){
 }
 
 async function maybeOfferBackgroundService(){
+  if(PORTABLE_EDITION)return;
   try{
     const health=await api('/api/health');if(health.platform!=='win32'||health.service_mode)return;
     const service=await api('/api/service/status');
@@ -4090,6 +4096,18 @@ async function ensureAuthoritativeRuntime(){
 }
 
 (async function initializeApp(){
+  if(PORTABLE_EDITION){
+    document.querySelectorAll('[data-installed-only], [data-settings-tab="background"]').forEach(el=>el.classList.add('hidden'));
+    document.querySelectorAll('[data-portable-only]').forEach(el=>el.classList.remove('hidden'));
+    for(const id of ['settingsCompletionNotification','settingsCompletionOpenFolder']){
+      const checkbox=$(id);
+      if(checkbox)checkbox.closest('label')?.classList.add('hidden');
+    }
+    const password=$('providerPassword');
+    password.form?.setAttribute('autocomplete','off');
+    password.autocomplete='new-password';
+    password.placeholder='Re-enter after restarting NewzDeck';
+  }
   if(!(await ensureBackendVersion()))return;
   if(!(await ensureAuthoritativeRuntime()))return;
   ensureDesktopTaskbarIdentity();

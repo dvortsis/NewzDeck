@@ -65,7 +65,7 @@ Type: files; Name: "{app}\NewzDeckCore.exe"
 [Files]
 ; Overlay the exact source-built payload. Extra/generated files in the install
 ; directory are deliberately not purged during upgrades.
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\NewzDeck.portable"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\NewzDeck"; Filename: "{app}\NewzDeck.exe"; WorkingDir: "{app}"; IconFilename: "{app}\NewzDeck.ico"
@@ -283,34 +283,46 @@ end;
 
 procedure TerminateUpgradeNativeHelper(const ImageName: String);
 var
-  TaskKill, Params: String;
-  ResultCode: Integer;
+  Locator, Processes, Process: Variant;
+  InstalledPath: String;
+  ProcessHandle: THandle;
+  I: Integer;
 begin
-  TaskKill := ExpandConstant('{sys}\taskkill.exe');
-  if not FileExists(TaskKill) then
-  begin
-    Log('taskkill.exe is unavailable; Restart Manager will handle ' + ImageName + '.');
-    Exit;
+  InstalledPath := ExpandConstant('{app}\') + ImageName;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Processes := Locator.ConnectServer('.', 'root\CIMV2').ExecQuery(
+      'SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name=''' + ImageName + '''');
+    for I := 0 to Processes.Count - 1 do
+    begin
+      Process := Processes.ItemIndex(I);
+      if not VarIsNull(Process.ExecutablePath) then
+      begin
+        if CompareText(Process.ExecutablePath, InstalledPath) = 0 then
+        begin
+          ProcessHandle := OpenProcess(PROCESS_TERMINATE or SYNCHRONIZE, 0, Process.ProcessId);
+          if ProcessHandle <> 0 then
+          begin
+            try
+              if TerminateProcess(ProcessHandle, 0) <> 0 then
+                WaitForSingleObject(ProcessHandle, 2500);
+            finally
+              CloseHandle(ProcessHandle);
+            end;
+          end;
+        end;
+      end;
+    end;
+  except
+    Log('Could not enumerate installed ' + ImageName + '; Restart Manager will check its file.');
   end;
-
-  Params := '/F /T /IM ' + QuoteArg(ImageName);
-  if not Exec(TaskKill, Params, ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-  begin
-    Log('Could not launch taskkill.exe for ' + ImageName + '; Restart Manager will handle it.');
-    Exit;
-  end;
-
-  if ResultCode = 0 then
-    Log('Stopped upgrade helper ' + ImageName + '.')
-  else
-    Log('taskkill returned ' + IntToStr(ResultCode) + ' for ' + ImageName + ' (no matching process or an already-exiting process is harmless).');
 end;
 
 procedure StopUpgradeNativeHelpers();
 begin
   { v3.6.8 can leave NewzDeckPicker.exe alive for the old taskbar-fix path.
     Persistent native thumbnail/yEnc workers can also briefly outlive their
-    backend owner. Stop only NewzDeck-owned helper image names after the
+    backend owner. Stop only helpers from this installation after the
     tray/service handoff, then give Windows time to release executable maps. }
   TerminateUpgradeNativeHelper('NewzDeckPicker.exe');
   TerminateUpgradeNativeHelper('NewzDeckThumb.exe');
@@ -348,6 +360,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  if FileExists(ExpandConstant('{app}\NewzDeck.portable')) then
+  begin
+    Result := 'Choose a different installation folder. This folder contains NewzDeck Portable.';
+    Exit;
+  end;
   UpdateMode := IsUpdateMode();
   ManagedSilentUpdate := IsManagedSilentUpdate();
   ServiceWasInstalled := ServiceInstalled();

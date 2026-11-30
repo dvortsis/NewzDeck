@@ -48,6 +48,7 @@ def copy_app(stage: pathlib.Path, sabctools_package: pathlib.Path):
         "flat_output.py",
         "sab_engine.py",
         "automation_engine.py",
+        "portable_runtime.py",
         "yenc_decoder.py",
         "build-manifest.json",
         "start.bat",
@@ -55,6 +56,7 @@ def copy_app(stage: pathlib.Path, sabctools_package: pathlib.Path):
     ]:
         shutil.copy2(APP / rel, stage / rel)
     shutil.copytree(APP / "static", stage / "static")
+    (stage / "NewzDeck.portable").write_bytes(b"NewzDeck Portable 1\n")
     shutil.copy2(ASSETS / "NewzDeck.ico", stage / "NewzDeck.ico")
     shutil.copy2(ROOT / "README.txt", stage / "README.txt")
     shutil.copy2(ROOT / "UPDATING.txt", stage / "UPDATING.txt")
@@ -69,7 +71,7 @@ def copy_app(stage: pathlib.Path, sabctools_package: pathlib.Path):
     if not init_py.is_file() or len(pyds) != 1:
         raise SystemExit("SABCTools package must contain __init__.py and exactly one cp312 win_amd64 native extension")
     target = stage / "sabctools"
-    shutil.copytree(sabctools_package, target)
+    shutil.copytree(sabctools_package, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
 
 def build_go(stage: pathlib.Path):
@@ -102,7 +104,7 @@ def validate_source(version: str):
     run([
         sys.executable, "-m", "py_compile",
         str(APP / "server.py"), str(APP / "flat_output.py"), str(APP / "sab_engine.py"),
-        str(APP / "automation_engine.py"), str(APP / "yenc_decoder.py"),
+        str(APP / "automation_engine.py"), str(APP / "portable_runtime.py"), str(APP / "yenc_decoder.py"),
     ])
     node = shutil.which("node")
     if node:
@@ -165,6 +167,7 @@ def write_manifest(stage: pathlib.Path, version: str):
             {"path": "src/app/flat_output.py", "sha256": sha(APP / "flat_output.py")},
             {"path": "src/app/sab_engine.py", "sha256": sha(APP / "sab_engine.py")},
             {"path": "src/app/automation_engine.py", "sha256": sha(APP / "automation_engine.py")},
+            {"path": "src/app/portable_runtime.py", "sha256": sha(APP / "portable_runtime.py")},
             {"path": "src/app/yenc_decoder.py", "sha256": sha(APP / "yenc_decoder.py")},
             {"path": "src/app/static/app.js", "sha256": sha(APP / "static" / "app.js")},
             {"path": "src/app/static/index.html", "sha256": sha(APP / "static" / "index.html")},
@@ -212,7 +215,7 @@ def main():
         if bad:
             raise SystemExit(f"ZIP CRC failure: {bad}")
         required = list(HELPERS) + [
-            "server.py", "flat_output.py", "yenc_decoder.py", "version.txt", "LICENSE.txt",
+            "server.py", "flat_output.py", "portable_runtime.py", "NewzDeck.portable", "yenc_decoder.py", "version.txt", "LICENSE.txt",
             "SOURCE_MANIFEST.json", "static/tmdb-logo.svg", "sabctools/__init__.py",
             "sabctools/sabctools.cp312-win_amd64.pyd",
         ]

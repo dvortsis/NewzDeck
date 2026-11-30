@@ -8,6 +8,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -33,9 +34,15 @@ type healthReply struct {
 	ServiceMode          bool     `json:"service_mode"`
 	DesktopHeartbeatSeen bool     `json:"desktop_heartbeat_seen"`
 	DesktopHeartbeatAge  *float64 `json:"desktop_heartbeat_age_seconds"`
+	Portable             bool     `json:"portable"`
+	PackageID            string   `json:"package_id"`
+	Generation           string   `json:"runtime_generation"`
 }
 
-var httpClient = &http.Client{Timeout: 750 * time.Millisecond}
+var httpClient = &http.Client{
+	Timeout:       750 * time.Millisecond,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+}
 var kernel32 = syscall.NewLazyDLL("kernel32.dll")
 var procCreateMutexW = kernel32.NewProc("CreateMutexW")
 var procCloseHandle = kernel32.NewProc("CloseHandle")
@@ -377,6 +384,9 @@ func appDir() string {
 }
 
 func userRoot() string {
+	if portable != nil {
+		return portable.storage
+	}
 	if v := strings.TrimSpace(os.Getenv("NEWZDECK_USER_ROOT")); v != "" {
 		return v
 	}
@@ -397,32 +407,50 @@ func localVersion() string {
 
 func logLine(start time.Time, format string, args ...any) {
 	root := filepath.Join(userRoot(), "data")
+	if portable != nil {
+		root = filepath.Join(portable.storage, "logs")
+	}
 	_ = os.MkdirAll(root, 0755)
-	f, err := os.OpenFile(filepath.Join(root, "launcher-handoff.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	path := filepath.Join(root, "launcher-handoff.log")
+	if portable != nil && validatePortablePath(portable.root, path) != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		return
 	}
 	defer f.Close()
+	if portable != nil {
+		var info syscall.ByHandleFileInformation
+		if syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &info) != nil || info.NumberOfLinks > 1 {
+			return
+		}
+	}
 	msg := fmt.Sprintf(format, args...)
 	elapsed := time.Since(start).Round(time.Millisecond)
-    version := localVersion()
-    if version == "" {
-        version = "unknown"
-    }
-    _, _ = fmt.Fprintf(f, "%s [startup-v%s +%s] %s\r\n", time.Now().Format("2006-01-02 15:04:05.000"), version, elapsed, msg)
+	version := localVersion()
+	if version == "" {
+		version = "unknown"
+	}
+	_, _ = fmt.Fprintf(f, "%s [startup-v%s +%s] %s\r\n", time.Now().Format("2006-01-02 15:04:05.000"), version, elapsed, msg)
 }
 
 func acquireStartupMutex() (uintptr, bool) {
-	name, _ := syscall.UTF16PtrFromString(`Local\NewzDeck-Desktop-Startup-Handoff`)
+	handle, acquired, err := acquireNamedStartupMutex(`Local\NewzDeck-Desktop-Startup-Handoff`)
+	return handle, acquired || err != nil
+}
+
+func acquireNamedStartupMutex(mutex string) (uintptr, bool, error) {
+	name, _ := syscall.UTF16PtrFromString(mutex)
 	handle, _, callErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(name)))
 	if handle == 0 {
-		return 0, true
+		return 0, false, callErr
 	}
 	if errno, ok := callErr.(syscall.Errno); ok && errno == errorAlreadyExists {
 		procCloseHandle.Call(handle)
-		return 0, false
+		return 0, false, nil
 	}
-	return handle, true
+	return handle, true, nil
 }
 
 func closeHandle(h uintptr) {
@@ -519,11 +547,22 @@ func heartbeatActive(h healthReply) bool {
 }
 
 func health(port int) (healthReply, bool) {
+	return healthWithGeneration(port, "")
+}
+
+func healthWithGeneration(port int, generation string) (healthReply, bool) {
 	var h healthReply
 	if port < 1 {
 		return h, false
 	}
-	r, err := httpClient.Get(fmt.Sprintf("http://127.0.0.1:%d/api/health?startup=1", port))
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/health?startup=1", port), nil)
+	if err != nil {
+		return h, false
+	}
+	if generation != "" {
+		req.Header.Set("X-NewzDeck-Generation", generation)
+	}
+	r, err := httpClient.Do(req)
 	if err != nil {
 		return h, false
 	}
@@ -531,7 +570,7 @@ func health(port int) (healthReply, bool) {
 	if r.StatusCode != http.StatusOK {
 		return h, false
 	}
-	if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&h); err != nil {
 		return h, false
 	}
 	return h, h.OK
@@ -571,7 +610,7 @@ func currentHealth(version string) (int, healthReply, bool) {
 	// 100 ms startup tick.
 	for _, p := range primaryPorts() {
 		h, ok := health(p)
-		if ok && strings.TrimSpace(h.Version) == version {
+		if ok && !h.Portable && strings.TrimSpace(h.Version) == version {
 			return p, h, true
 		}
 	}
@@ -584,7 +623,7 @@ func anyExistingHealth() (int, healthReply, bool) {
 	// the compatibility cleanup path.
 	for _, p := range candidatePorts() {
 		h, ok := health(p)
-		if ok && strings.TrimSpace(h.Version) != "" {
+		if ok && !h.Portable && strings.TrimSpace(h.Version) != "" {
 			return p, h, true
 		}
 	}
@@ -594,6 +633,9 @@ func anyExistingHealth() (int, healthReply, bool) {
 func launchDetached(path string, env []string, args ...string) error {
 	cmd := exec.Command(path, args...)
 	cmd.Dir = appDir()
+	if portable != nil {
+		cmd.Dir = portable.root
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x00000008}
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = nil, nil, nil
 	if env != nil {
@@ -603,6 +645,19 @@ func launchDetached(path string, env []string, args ...string) error {
 }
 
 func runtimePython() string {
+	if portable != nil {
+		for _, dir := range []string{filepath.Join(portable.storage, "runtime"), filepath.Join(portable.root, "runtime")} {
+			for _, name := range []string{"pythonw.exe", "python.exe"} {
+				path := filepath.Join(dir, name)
+				if validatePortablePath(portable.root, path) == nil {
+					if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
+						return path
+					}
+				}
+			}
+		}
+		return ""
+	}
 	candidates := []string{
 		filepath.Join(appDir(), "runtime", "pythonw.exe"),
 		filepath.Join(appDir(), "runtime", "python.exe"),
@@ -656,6 +711,10 @@ func startFastDesktopBackend(python, version string) error {
 }
 
 func findBrowser() string {
+	return findBrowserExecutable("")
+}
+
+func findBrowserExecutable(preferred string) string {
 	pf := strings.TrimSpace(os.Getenv("ProgramFiles"))
 	pfx86 := strings.TrimSpace(os.Getenv("ProgramFiles(x86)"))
 	local := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
@@ -665,9 +724,10 @@ func findBrowser() string {
 		filepath.Join(pf, "Google", "Chrome", "Application", "chrome.exe"),
 		filepath.Join(pfx86, "Google", "Chrome", "Application", "chrome.exe"),
 		filepath.Join(local, "Google", "Chrome", "Application", "chrome.exe"),
+		filepath.Join(local, "Microsoft", "Edge", "Application", "msedge.exe"),
 	}
 	for _, p := range candidates {
-		if p == "" {
+		if !filepath.IsAbs(p) || (preferred != "" && filepath.Base(p) != preferred) {
 			continue
 		}
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
@@ -675,6 +735,9 @@ func findBrowser() string {
 		}
 	}
 	for _, name := range []string{"msedge.exe", "chrome.exe"} {
+		if preferred != "" && name != preferred {
+			continue
+		}
 		if p, err := exec.LookPath(name); err == nil {
 			return p
 		}
@@ -820,9 +883,17 @@ func provisionRuntime(start time.Time) error {
 	}
 	target := filepath.Join(appDir(), "runtime")
 	tmp := filepath.Join(appDir(), fmt.Sprintf("runtime.new-%d", os.Getpid()))
-	_ = os.RemoveAll(tmp)
-	if err := os.MkdirAll(tmp, 0755); err != nil {
-		return err
+	if portable != nil {
+		target = filepath.Join(portable.storage, "runtime")
+		tmp, err = os.MkdirTemp(portable.temp, "runtime-new-")
+		if err != nil {
+			return err
+		}
+	} else {
+		_ = os.RemoveAll(tmp)
+		if err := os.MkdirAll(tmp, 0755); err != nil {
+			return err
+		}
 	}
 	if err := unzipRuntime(data, tmp); err != nil {
 		_ = os.RemoveAll(tmp)
@@ -854,8 +925,269 @@ func fatal(start time.Time, format string, args ...any) {
 	messageBox(msg, "NewzDeck", mbOK|mbIconError)
 }
 
+const portableMarker = "NewzDeck.portable"
+
+type portablePaths struct {
+	root, storage, temp, id string
+}
+
+type portablePortRecord struct {
+	Port       int    `json:"port"`
+	PackageID  string `json:"package_id"`
+	Generation string `json:"runtime_generation"`
+}
+
+var portable *portablePaths
+
+func detectPortable() (*portablePaths, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("could not locate the NewzDeck launcher: %w", err)
+	}
+	root, err := filepath.EvalSymlinks(filepath.Dir(exe))
+	if err != nil {
+		return nil, fmt.Errorf("could not resolve the NewzDeck folder: %w", err)
+	}
+	marker := filepath.Join(root, portableMarker)
+	st, err := os.Lstat(marker)
+	if os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > 128 {
+		return nil, fmt.Errorf("invalid NewzDeck portable marker at %s", marker)
+	}
+	if err := validatePortablePath(root, marker); err != nil {
+		return nil, err
+	}
+	if data, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(data)) != "NewzDeck Portable 1" {
+		return nil, fmt.Errorf("invalid NewzDeck portable marker at %s", marker)
+	}
+	directory, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	var info syscall.ByHandleFileInformation
+	if err := syscall.GetFileInformationByHandle(syscall.Handle(directory.Fd()), &info); err != nil {
+		return nil, err
+	}
+	identity := fmt.Sprintf("%s:%x:%x:%x", strings.ToLower(root), info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow)
+	storage := filepath.Join(root, "storage")
+	return &portablePaths{root, storage, filepath.Join(storage, "temp"), fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))}, nil
+}
+
+func validatePortablePath(root, path string) error {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, `..\`) {
+		return fmt.Errorf("portable path escapes the package: %s", path)
+	}
+	for p := path; !strings.EqualFold(p, root); p = filepath.Dir(p) {
+		wide, err := syscall.UTF16PtrFromString(p)
+		if err != nil {
+			return err
+		}
+		attrs, err := syscall.GetFileAttributes(wide)
+		if err == nil && attrs&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return fmt.Errorf("portable path uses a link or reparse point: %s", p)
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("could not inspect portable path %s: %w", p, err)
+		}
+	}
+	return nil
+}
+
+func (p *portablePaths) prepare() error {
+	for _, name := range []string{"", "temp", "logs", "browser-profile"} {
+		dir := filepath.Join(p.storage, name)
+		if err := validatePortablePath(p.root, dir); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		f, err := os.CreateTemp(dir, ".write-test-")
+		if err != nil {
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		if err := os.Remove(f.Name()); err != nil {
+			return err
+		}
+	}
+	return filepath.WalkDir(p.storage, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type()&os.ModeType != 0 && !entry.IsDir() {
+			return fmt.Errorf("portable storage contains a link or special file: %s", path)
+		}
+		return nil
+	})
+}
+
+func (p *portablePaths) portRecord() portablePortRecord {
+	var rec portablePortRecord
+	b, err := os.ReadFile(filepath.Join(p.storage, "desktop-port.json"))
+	if err != nil || json.Unmarshal(b, &rec) != nil || rec.Port < 1024 || rec.Port > 65535 {
+		return portablePortRecord{}
+	}
+	return rec
+}
+
+func (p *portablePaths) ownHealth(rec portablePortRecord) (healthReply, bool) {
+	if p.id != rec.PackageID || len(rec.Generation) != 64 {
+		return healthReply{}, false
+	}
+	h, ok := healthWithGeneration(rec.Port, rec.Generation)
+	return h, ok && h.Portable && h.DesktopMode && !h.ServiceMode && h.PackageID == p.id && h.Generation == rec.Generation
+}
+
+func (p *portablePaths) childEnv(values map[string]string) []string {
+	for _, key := range []string{"TEMP", "TMP", "TMPDIR"} {
+		values[key] = p.temp
+	}
+	return withEnv(os.Environ(), values)
+}
+
+func preparePortableProfile(profile string) error {
+	directory := filepath.Join(profile, "Default")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return err
+	}
+	prefs := filepath.Join(directory, "Preferences")
+	file, err := os.OpenFile(prefs, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if os.IsExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, writeErr := io.WriteString(file, `{"credentials_enable_service":false,"credentials_enable_autosignin":false,"profile":{"password_manager_enabled":false}}`)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(prefs)
+		return fmt.Errorf("could not initialize portable browser preferences: %v / %v", writeErr, closeErr)
+	}
+	return nil
+}
+
+func runPortable(start time.Time, p *portablePaths) error {
+	mutex, acquired, err := acquireNamedStartupMutex(`Local\NewzDeck-Portable-` + p.id)
+	if err != nil {
+		return fmt.Errorf("could not coordinate startup for this portable folder: %w", err)
+	}
+	if !acquired {
+		return nil
+	}
+	defer closeHandle(mutex)
+	if err := p.prepare(); err != nil {
+		return fmt.Errorf("NewzDeck cannot use portable storage at %s: %w", p.storage, err)
+	}
+	portable = p
+	version := localVersion()
+	if version == "" {
+		return fmt.Errorf("NewzDeck Portable could not read version.txt. Extract the complete ZIP and try again")
+	}
+	preferred := ""
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "--browser=edge":
+			preferred = "msedge.exe"
+		case "--browser=chrome":
+			preferred = "chrome.exe"
+		}
+	}
+	browser := findBrowserExecutable(preferred)
+	if browser == "" {
+		return fmt.Errorf("NewzDeck Portable requires Microsoft Edge or Google Chrome to open its dedicated browser profile")
+	}
+	profile := filepath.Join(p.storage, "browser-profile", strings.TrimSuffix(filepath.Base(browser), ".exe"))
+	if err := preparePortableProfile(profile); err != nil {
+		return fmt.Errorf("could not prepare a portable browser profile: %w", err)
+	}
+	rec := p.portRecord()
+	if h, ok := p.ownHealth(rec); ok {
+		if h.Version != version {
+			return fmt.Errorf("NewzDeck Portable v%s is still running from this folder. Close its window and wait for the backend to exit before starting v%s", h.Version, version)
+		}
+		if heartbeatActive(h) {
+			return nil
+		}
+	} else {
+		if err := provisionRuntime(start); err != nil {
+			return fmt.Errorf("NewzDeck Portable could not prepare Python: %w", err)
+		}
+		server := filepath.Join(p.root, "server.py")
+		if err := validatePortablePath(p.root, server); err != nil {
+			return err
+		}
+		if st, err := os.Stat(server); err != nil || !st.Mode().IsRegular() {
+			return fmt.Errorf("NewzDeck Portable could not read server.py. Extract the complete ZIP and try again")
+		}
+		var token [32]byte
+		if _, err := rand.Read(token[:]); err != nil {
+			return err
+		}
+		generation := fmt.Sprintf("%x", token[:])
+		env := p.childEnv(map[string]string{
+			"NEWZDECK_PORTABLE_ROOT": p.root, "NEWZDECK_PORTABLE_ID": p.id,
+			"NEWZDECK_PORTABLE_GENERATION": generation, "NEWZDECK_PORT": strconv.Itoa(rec.Port),
+			"NEWZDECK_LAUNCHER_PID": strconv.Itoa(os.Getpid()),
+		})
+		if err := launchDetached(runtimePython(), env, "-B", server); err != nil {
+			return fmt.Errorf("NewzDeck Portable could not start its backend: %w", err)
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			rec = p.portRecord()
+			if rec.Generation == generation {
+				if h, ok := p.ownHealth(rec); ok && h.Version == version {
+					break
+				}
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("NewzDeck Portable did not start. Check storage permissions and %s", filepath.Join(p.storage, "logs", "backend-startup.log"))
+			}
+			time.Sleep(125 * time.Millisecond)
+		}
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/", rec.Port)
+	if err := launchDetached(browser, p.childEnv(map[string]string{}), "--app="+url, "--start-maximized",
+		"--user-data-dir="+profile, "--disable-sync", "--no-first-run",
+		"--disable-background-mode", "--disable-crash-reporter"); err != nil {
+		return fmt.Errorf("NewzDeck Portable could not open its browser window: %w", err)
+	}
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		if h, ok := p.ownHealth(rec); ok && heartbeatActive(h) {
+			break
+		}
+		time.Sleep(125 * time.Millisecond)
+	}
+	return nil
+}
+
 func main() {
 	started := time.Now()
+	if detected, err := detectPortable(); err != nil {
+		messageBox(err.Error(), "NewzDeck Portable", mbOK|mbIconError)
+		return
+	} else if detected != nil {
+		for _, arg := range os.Args[1:] {
+			if arg == "--close-app-windows" || arg == "--taskbar-identify" {
+				return
+			}
+		}
+		if err := runPortable(started, detected); err != nil {
+			messageBox(err.Error(), "NewzDeck Portable", mbOK|mbIconError)
+		}
+		return
+	}
 	for _, arg := range os.Args[1:] {
 		if arg == "--close-app-windows" {
 			os.Exit(closeNewzDeckBrowserWindows(started))

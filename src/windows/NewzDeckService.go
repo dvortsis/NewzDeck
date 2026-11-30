@@ -413,6 +413,9 @@ func runHelper(action string) error {
 	}
 }
 func main() {
+	if _, err := os.Lstat(filepath.Join(appDir(), "NewzDeck.portable")); !os.IsNotExist(err) {
+		os.Exit(1)
+	}
 	if hasArg("--service") {
 		_ = runAsService()
 		return

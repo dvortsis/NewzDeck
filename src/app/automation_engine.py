@@ -593,8 +593,11 @@ DEFAULT_PROFILES = [
 ]
 
 class MediaAutomationEngine:
-    def __init__(self, data_dir: Path, protect_secret: Callable[[str], str], unprotect_secret: Callable[[str], str], download_manager, get_providers: Callable[[], list[dict[str,Any]]], version='3.7.34'):
+    portable_runtime = None
+
+    def __init__(self, data_dir: Path, protect_secret: Callable[[str], str], unprotect_secret: Callable[[str], str], download_manager, get_providers: Callable[[], list[dict[str,Any]]], version='3.7.34', *, portable_runtime=None):
         self.data_dir = Path(data_dir)
+        self.portable_runtime = portable_runtime
         self.library_file = self.data_dir / 'media-library.json'
         self.config_file = self.data_dir / 'media-automation-config.json'
         self.indexers_file = self.data_dir / 'indexers.json'
@@ -836,6 +839,8 @@ class MediaAutomationEngine:
     def _library(self):
         x=_read(self.library_file,[])
         if not isinstance(x,list): return []
+        if self.portable_runtime:
+            x=self.portable_runtime.decode_paths(x, require_contained=True)
         # v3.5.15: Automatic TV library naming means the canonical series title,
         # not the historical ``Title (Year)`` convention.  Normalize persisted
         # automatic values on read so existing libraries (for example
@@ -857,9 +862,31 @@ class MediaAutomationEngine:
             desired=self._tv_default_library_title(item)
             if current!=desired or source!='auto':
                 item['library_title']=desired; item['library_title_source']='auto'; changed=True
-        if changed: _write(self.library_file,x)
+        if changed: self._save_library(x)
         return x
-    def _save_library(self,x): _write(self.library_file,x)
+    def _save_library(self,x):
+        _write(self.library_file,self.portable_library_for_restore(x) if self.portable_runtime else x)
+
+    def portable_library_for_restore(self, library):
+        runtime = self.portable_runtime
+        library = runtime.decode_paths(library, require_contained=True)
+        for item in library:
+            if isinstance(item, dict) and item.get('root_folder'):
+                item['root_folder'] = str(runtime.path(item['root_folder'], within='library'))
+        return runtime.encode_paths(library)
+
+    def portable_config_for_restore(self, config):
+        runtime = self.portable_runtime
+        result = dict(config)
+        for key in ('tv_roots', 'movie_roots'):
+            result[key] = [runtime.stored_path(path, within='library') for path in result.get(key) or []]
+        for key in ('tv_root', 'movie_root'):
+            if result.get(key):
+                result[key] = runtime.stored_path(result[key], within='library')
+        return result
+
+    def _write_config(self, config):
+        _write(self.config_file,self.portable_config_for_restore(config) if self.portable_runtime else config)
     def _profiles(self):
         x=self._read_small_cached(self.profiles_file,DEFAULT_PROFILES); return x if isinstance(x,list) and x else copy.deepcopy(DEFAULT_PROFILES)
     def _indexers(self):
@@ -867,6 +894,8 @@ class MediaAutomationEngine:
     def _config(self):
         x=self._read_small_cached(self.config_file,{})
         x=x if isinstance(x,dict) else {}
+        if self.portable_runtime:
+            x=self.portable_runtime.decode_paths(x)
 
         changed=False
         for plural,singular in (('tv_roots','tv_root'),('movie_roots','movie_root')):
@@ -879,6 +908,8 @@ class MediaAutomationEngine:
             cleaned=[]; seen=set()
             for value in roots:
                 path=str(value or '').strip()
+                if path and self.portable_runtime:
+                    path=str(self.portable_runtime.path(path, within='library'))
                 key=path.casefold()
                 if path and key not in seen:
                     cleaned.append(path); seen.add(key)
@@ -941,7 +972,7 @@ class MediaAutomationEngine:
         if not old_tv_file or old_tv_file == '{title} ({year}) - {episode_token} - {episode_title}':
             if old_tv_file != '{library_title} - {episode_token} - {episode_title}': x['tv_file_template']='{library_title} - {episode_token} - {episode_title}'; changed=True
         if changed:
-            _write(self.config_file,x)
+            self._write_config(x)
         return x
     def _activity(self):
         x=_read(self.activity_file,[]); return x if isinstance(x,list) else []
@@ -951,6 +982,8 @@ class MediaAutomationEngine:
 
     def _auto_runtime(self):
         x=_read(self.automation_runtime_file,{})
+        if self.portable_runtime:
+            x=self.portable_runtime.decode_paths(x)
         if not isinstance(x,dict): x={}
         if not isinstance(x.get('targets'),dict): x['targets']={}
         return x
@@ -1042,7 +1075,7 @@ class MediaAutomationEngine:
             value=self._prune_orphan_targets_in_value(value,force=force)
             after=json.dumps(value,ensure_ascii=False,separators=(',',':'))
             if after!=before:
-                _write_compact(self.automation_runtime_file,value)
+                self._write_auto_runtime(value)
             return dict(value.get('runtime_prune') or {})
 
     def automation_runtime_efficiency(self) -> dict[str,Any]:
@@ -1111,7 +1144,10 @@ class MediaAutomationEngine:
             # v3.6.49: this file can contain thousands of targets and is rewritten
             # frequently. Compact JSON preserves identical data while reducing write
             # amplification and disk/cache pressure by roughly the pretty-print gap.
-            _write_compact(self.automation_runtime_file,value)
+            self._write_auto_runtime(value)
+
+    def _write_auto_runtime(self, value):
+        _write_compact(self.automation_runtime_file,self.portable_runtime.encode_paths(value) if self.portable_runtime else value)
 
     @staticmethod
     def _runtime_target_stamp(rec:dict[str,Any]|None) -> float:
@@ -3086,6 +3122,8 @@ class MediaAutomationEngine:
                     vals=[]; seen=set()
                     for x in data[k]:
                         p=str(x or '').strip(); key=p.casefold()
+                        if p and self.portable_runtime:
+                            p=str(self.portable_runtime.path(p, within='library')); key=p.casefold()
                         if p and key not in seen:
                             vals.append(p); seen.add(key)
                     c[k]=vals[:20]; changed_root_keys.add(k)
@@ -3127,7 +3165,7 @@ class MediaAutomationEngine:
                 if k in data:
                     value=str(data.get(k) or '').strip()
                     if value: c[k]=value[:240]
-            _write(self.config_file,c)
+            self._write_config(c)
 
 
             if changed_root_keys:
@@ -3156,7 +3194,7 @@ class MediaAutomationEngine:
                     try:
                         plain=self.unprotect_secret(v); c[secret_key]=self.protect_secret(plain, True); changed+=1
                     except Exception: pass
-            _write(self.config_file,c)
+            self._write_config(c)
             idx=self._indexers()
             for rec in idx:
                 v=str(rec.get('api_key_protected') or '')
@@ -3272,14 +3310,14 @@ class MediaAutomationEngine:
             c['metadata_installation_secret_protected']=self.protect_secret(bootstrap)
             c.pop('metadata_access_token_protected',None)
             token=''
-            _write(self.config_file,c)
+            self._write_config(c)
         return installation_id,bootstrap,token
 
     def _metadata_clear_access_token(self):
         with self.lock:
             c=self._config()
             if 'metadata_access_token_protected' in c:
-                c.pop('metadata_access_token_protected',None); _write(self.config_file,c)
+                c.pop('metadata_access_token_protected',None); self._write_config(c)
 
     def _metadata_register_installation(self) -> str:
         base=self._metadata_service_base()
@@ -3295,7 +3333,7 @@ class MediaAutomationEngine:
         if not token:
             raise ValueError('Metadata Service did not issue an installation credential')
         with self.lock:
-            c=self._config(); c['metadata_access_token_protected']=self.protect_secret(token); c['metadata_authenticated_at']=_now(); _write(self.config_file,c)
+            c=self._config(); c['metadata_access_token_protected']=self.protect_secret(token); c['metadata_authenticated_at']=_now(); self._write_config(c)
         return token
 
     def _metadata_api(self, path:str, params:dict[str,Any]|None=None, timeout:int=12, *, allow_cached_fallback:bool=True):
@@ -5894,6 +5932,8 @@ class MediaAutomationEngine:
     def _resolve_root(self, item: dict[str,Any], required_bytes:int=0) -> Path | None:
         configured=str(item.get('root_folder') or '').strip()
         if configured:
+            if self.portable_runtime:
+                return self.portable_runtime.path(configured, within='library')
             return Path(configured).expanduser()
         cfg=self._config(); roots=[Path(str(x).strip()).expanduser() for x in (cfg.get('tv_roots' if item.get('kind')=='tv' else 'movie_roots') or []) if str(x).strip()]
         if not roots: return None
@@ -6235,8 +6275,15 @@ class MediaAutomationEngine:
         try:
             emit(2,'Smart Import • preparing media transaction')
             for i,e in enumerate(actionable):
-                src=Path(e['source']); dest=Path(e['dest']); dest.parent.mkdir(parents=True,exist_ok=True)
+                src=Path(e['source']); dest=Path(e['dest'])
                 temp=dest.with_name(dest.name+f'.newzdeck-{os.getpid()}-{i}.tmp')
+                if self.portable_runtime:
+                    self.portable_runtime.path(src)
+                    self.portable_runtime.path(temp, within='library')
+                    self.portable_runtime.path(dest, within='library')
+                    if e.get('existing_path'):
+                        self.portable_runtime.path(e['existing_path'], within='library')
+                dest.parent.mkdir(parents=True,exist_ok=True)
                 src_size=max(0,int(src.stat().st_size))
                 moved_source=False
                 try:
@@ -6470,6 +6517,12 @@ class MediaAutomationEngine:
             lib=self._library()
             item=next((x for x in lib if str(x.get('id'))==str(context.get('item_id') or '')),None) if not one_time else None
             planned=str(context.get('planned_root_folder') or '').strip()
+            if self.portable_runtime:
+                if planned:
+                    planned=str(self.portable_runtime.path(planned, within='library'))
+                candidates=[self.portable_runtime.path(path) for path in candidates]
+                if staging_dir:
+                    staging_dir=self.portable_runtime.path(staging_dir)
             if one_time:
                 profiles=self._profiles(); profile=next((p for p in profiles if str(p.get('id'))==str(context.get('quality_profile_id') or '')),profiles[0])
                 provisional={'kind':str(context.get('kind') or 'movie'),'title':str(context.get('title') or ''),'year':context.get('year'),'root_folder':planned}
@@ -6698,6 +6751,8 @@ class MediaAutomationEngine:
         return {'ok':True,'destination':primary,'destinations':[x['destination'] for x in all_final],'files':imported,'kept_files':kept_existing_files,'quality':str((all_final[0].get('quality') if all_final else context.get('release_quality')) or 'Unknown'),'kind':item.get('kind'),'item_id':'' if one_time else item.get('id'),'one_time':one_time,'target_label':target_label,'release_title':str(context.get('release_title') or ''),'release_size':int(context.get('release_size') or 0),'verified':True,'imported_count':len(imported),'season_pack':bool(context.get('season_pack')),'inspection':inspections,'needs_attention_count':len(attention),'cleanup_safe':len(attention)==0,'kept_existing':sum(1 for e in entries if e.get('action') in {'DUPLICATE','KEEP_EXISTING'})}
 
     def _manual_library_import_request(self, item_id:str, source_folder:str, season:Any=None, episode:Any=None, *, preview:bool=False) -> dict[str,Any]:
+        if self.portable_runtime and str(source_folder or '').strip():
+            source_folder=str(self.portable_runtime.path(source_folder))
         """Resolve one explicit TV library import without changing persistent state."""
         source=Path(str(source_folder or '').strip().strip('"')).expanduser()
         if not str(source_folder or '').strip():

@@ -20,7 +20,19 @@ The canonical workflow produces:
 - `NewzDeck_vX.Y.Z_Setup.exe`
 - `NewzDeck_vX.Y.Z_SHA256.txt`
 
-The Portable build compiles all five NewzDeck-owned Windows executables from the Go source under `src/windows/` and packages the application source/static files from `src/app/`. The installer is built from that validated Portable payload.
+The Portable build compiles all five NewzDeck-owned Windows executables from the Go source under `src/windows/` and packages the application source/static files from `src/app/`. The installer uses that validated payload and excludes the root `NewzDeck.portable` marker. Keep that marker beside `NewzDeck.exe` in ZIP distributions.
+
+## Portable runtime
+
+The launcher resolves the package from its executable and checks write access before starting Python or the browser. Data and browser profiles live under `storage`. Edge and Chrome get separate profiles and start with sync disabled. An authenticated runtime generation and package identity scope the remembered localhost port to the directory. A collision moves the UI to another port, and application settings still load from `storage/data`.
+
+Downloads use the existing in-process engine. SABnzbd 5.1.3 registers its API endpoint and key in the shared Windows registry on startup and deletes that entry on shutdown. Portable skips that executable. Setup retains the private SAB engine. [SABnzbd Windows registry implementation](https://github.com/sabnzbd/sabnzbd/blob/5.1.3/sabnzbd/utils/apireg.py)
+
+User credentials are kept in backend memory for the current session. Files contain opaque references. Users can make an explicit encrypted Complete Backup with its own passphrase. A future persistent store needs an authenticated, passphrase-protected format, an explicit unlock flow, versioned key derivation and encryption parameters, and tests for wrong passphrases, tampering, relocation, interruption, and recovery. Before allowing SAB in Portable, use a verified build without shared Windows registration and audit provider credentials in its active config, recovery copies, logs, and runtime files.
+
+Setup updates, service controls, tray autostart, the automatic UnRAR installer, and completion notifications are unavailable in portable mode. Watch folders, download destinations, and automation library roots must be inside their corresponding `storage` directories. Place optional portable tool executables in `storage/tools`. Where available, NewzDeck can provision the pinned PAR2 ZIP under storage. Configuration exports remain user-directed downloads.
+
+Run `python release/windows/validate-portable-isolation.py` for the synthetic Windows backend checks. Add `--portable-zip` with a locally built ZIP and `--runtime-dir` with the extracted CPython runtime to test Edge and Chrome app mode, previews, and WIC thumbnails. Use `--launcher-dir` in place of `--portable-zip` to test the compiled Go helpers with the current source. The native test opens temporary browser windows and closes those test processes when done. Complete the independent process-tree file and registry audit in the [validation report](../../docs/VALIDATION_REPORT.md) before releasing Portable isolation.
 
 ## Canonical toolchain
 

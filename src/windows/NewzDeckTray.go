@@ -706,6 +706,13 @@ func acquireMutex() (uintptr, bool) {
 }
 
 func main() {
+	executable, err := os.Executable()
+	if err != nil {
+		os.Exit(1)
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(executable), "NewzDeck.portable")); !os.IsNotExist(err) {
+		os.Exit(1)
+	}
 	// The hidden Win32 window and its message queue are thread-affine. Keep the
 	// entire tray UI lifetime on one Windows thread so long idle/session changes
 	// cannot resume the goroutine on a different OS thread.
@@ -714,8 +721,10 @@ func main() {
 
 	a.appDir = argValue("--app-dir", "")
 	if a.appDir == "" {
-		executable, _ := os.Executable()
 		a.appDir = filepath.Dir(executable)
+	}
+	if _, err := os.Lstat(filepath.Join(a.appDir, "NewzDeck.portable")); !os.IsNotExist(err) {
+		os.Exit(1)
 	}
 	a.userRoot = argValue("--user-root", filepath.Join(os.Getenv("LOCALAPPDATA"), "NewzDeck"))
 	a.version = argValue("--version", "3.7.34")
