@@ -143,6 +143,26 @@ jobs:
           go build -trimpath -ldflags='-H windowsgui' -o (Join-Path $env:RUNNER_TEMP 'picker-source-smoke.exe') src/windows/NewzDeckPicker.go
           go build -trimpath -ldflags='-s -w -H windowsgui -buildid=' -o (Join-Path $env:RUNNER_TEMP 'launcher-source-smoke.exe') src/windows/NewzDeckLauncher.go
 
+      - name: Validate Portable source, browse viewport, and spam filtering
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          # The Portable fixture exercises NTFS hard links on the system volume.
+          $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+          $env:TMP = $env:TEMP
+          New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+          python -m py_compile src/app/portable_runtime.py src/app/spam_filter.py release/windows/validate-portable-isolation.py release/windows/validate-spam-filter.py
+          python release/windows/validate-portable-isolation.py
+          python release/windows/validate-spam-filter.py
+          node release/windows/validate-browse-stability.js
+
+          $env:NEWZDECK_BENCH_BROWSER = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+          if (-not (Test-Path -LiteralPath $env:NEWZDECK_BENCH_BROWSER -PathType Leaf)) { throw 'Chrome is required for the Windows browser regression checks.' }
+          node release/windows/validate-browse-stability.js --browser
+          node release/windows/validate-spam-filter-ui.js
+
       - name: Check out exact SABCTools 9.6.3 source
         uses: actions/checkout@v6
         with:
@@ -224,7 +244,8 @@ jobs:
 
           $required = @(
             'version.txt','NewzDeck.exe','NewzDeckService.exe','NewzDeckTray.exe','NewzDeckPicker.exe','NewzDeckThumb.exe',
-            'NewzDeck.ico','server.py','sab_engine.py','automation_engine.py','yenc_decoder.py',
+            'NewzDeck.ico','NewzDeck.portable','server.py','flat_output.py','sab_engine.py','automation_engine.py',
+            'portable_runtime.py','spam_filter.py','yenc_decoder.py',
             'sabctools\__init__.py','sabctools\sabctools.cp312-win_amd64.pyd',
             'static\index.html','static\app.js','static\styles.css','static\themes.css','static\tmdb-logo.svg','SOURCE_MANIFEST.json'
           )
@@ -234,6 +255,7 @@ jobs:
           foreach ($forbidden in @('NewzDeckBootstrap.exe','NewzDeckCore.exe','NewzDeckYenc.exe','PORTABLE_TESTING.txt','start.sh')) {
             if (Test-Path -LiteralPath (Join-Path $payload $forbidden)) { throw "Portable contains forbidden '$forbidden'." }
           }
+          if ((Get-Content -LiteralPath (Join-Path $payload 'NewzDeck.portable') -Raw).Trim() -cne 'NewzDeck Portable 1') { throw 'Portable marker is wrong.' }
           if ((Get-Content -LiteralPath (Join-Path $payload 'version.txt') -Raw).Trim() -cne $env:VERSION) { throw 'Portable version.txt is wrong.' }
           $generatedServer = Get-Content -LiteralPath (Join-Path $payload 'server.py') -Raw
           if (-not $generatedServer.Contains(('APP_VERSION = "{0}"' -f $env:VERSION))) { throw 'Portable server.py APP_VERSION is wrong.' }
@@ -245,6 +267,15 @@ jobs:
           if ([string]$buildManifest.version -cne $env:VERSION -or [string]$buildManifest.adapter_version -cne $env:VERSION) { throw 'Portable build-manifest identities are wrong.' }
           $manifest = Get-Content -LiteralPath (Join-Path $payload 'SOURCE_MANIFEST.json') -Raw | ConvertFrom-Json
           if (@($manifest.newzdeck_owned_binaries).Count -ne 5) { throw 'Expected exactly five NewzDeck-owned Windows binaries.' }
+          foreach ($module in @('portable_runtime.py','spam_filter.py')) {
+            $sourcePath = "src/app/$module"
+            $sourceHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $payloadHash = (Get-FileHash -LiteralPath (Join-Path $payload $module) -Algorithm SHA256).Hash.ToLowerInvariant()
+            $entry = @($manifest.application_source | Where-Object { $_.path -ceq $sourcePath })
+            if ($entry.Count -ne 1 -or $entry[0].sha256 -cne $sourceHash -or $payloadHash -cne $sourceHash) {
+              throw "Portable source provenance is wrong for '$module'."
+            }
+          }
           $sab = @($manifest.vendored_python_packages | Where-Object { $_.name -ceq 'sabctools' })
           if ($sab.Count -ne 1 -or [string]$sab[0].version -cne '9.6.3' -or [string]$sab[0].upstream_commit -cne $env:SABCTOOLS_COMMIT) {
             throw 'Portable SABCTools provenance is wrong.'
@@ -310,7 +341,7 @@ jobs:
           "portable_sha256=$portableHash" >> $env:GITHUB_OUTPUT
           "checksum_sha256=$((Get-FileHash -LiteralPath $checksum -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
-      - name: Smoke-test clean install and retired-helper cleanup
+      - name: Smoke-test clean install, edition identity, and retired-helper cleanup
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -322,6 +353,10 @@ jobs:
             if ($UpdateMode) { $args += '/update'; $args += '/FORCECLOSEAPPLICATIONS' }
             $p = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Setup smoke test failed with exit code $($p.ExitCode)." }
+            if (Test-Path -LiteralPath (Join-Path $installDir 'NewzDeck.portable')) { throw 'Setup contains the Portable edition marker.' }
+            foreach ($module in @('portable_runtime.py','spam_filter.py')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $installDir $module) -PathType Leaf)) { throw "Setup is missing '$module'." }
+            }
           }
 
           Run-Setup $false
@@ -332,7 +367,7 @@ jobs:
           Set-Content -LiteralPath (Join-Path $installDir 'NewzDeckYenc.exe') -Value 'legacy-helper-placeholder' -Encoding ascii
           Run-Setup $true
           if (Test-Path -LiteralPath (Join-Path $installDir 'NewzDeckYenc.exe')) { throw 'Installed upgrade did not delete the retired NewzDeckYenc.exe.' }
-          Write-Host 'Clean-install and retired-helper upgrade cleanup smoke tests passed.'
+          Write-Host 'Clean-install, edition identity, and retired-helper upgrade cleanup smoke tests passed.'
 
       - name: Create or verify immutable annotated source tag
         shell: pwsh

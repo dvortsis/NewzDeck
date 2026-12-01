@@ -181,3 +181,33 @@ python release/windows/validate-spam-filter.py
 $env:NEWZDECK_BENCH_BROWSER = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 node release/windows/validate-spam-filter-ui.js
 ```
+
+## Phase 5 release validation
+
+The Windows release workflow now runs the Portable source isolation fixture, browse model and Chrome viewport fixtures, and Python and Chrome spam-filter fixtures before the build. The ZIP check validates the edition marker and compares the shipped `portable_runtime.py` and `spam_filter.py` with the checkout and `SOURCE_MANIFEST.json`. The clean and upgrade Setup smoke runs check that both modules are present and the Portable marker is absent. [Windows release workflow](../.github/workflows/publish-release-trigger.yml)
+
+| Check | November 30, 2026 result |
+| --- | --- |
+| Source and browser regression | All 43 validator invocations and three Go source smoke builds passed locally with CPython 3.12.10, Go 1.23.2, Node 26.13.1 and Chrome 158.0.8127.37. Both browser fixtures passed in disposable profiles after running outside the workstation's process sandbox with Chrome sandboxing enabled. |
+| Portable build evidence | The ZIP from `79f6002` passed CRC, payload and SHA-256 manifest checks. Three altered copies were rejected for a bad marker, changed module bytes and a mismatched manifest hash. SABCTools 9.6.3 passed the CP312 yEnc, CRC and concurrency checks against the extracted payload. |
+| Native Portable smoke | The ZIP launched in both Edge and Chrome with separate profiles and ports. The test verified backend heartbeats, a preview and WIC thumbnail from synthetic NNTP data, and rejection of direct Portable service and tray startup. The source fixture also passed the installed-backend coexistence, relocation, locked-path and interrupted-download cases described under Phase 2. |
+| Setup build | Inno Setup 7.1.0 compiled the validated payload with both modules and excluded the Portable marker. The final artifact checksum checks passed. |
+
+At 10,000 headers in the reference gallery fixture, live cards went from 10,000 in Phase 0 to 30 at the top and 28 at the bottom across all seven tested sorts. Synchronous render and first-card layout went from 2,011.7 to 20.3 ms for Newest and from 2,755.8 to 13.4 ms for Oldest. The candidate peaked at five concurrent thumbnail requests and reached the next animation frame 29.2 ms after the keyboard input. These are synthetic browser measurements using the fixture paths described in Phase 3.
+
+| Loaded headers | Original sort | Candidate sort | Candidate duplicate append | Candidate tail append | Candidate peak Node RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 329 ms | 140 ms | 0.23 ms | 0.95 ms | 148 MiB |
+| 1,000,000 | 4,897 ms | 2,672 ms | 0.27 ms | 9.96 ms | 509 MiB |
+
+The table compares unsorted input in the same Node fixture. With reverse-date input at one million headers, candidate sort took 746 ms against 631 ms for the original. The append figures cover 300 headers after the index has been built.
+
+The Phase 0 parser harness ran against `aeabc2d` and `79f6002` on CPython 3.12.10, with three runs per size. The candidate parsed the same 9,900, 99,000 and 990,000 records. Median first-batch times were 5.94, 5.27 and 6.40 ms for the candidate and 6.61, 12.30 and 7.63 ms for the baseline. The harness loaded identical parser definitions from both commits. The timing spread illustrates run-to-run variation in this CPU-only check.
+
+The spam fixture again flagged zero of 29 legitimate records and 6, 12 and 14 of 16 spam records at Low, Medium and High. The loopback provider recorded no additional commands and no body reads. Median classification took 0.54 ms per 300-header batch against 5.65 ms for parsing in the 500-run fixture, a 9.5% overhead relative to parsing.
+
+### Remaining release gates
+
+- **Phase 1 browse stability.** Re-running the loopback probe on `79f6002` reproduced stale settings overwrite and restoration after deletion or corruption, same-provider tab cancellation interference, and Oldest page one still requesting `OVER 10171-10500` from a group beginning at 501. The cancelled request cached its page 272 ms after client disconnect, including the fixture's deliberate 250 ms provider hold. With the filter Off, the simulated always-visible empty sentinel requested all 3,333 successor pages again.
+- **Independent Windows Portable audit.** This workstation ran with a medium-integrity token and denied access to Hyper-V. The independent elevated file and registry capture remains pending, including concurrent installed and portable runs and FFmpeg, PAR2 and archive helper paths. Use the [trace procedure above](#phase-2-trace-procedure) on a disposable Windows target and retain the process-tree evidence.
+- **Hosted release run.** Clean Setup install and upgrade execution remain pending on a disposable Windows runner. The updated hosted job has yet to run.
