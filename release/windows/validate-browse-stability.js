@@ -358,9 +358,9 @@ function browserCommand(socket, method, params = {}) {
 }
 browserCommand.sequence = 0;
 
-async function validateBrowser(executable) {
+async function runBrowserFixture(executable, fixtureFunctionCall) {
   assert(executable, 'Set NEWZDECK_BENCH_BROWSER to a Chrome or Edge executable');
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'newzdeck-phase3-'));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'newzdeck-browse-fixture-'));
   let browser, socket, exited;
   try {
     const fixture = path.join(temp, 'fixture.html');
@@ -369,7 +369,7 @@ async function validateBrowser(executable) {
     // with an isolated synthetic provider and a deterministic image response.
     const app = source.slice(0, source.indexOf('(async function initializeApp()'));
     fs.writeFileSync(path.join(temp, 'fixture.js'), app + `
-      window.phase3Result = (${browserFixture})(${image}, ${JSON.stringify(sorts)})
+      window.fixtureResult = (${fixtureFunctionCall})
         .then(result => ({result}), error => ({error: error.stack}));`);
     const html = fs.readFileSync(path.join(staticRoot, 'index.html'), 'utf8')
       .replace(/href="\/(styles\.css|themes\.css|app-icon\.ico)[^"]*"/g,
@@ -395,11 +395,11 @@ async function validateBrowser(executable) {
     await browserCommand(socket, 'Page.navigate', { url: pathToFileURL(fixture).href });
     await Promise.race([loaded, sleep(5000)]);
     const { result, exceptionDetails } = await browserCommand(socket, 'Runtime.evaluate', {
-      expression: 'window.phase3Result', awaitPromise: true, returnByValue: true,
+      expression: 'window.fixtureResult', awaitPromise: true, returnByValue: true,
     });
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
     assert(result.value?.result, result.value?.error || 'Browser fixture did not initialize');
-    console.log(JSON.stringify(result.value.result));
+    return result.value.result;
   } finally {
     if (browser?.exitCode === null) {
       if (socket?.readyState === WebSocket.OPEN) {
@@ -410,13 +410,20 @@ async function validateBrowser(executable) {
     socket?.close();
     const resolved = fs.realpathSync(temp);
     assert.equal(path.dirname(resolved), fs.realpathSync(os.tmpdir()));
-    assert(path.basename(resolved).startsWith('newzdeck-phase3-'));
+    assert(path.basename(resolved).startsWith('newzdeck-browse-fixture-'));
     fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
-if (process.argv.includes('--browser')) validateBrowser(process.env.NEWZDECK_BENCH_BROWSER).catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
-else validateModel(Number(process.argv[2] || 10000));
+module.exports = { runBrowserFixture };
+
+if (require.main === module) {
+  if (process.argv.includes('--browser')) {
+    runBrowserFixture(process.env.NEWZDECK_BENCH_BROWSER, `(${browserFixture})(${image}, ${JSON.stringify(sorts)})`)
+      .then(result => console.log(JSON.stringify(result)))
+      .catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+      });
+  } else validateModel(Number(process.argv[2] || 10000));
+}

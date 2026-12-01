@@ -163,3 +163,21 @@ node release/windows/validate-browse-stability.js 1000000
 $env:NEWZDECK_BENCH_BROWSER = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 node release/windows/validate-browse-stability.js --browser
 ```
+
+## Phase 4 header-only spam filtering
+
+The Newsgroup Browser and Entire Newsgroup Search score the headers in each response. The filter defaults to Off and saves the selected sensitivity in application settings. Show Filtered Results restores flagged posts in the loaded page or continuous browse session. Its count covers all loaded posts at the current sensitivity, including posts excluded by another view control. Posting patterns can raise confidence only when the subject already contains both promotional wording and a domain. Burst evidence is limited to the current response and can miss campaigns split across pages.
+
+The fixed synthetic regression set contains 29 legitimate and 16 spam records. The legitimate cases include sequential image collections from one poster, similarly sized multipart posts, quoted material and replies. At Low, Medium and High sensitivity the classifier flagged 6, 12 and 14 of the 16 spam records, respectively, and zero legitimate records. This fixture measures regression behavior. Accuracy on live newsgroups remains unverified.
+
+The loopback HTTP and NNTP fixture preserved every article and the original paging metadata. It recorded the same OVER range with and without classification, zero provider commands on cached browse and search-result reads, and zero HEAD, ARTICLE or BODY commands. Headless Chrome verified sensitivity persistence, loaded-page counts, reversal, append, local and entire-group search, gallery and Related Media behavior, and manual paging when the filter empties a view. The independent Phase 3 Chrome regression still mounted 30 cards at the top and 28 at the bottom for all seven sorts at 10,000 headers.
+
+On the pinned CPython 3.12.10 runtime, 500 runs of the mixed Phase 0 fixture measured a median of 7.98 ms for parsing and 0.75 ms for classification per 300-header batch. Classification added 9.4% relative to parse time in this fixture. The benchmark isolates CPU work from network and rendering.
+
+All 40 existing Python and JavaScript release-workflow source checks and the three Go source smoke builds passed. The local Portable ZIP passed its CRC and payload checks, and the classifier's SHA-256 matched the packaged source manifest. The same payload compiled into Windows Setup. The Phase 1 browse stability gates and the independent Windows file and registry audit remain open.
+
+```powershell
+python release/windows/validate-spam-filter.py
+$env:NEWZDECK_BENCH_BROWSER = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+node release/windows/validate-spam-filter-ui.js
+```

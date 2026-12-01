@@ -2,6 +2,7 @@ const PORTABLE_EDITION = document.documentElement?.dataset?.portable === 'true';
 const state = {
   providers: [], providerId: '', groups: [], groupsTotal: 0, groupPageSize: 1000,
   selectedGroup: '', articles: [], selectedArticleKey: '', selectedItems: new Map(), selectionAnchorKey: '', articlePage: 1, articlePaging: null, articleSearchTerm: '',
+  spamFilterLevel: 0, showFilteredSpam: false,
   loadedPages: new Set(), continuousMode: true, continuousLoading: false, thumbnailSize: 'medium', browseScrollTop: 0, browseSessionToken:'', browseAbortController:null, headerPrefetch:null, progressiveBinaryTimer:null, smartBinaryPending:false, browseScrollVelocity:0, browseScrollDirection:1, lastBrowseScrollTop:0, lastBrowseScrollTs:0, lastBrowseScrollPerfTs:0, thumbCacheTrimTimer:null, continuousJumpHoldUntil:0, continuousJumpTimer:null, thumbGeometry:new Map(), thumbGeometryTs:0, thumbHolderRegistry:new Map(), thumbHolderRegistryStats:{hits:0,fallbacks:0}, speculativeThumbStats:{started:0,completed:0,cancelled:0},
   viewMode: 'gallery', previewCache: new Map(), previewPromises: new Map(), imageThumbCache: new Map(), imageThumbPromises: new Map(), setCoverImagePromises: new Map(), videoThumbCache: new Map(), videoThumbPromises: new Map(), thumbQueued: new Set(), thumbQueue: [],
   thumbActive: 0, thumbVideoActive: 0, thumbSetActive: 0, thumbHttpActive: 0, thumbHttpQueue: [], thumbHttpSeq: 0, thumbConcurrency: 7, videoThumbConcurrency: 1, setCoverConcurrency: 3, galleryGeneration: 0, previewConcurrencyMode:'idle', previewRamp:null, thumbFailureCache: new Map(), thumbImageRecovery: new Map(), thumbQualityQueue:[], thumbQualityTimer:null, emptyImageSweepTimer:null, thumbActiveTasks: new Map(), thumbEscalations: new Map(), thumbEscalationActive: 0, thumbDeferredRecoveryTimers:new Map(), thumbDeferredRecoveryStarted:new Map(), unsupportedMediaKeys: new Set(), unpreviewableMediaKeys: new Set(), mediaSetBrokenKeys:new Set(), mediaSetProbePromises:new Map(), mediaSetStreamAnchors:new Map(), mediaSetIndexBuckets:new Map(), mediaSetIndexValid:false, relatedSetPaneKey:'', relatedCoverResumeTimer:null, relatedCoverStats:{started:0,completed:0,failed:0,totalQueueWaitMs:0,maxQueueWaitMs:0,totalRunMs:0,maxRunMs:0,domTargetMisses:0,orphanRepairs:0,activationPasses:0,cachePaints:0,activationQueues:0,queuePromotions:0,crossGenerationPaints:0,staleSessionDrops:0}, lastRelatedCoverSnapshot:'', unavailableHideQueue: new Map(), unavailableHideTimer: null,
@@ -33,6 +34,7 @@ const els = {
   providerSelect:$('providerSelect'), providerDot:$('providerDot'), groupsList:$('groupsList'), groupsPaneResizer:$('groupsPaneResizer'), groupHint:$('groupHint'),
   groupSearch:$('groupSearch'), groupSort:$('groupSort'), browserTabs:$('browserTabs'), mutedPostersBtn:$('mutedPostersBtn'), groupsMoreWrap:$('groupsMoreWrap'), loadMoreGroupsBtn:$('loadMoreGroupsBtn'), groupAllBtn:$('groupAllBtn'), groupFavoritesBtn:$('groupFavoritesBtn'), groupRecentBtn:$('groupRecentBtn'), favoriteCount:$('favoriteCount'), recentCount:$('recentCount'), bookmarkTools:$('bookmarkTools'), newBookmarkFolderBtn:$('newBookmarkFolderBtn'), recentTools:$('recentTools'), clearRecentBtn:$('clearRecentBtn'),
   articlesList:$('articlesList'), articleTitle:$('articleTitle'), articleEyebrow:$('articleEyebrow'), articleSummary:$('articleSummary'),
+  spamFilterLevel:$('spamFilterLevel'), showFilteredSpamBtn:$('showFilteredSpamBtn'),
   articleLimit:$('articleLimit'), articleSort:$('articleSort'), contentFilter:$('contentFilter'), articleStatusFilter:$('articleStatusFilter'), jumpFirstUnseenBtn:$('jumpFirstUnseenBtn'), markAllSeenBtn:$('markAllSeenBtn'), galleryViewBtn:$('galleryViewBtn'), listViewBtn:$('listViewBtn'), articleViewToggle:$('articleViewToggle'), binaryViewToggle:$('binaryViewToggle'), binaryPackagesBtn:$('binaryPackagesBtn'), rawPostsBtn:$('rawPostsBtn'), binaryMinSizeToolbar:$('binaryMinSizeToolbar'), binaryMinSizeInput:$('binaryMinSizeInput'), binaryMinSizeUnit:$('binaryMinSizeUnit'), thumbnailSize:$('thumbnailSize'), continuousBrowseBtn:$('continuousBrowseBtn'), groupRelatedBtn:$('groupRelatedBtn'),
   articleSearch:$('articleSearch'), articleSearchInfo:$('articleSearchInfo'), articleSearchHistory:$('articleSearchHistory'), clearArticleSearchBtn:$('clearArticleSearchBtn'), entireGroupSearchBtn:$('entireGroupSearchBtn'),
   articlePagingBar:$('articlePagingBar'), olderArticlesBtn:$('olderArticlesBtn'), newerArticlesBtn:$('newerArticlesBtn'), latestArticlesBtn:$('latestArticlesBtn'), exitGroupSearchBtn:$('exitGroupSearchBtn'), articlePageInput:$('articlePageInput'), articlePageTotal:$('articlePageTotal'), articleRangeLabel:$('articleRangeLabel'),
@@ -305,13 +307,14 @@ async function loadUiSettings(){
     state.thumbnailSize=['small','medium','large','xlarge'].includes(settings.thumbnail_size)?settings.thumbnail_size:'medium';
     state.continuousMode=settings.continuous_browse!==false;
     state.viewMode=settings.view_mode==='list'?'list':'gallery';
+    state.spamFilterLevel=[1,2,3].includes(settings.spam_filter_level)?settings.spam_filter_level:0;
     if(els.contentFilter&&['images','videos','media','all'].includes(settings.content_filter))els.contentFilter.value=settings.content_filter;
     state.downloadOrganization=['flat','newsgroup','kind','newsgroup_kind'].includes(settings.download_organization)?settings.download_organization:'flat';if(els.downloadOrganization)els.downloadOrganization.value=state.downloadOrganization;state.groupRelatedMedia=!!settings.group_related_media;state.groupBinarySets=settings.group_binary_sets!==false;const savedBinaryMin=Number(settings.binary_min_size_value||0);state.binaryMinSizeValue=Number.isFinite(savedBinaryMin)?Math.max(0,Math.min(1000000,savedBinaryMin)):0;const savedBinaryUnit=String(settings.binary_min_size_unit||'MB').toUpperCase();state.binaryMinSizeUnit=['MB','GB'].includes(savedBinaryUnit)?savedBinaryUnit:'MB';state.favorites=new Set(Array.isArray(settings.favorites)?settings.favorites:[]);state.bookmarkFolders=normalizeBookmarkFolders(settings.bookmark_folders);for(const f of state.bookmarkFolders)for(const g of f.groups)state.favorites.add(g);state.recentGroups=Array.isArray(settings.recent_groups)?settings.recent_groups.slice(0,20):[];state.groupStates=settings.group_states&&typeof settings.group_states==='object'?settings.group_states:{};state.blockedPosters=new Set(Array.isArray(settings.blocked_posters)?settings.blocked_posters:[]);state.groupSeenHigh=settings.group_seen_high&&typeof settings.group_seen_high==='object'?settings.group_seen_high:{};state.groupReadStates=settings.group_read_states&&typeof settings.group_read_states==='object'?settings.group_read_states:{};for(const [key,high] of Object.entries(state.groupSeenHigh)){if(!state.groupReadStates[key])state.groupReadStates[key]={seen_through:0,seen_articles:[],unseen_articles:[],acknowledged_high:Number(high||0),updated_ts:0}}state.browserTabs=Array.isArray(settings.browser_tabs)?settings.browser_tabs.filter(t=>t&&t.group).slice(0,20):[];state.activeBrowserTabId=String(settings.active_browser_tab||'');
   }catch(_e){
     state.viewMode=localStorage.getItem('usenetViewMode')==='list'?'list':'gallery';
     state.thumbnailSize='medium';state.continuousMode=true;state.downloadOrganization='flat';state.groupRelatedMedia=false;state.groupBinarySets=true;state.binaryMinSizeValue=0;state.binaryMinSizeUnit='MB';state.favorites=new Set();state.bookmarkFolders=[];state.recentGroups=[];state.groupStates={};state.blockedPosters=new Set();state.groupSeenHigh={};state.groupReadStates={};state.currentSeenArticles=new Set();state.currentUnseenArticles=new Set();state.currentReadStateKey='';state.groupVisitBaseline={};state.trackedGroupStatus={};state.browserTabs=[];state.activeBrowserTabId='';
   }
-  applyThumbnailSize();updateContinuousButton();updateBrowseModeControls();updateFavoriteUi();updateMutedPostersButton();renderBrowserTabs();
+  applyThumbnailSize();updateContinuousButton();updateBrowseModeControls();updateFavoriteUi();updateMutedPostersButton();updateSpamFilterControls();renderBrowserTabs();
 }
 function switchSettingsTab(name){
   document.querySelectorAll('[data-settings-tab]').forEach(b=>b.classList.toggle('active',b.dataset.settingsTab===name));
@@ -703,7 +706,7 @@ function appendSortedArticles(incoming){
 }
 function summarizeLoadedArticles(){
   if(articleSummaryStats?.source!==state.articles){
-    articleSummaryStats={source:state.articles,count:0,images:0,videos:0,previewable:0,unseen:0,fresh:0,oldest:Infinity};
+    articleSummaryStats={source:state.articles,count:0,images:0,videos:0,previewable:0,unseen:0,fresh:0,oldest:Infinity,spamScores:[0,0,0,0]};
   }
   const summary=articleSummaryStats;
   for(;summary.count<state.articles.length;summary.count++){
@@ -713,9 +716,45 @@ function summarizeLoadedArticles(){
     summary.previewable+=Number(!!(kind&&a.complete));
     summary.unseen+=Number(!isArticleSeen(a));
     summary.fresh+=Number(isArticleNew(a));
+    if(a.spam_score)summary.spamScores[a.spam_score]++;
     if(Number.isFinite(date))summary.oldest=Math.min(summary.oldest,date);
   }
   return summary;
+}
+function isSpamFiltered(article,level=state.showFilteredSpam?0:state.spamFilterLevel){
+  return level>0&&article.spam_score>=level;
+}
+function loadedSpamCount(){
+  const level=state.spamFilterLevel;
+  if(!level)return 0;
+  const {spamScores}=summarizeLoadedArticles();
+  let count=0;
+  for(let score=level;score<=3;score++)count+=spamScores[score];
+  return count;
+}
+function spamFilterEmptiedView(){
+  return !state.showFilteredSpam&&state.articleProjection?.items.length===0&&loadedSpamCount()>0;
+}
+function updateSpamFilterControls(){
+  const {spamFilterLevel,showFilteredSpamBtn}=els;
+  if(!spamFilterLevel||!showFilteredSpamBtn)return;
+  const count=loadedSpamCount();
+  spamFilterLevel.value=String(state.spamFilterLevel);
+  showFilteredSpamBtn.classList.toggle('hidden',!state.spamFilterLevel);
+  showFilteredSpamBtn.classList.toggle('active',state.showFilteredSpam);
+  showFilteredSpamBtn.setAttribute('aria-pressed',String(state.showFilteredSpam));
+  showFilteredSpamBtn.disabled=!count&&!state.showFilteredSpam;
+  const label=`${state.showFilteredSpam?'Hide':'Show'} Filtered Results (${count.toLocaleString()})`;
+  if(showFilteredSpamBtn.textContent!==label)showFilteredSpamBtn.textContent=label;
+}
+let spamFilterSave=Promise.resolve();
+function setSpamFilterLevel(level){
+  state.spamFilterLevel=level;
+  state.showFilteredSpam=false;
+  renderArticles();
+  spamFilterSave=spamFilterSave.then(()=>api('/api/settings/save',{spam_filter_level:level})).catch(()=>{
+    if(level===state.spamFilterLevel)toast('Could not save the spam filter setting.','error');
+  });
 }
 function renderArticleSummary(elapsedMs=0){
   if(state.searchMode){renderSearchModeSummary();return}
@@ -761,6 +800,7 @@ function appendGalleryPage(changes, anchors, scrollTop){
   paintMediaWindow(galleryWindow);
   restoreBrowsePosition(anchors,scrollTop);
   updateArticleSearchUi(items.length);
+  updateSpamFilterControls();
   updateSelectionBar();
   scheduleBrowsingMemoryTrim();
   return true;
@@ -771,11 +811,12 @@ async function warmPrefetchedPageThumbnails(data,page,group,provider,session){
   if(!data?.articles?.length||group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken||activeDownloadTraffic())return;
   // Lowest-priority speculation: warm only a handful of the next page's first
   // complete images, sequentially, and stop the instant foreground demand returns.
-  const candidates=data.articles.filter(a=>a?.media?.kind==='image'&&a.complete&&!a.small_image_suppressed&&!a.cached_thumbnail_url).slice(0,4);
+  const candidates=data.articles.filter(a=>a?.media?.kind==='image'&&a.complete&&!a.small_image_suppressed&&!a.cached_thumbnail_url&&!isSpamFiltered(a)).slice(0,4);
   if(!candidates.length)return;
   await new Promise(r=>setTimeout(r,350));
   for(const a of candidates){
     if(group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken||activeDownloadTraffic()||state.thumbActive>0||state.thumbQueue.length){state.speculativeThumbStats.cancelled++;break}
+    if(isSpamFiltered(a))continue;
     state.speculativeThumbStats.started++;
     try{
       const result=await thumbnailImageApiTimed(browsePayload({provider_id:provider,group:articleGroup(a),segments:segmentPayload(a),media:a.media,thumbnail_lanes:1,content_filter:browserPerfMode()}),browseRequestOptions(),'speculative',{priority:2,role:'speculative-page'});
@@ -787,6 +828,7 @@ async function warmPrefetchedPageThumbnails(data,page,group,provider,session){
 }
 function prefetchOlderArticles(){
   if(continuousJumpHeld()||!state.selectedGroup||state.searchMode||!state.continuousMode||state.continuousLoading||state.smartBinaryPending||!state.articlePaging?.has_older)return;
+  if(spamFilterEmptiedView())return;
   const page=Number(state.articlePaging?.next_older_page||state.articlePage+1);if(!page||headerPrefetchMatches(page))return;
   const group=state.selectedGroup,provider=state.providerId,session=state.browseSessionToken;
   const promise=api('/api/articles',articlePageRequest(page,{progressive:false}),browseRequestOptions()).then(data=>{warmPrefetchedPageThumbnails(data,page,group,provider,session);return data}).catch(e=>{if(e?.code!=='browse-cancelled')console.warn('Header prefetch failed',e);throw e});
@@ -964,11 +1006,12 @@ function parseQuickQuery(raw){
   }
   return q;
 }
-function articleFilter(filter,query,status,showBlocked){
+function articleFilter(filter,query,status,showBlocked,spamLevel){
   const parsed=query?parseQuickQuery(query):null;
   return a=>{
     const contentMatch=filter==='all'||(filter==='media'&&['image','video'].includes(a.media?.kind))||(filter==='images'&&a.media?.kind==='image')||(filter==='videos'&&a.media?.kind==='video');
     if(!contentMatch)return false;
+    if(spamLevel>0&&a.spam_score>=spamLevel)return false;
     if(filter!=='all'&&(!a.complete||(a.media?.kind!=='video'&&(a.small_image_suppressed||state.unsupportedMediaKeys.has(previewKey(a))||state.unpreviewableMediaKeys.has(previewKey(a))))))return false;
     if(!showBlocked&&isPosterBlocked(a))return false;
     if(status==='new'&&!isArticleNew(a))return false;
@@ -992,10 +1035,11 @@ function filteredArticles({ignoreStatus=false}={}){
   const filter=els.contentFilter.value,query=state.articleSearchTerm.trim();
   const status=ignoreStatus?'all':state.articleStatusFilter||'all';
   const showBlocked=!!state.showBlockedPosters;
-  const signature=JSON.stringify([filter,query,status,showBlocked,state.providerId,state.selectedGroup,
+  const spamLevel=state.showFilteredSpam?0:state.spamFilterLevel;
+  const signature=JSON.stringify([filter,query,status,showBlocked,spamLevel,state.providerId,state.selectedGroup,
     state.unsupportedMediaKeys.size,state.unpreviewableMediaKeys.size]);
   if(!ignoreStatus&&state.articleProjection?.source===state.articles&&state.articleProjection.signature===signature&&state.articleProjection.length===state.articles.length)return state.articleProjection.items;
-  const match=articleFilter(filter,query,status,showBlocked),items=[];
+  const match=articleFilter(filter,query,status,showBlocked,spamLevel),items=[];
   for(let index=0;index<state.articles.length;index++){
     const a=state.articles[index];
     if(match(a))items.push({a,index});
@@ -1133,6 +1177,7 @@ function continuousSentinelMarkup(){
   if(state.smartBinaryPending)return '<div id="continuousSentinel" class="continuous-sentinel"><span class="mini-spinner"></span><span>Finishing package reconstruction in the background…</span></div>';
   if(!state.articlePaging?.has_older)return '<div id="continuousSentinel" class="continuous-sentinel done"><span>✓ Reached the oldest headers retained by this provider</span></div>';
   if(state.articleSearchTerm.trim())return '<div id="continuousSentinel" class="continuous-sentinel"><span>Loaded-header search is active — automatic loading is paused</span><button id="loadOlderInlineBtn" type="button">Load older manually</button></div>';
+  if(spamFilterEmptiedView())return '<div id="continuousSentinel" class="continuous-sentinel"><button id="loadOlderInlineBtn" type="button">Load older manually</button></div>';
   return '<div id="continuousSentinel" class="continuous-sentinel"><span>Keep scrolling to load older headers</span><button id="loadOlderInlineBtn" type="button">Load older now</button></div>';
 }
 function updateContinuousSentinelInPlace(){
@@ -1148,8 +1193,8 @@ function wireContinuousObserver(){
   if(continuousObserver){continuousObserver.disconnect();continuousObserver=null}
   const sentinel=$('continuousSentinel');if(!sentinel)return;
   $('loadOlderInlineBtn')?.addEventListener('click',e=>{e.stopPropagation();loadOlderArticles()});
-  if(continuousJumpHeld()||!state.continuousMode||state.searchMode||state.continuousLoading||state.smartBinaryPending||state.articleSearchTerm.trim()||!state.articlePaging?.has_older)return;
-  continuousObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!state.continuousLoading&&!continuousJumpHeld())loadOlderArticles();},{root:els.articlesList,rootMargin:'900px 0px',threshold:.01});
+  if(continuousJumpHeld()||!state.continuousMode||state.searchMode||state.continuousLoading||state.smartBinaryPending||state.articleSearchTerm.trim()||!state.articlePaging?.has_older||spamFilterEmptiedView())return;
+  continuousObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!state.continuousLoading&&!continuousJumpHeld()&&!spamFilterEmptiedView())loadOlderArticles();},{root:els.articlesList,rootMargin:'900px 0px',threshold:.01});
   continuousObserver.observe(sentinel);
 }
 function captureBrowseAnchors(limit=12){
@@ -1172,12 +1217,14 @@ function renderArticles({preserveScroll=true,scrollTop=null,anchor=null,reason="
   resetGalleryVirtualization();
   if(isAllPostsMode())resetRelatedMediaWindow();
   if(thumbObserver){thumbObserver.disconnect();thumbObserver=null}if(continuousObserver){continuousObserver.disconnect();continuousObserver=null}
-  const items=filteredArticles(),mode=effectiveViewMode();updateArticleSearchUi(items.length);updateBrowseModeControls();if(isAllPostsMode()&&els.sidePaneTitle?.textContent!=='Preview')resetPreview();els.articlesList.classList.remove('empty-state','media-gallery','article-list-mode','binary-list-mode-active');
+  const items=filteredArticles(),mode=effectiveViewMode();updateArticleSearchUi(items.length);updateSpamFilterControls();updateBrowseModeControls();if(isAllPostsMode()&&els.sidePaneTitle?.textContent!=='Preview')resetPreview();els.articlesList.classList.remove('empty-state','media-gallery','article-list-mode','binary-list-mode-active');
   els.articlesList.classList.add(mode==='gallery'?'media-gallery':'article-list-mode');if(isAllPostsMode())els.articlesList.classList.add('binary-list-mode-active');applyThumbnailSize();
   if(!items.length){
     state.binarySetGroups.clear();state.thumbHolderRegistry.clear();els.articlesList.classList.add('empty-state');
     const noun=els.contentFilter.value==='images'?'images':els.contentFilter.value==='videos'?'videos':els.contentFilter.value==='media'?'media':'posts';const hasSearch=!!state.articleSearchTerm.trim();
-    els.articlesList.innerHTML=hasSearch
+    els.articlesList.innerHTML=spamFilterEmptiedView()
+      ?`<div class="empty-icon">⌁</div><h3>No ${noun} match the active filters</h3><p>Use Show Filtered Results to include flagged posts.</p>${continuousSentinelMarkup()}`
+      :hasSearch
       ?`<div class="empty-icon">⌕</div><h3>No matches in loaded headers</h3><p>Nothing currently loaded matches “${escapeHtml(state.articleSearchTerm.trim())}”. ${state.continuousMode&&state.articlePaging?.has_older?'Scroll/load older headers to keep expanding this search, or ':''}clear the search or change the Show filter.</p>${continuousSentinelMarkup()}`
       :`<div class="empty-icon">⌁</div><h3>No ${noun} found yet</h3><p>${state.continuousMode&&state.articlePaging?.has_older?'Continuous browsing can keep looking through older headers.':'Try another page, increase Headers/page, or change the Show filter.'}</p>${continuousSentinelMarkup()}`;
     if(!isAllPostsMode())renderRelatedMediaPane(state.groupRelatedMedia?buildMediaSets(items):null,{incremental:false});scheduleObfuscatedNameResolution();updateSelectionBar();restoreBrowsePosition(anchors,keep);perfRecord('render',performance.now()-renderStarted,true,{reason});requestAnimationFrame(()=>{updateSelectionBar();wireContinuousObserver()});return;
@@ -1955,7 +2002,7 @@ function recordNameResolutionFailures(results){
   return{retryable,permanent,opaque,noFilename,articleUnavailable,maxBackoff};
 }
 function nameResolutionCandidates({manual=false,limit=8,unresolvedOnly=false}={}){
-  const out=[],now=Date.now();for(const a of state.articles){const key=nameResolutionKey(a),deferred=state.nameResolutionDeferred.get(key);if(deferred&&Number(deferred.until||0)>now)continue;if(deferred)state.nameResolutionDeferred.delete(key);if(state.nameResolutionAttempted.has(key)||!articleNeedsNameResolution(a,{manual}))continue;if(unresolvedOnly&&!isUnresolvedDownloadCandidate(a))continue;out.push(a);if(out.length>=limit)break}return out;
+  const out=[],now=Date.now();for(const a of state.articles){if(isSpamFiltered(a))continue;const key=nameResolutionKey(a),deferred=state.nameResolutionDeferred.get(key);if(deferred&&Number(deferred.until||0)>now)continue;if(deferred)state.nameResolutionDeferred.delete(key);if(state.nameResolutionAttempted.has(key)||!articleNeedsNameResolution(a,{manual}))continue;if(unresolvedOnly&&!isUnresolvedDownloadCandidate(a))continue;out.push(a);if(out.length>=limit)break}return out;
 }
 function automaticNameResolutionCandidates(limit=8){
   // In image/video views, respect a bounded name-probe budget; All Posts keeps
@@ -3681,6 +3728,11 @@ els.articlesList.addEventListener('scroll',onBrowseScrollPerformance,{passive:tr
 els.previewContent?.addEventListener('scroll',()=>{scheduleMediaWindowPaint();scheduleRelatedSetCoverActivation(40)},{passive:true});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.activeView==='browse')scheduleRelatedSetCoverActivation()});
 els.thumbnailSize.onchange=()=>{state.thumbnailSize=els.thumbnailSize.value;applyThumbnailSize();saveUiSettings();renderArticles()};els.continuousBrowseBtn.onclick=()=>{state.continuousMode=!state.continuousMode;updateContinuousButton();saveUiSettings();updateArticlePaging();renderArticles()};els.groupRelatedBtn.onclick=()=>{state.groupRelatedMedia=!state.groupRelatedMedia;state.activeMediaSetKey='';state.mediaSetStreamAnchors.clear();resetMediaSetIndex();recalculatePreviewConcurrency();updateGroupRelatedButton();saveUiSettings();renderArticles({preserveScroll:false})};els.binaryPackagesBtn.onclick=()=>{if(state.groupBinarySets)return;state.groupBinarySets=true;state.nameResolutionAutoRemaining=Math.max(state.nameResolutionAutoRemaining,24);state.expandedBinarySets.clear();updateBrowseModeControls();saveUiSettings();renderArticles({preserveScroll:false})};els.rawPostsBtn.onclick=()=>{if(!state.groupBinarySets)return;state.groupBinarySets=false;state.expandedBinarySets.clear();updateBrowseModeControls();saveUiSettings();renderArticles({preserveScroll:false})};els.mutedPostersBtn.onclick=()=>{state.showBlockedPosters=!state.showBlockedPosters;updateMutedPostersButton();renderArticles()};
 if(els.articleStatusFilter)els.articleStatusFilter.onchange=()=>{state.articleStatusFilter=els.articleStatusFilter.value;renderArticles({preserveScroll:true});captureCurrentGroupState()};if(els.jumpFirstUnseenBtn)els.jumpFirstUnseenBtn.onclick=jumpToFirstUnseen;if(els.markAllSeenBtn)els.markAllSeenBtn.onclick=markAllCurrentGroupSeen;if(els.markSelectedSeenBtn)els.markSelectedSeenBtn.onclick=()=>markSelectedSeen(true);if(els.markSelectedUnseenBtn)els.markSelectedUnseenBtn.onclick=()=>markSelectedSeen(false);
+if(els.spamFilterLevel)els.spamFilterLevel.onchange=()=>setSpamFilterLevel(Number(els.spamFilterLevel.value));
+if(els.showFilteredSpamBtn)els.showFilteredSpamBtn.onclick=()=>{
+  state.showFilteredSpam=!state.showFilteredSpam;
+  renderArticles();
+};
 els.articleSearch.addEventListener('input',()=>scheduleLocalSearch(els.articleSearch.value));els.articleSearch.addEventListener('focus',showArticleSearchHistory);els.articleSearch.addEventListener('blur',hideArticleSearchHistory);window.addEventListener('resize',()=>{if(!els.articleSearchHistory?.classList.contains('hidden'))positionArticleSearchHistory()});document.querySelector('.media-browser-toolbar')?.addEventListener('scroll',()=>{if(!els.articleSearchHistory?.classList.contains('hidden'))positionArticleSearchHistory()},{passive:true});els.articleSearch.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.articleSearchTerm){e.preventDefault();clearArticleSearch();return}if(e.key==='Enter'){e.preventDefault();clearTimeout(state.articleSearchTimer);applyLocalSearch(els.articleSearch.value,{commit:true});els.articleSearchHistory?.classList.add('hidden')}});els.clearArticleSearchBtn.onclick=clearArticleSearch;
 els.entireGroupSearchBtn.onclick=openEntireGroupSearch;els.closeGroupSearchModalBtn.onclick=closeEntireGroupSearch;els.savedSearchSelect.onchange=()=>{state.activeSavedSearchId=els.savedSearchSelect.value;const x=state.savedSearches.find(v=>v.id===state.activeSavedSearchId);els.deleteSavedSearchBtn.disabled=!x;if(x)applyEntireSearchCriteria(x)};els.saveCurrentSearchBtn.onclick=saveCurrentSearch;els.deleteSavedSearchBtn.onclick=deleteSavedSearch;els.groupSearchModal.addEventListener('click',e=>{if(e.target===els.groupSearchModal)closeEntireGroupSearch()});els.startEntireGroupSearchBtn.onclick=startEntireGroupSearch;els.cancelEntireGroupSearchBtn.onclick=cancelEntireGroupSearch;els.viewEntireGroupSearchResultsBtn.onclick=viewEntireGroupSearchResults;els.entireGroupSearchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();startEntireGroupSearch()}});els.exitGroupSearchBtn.onclick=exitEntireGroupSearch;
 els.olderArticlesBtn.onclick=()=>state.searchMode||!state.continuousMode?goToArticlePage(state.articlePage+1):loadOlderArticles();els.newerArticlesBtn.onclick=()=>goToArticlePage(state.articlePage-1);els.latestArticlesBtn.onclick=()=>goToArticlePage(1);els.articlePageInput.addEventListener('change',()=>goToArticlePage(els.articlePageInput.value));els.articlePageInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();goToArticlePage(els.articlePageInput.value)}});

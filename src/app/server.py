@@ -97,6 +97,10 @@ _flat_output_module = _load_app_source_module(
     "newzdeck_flat_output", APP_DIR / "flat_output.py"
 )
 flatten_completed_folder = _flat_output_module.flatten_completed_folder
+_spam_filter_module = _load_app_source_module(
+    "newzdeck_spam_filter", APP_DIR / "spam_filter.py"
+)
+annotate_spam_scores = _spam_filter_module.annotate_spam_scores
 
 def user_data_root() -> Path:
     """Return NewzDeck's version-independent per-user storage directory."""
@@ -13748,6 +13752,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 "recent_groups": [],
                 "group_states": {},
                 "blocked_posters": [],
+                "spam_filter_level": 0,
                 "group_seen_high": {},
                 "group_read_states": {},
                 "browser_tabs": [],
@@ -14263,7 +14268,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 if not progressive and bool(payload.get("smart_binary_pending")):
                     cached = None
                 else:
-                    grouped = annotate_cached_thumbnail_urls(provider_id, group, list(payload.get("articles") or []))
+                    grouped = annotate_spam_scores(payload.get("articles") or [])
+                    grouped = annotate_cached_thumbnail_urls(provider_id, group, grouped)
                     if media_only:
                         grouped = [a for a in grouped if a.get("media")]
                     payload["articles"] = grouped
@@ -14367,7 +14373,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         if background_smart:
             SMART_BROWSE_EXECUTOR.submit(_finish_progressive_smart_page, provider_id, provider, group, cache_key, info, low, high, page, page_count, limit, start_num, end_num, background_smart[0], background_smart[1], mode, list(raw_articles) if first_paint_deferred else None, fetch_start if first_paint_deferred else 0, fetch_end if first_paint_deferred else 0)
         payload = dict(base_payload)
-        visible_articles = annotate_cached_thumbnail_urls(provider_id, group, articles)
+        visible_articles = annotate_cached_thumbnail_urls(provider_id, group, annotate_spam_scores(articles))
         if media_only:
             visible_articles = [a for a in visible_articles if a.get("media")]
         payload["articles"] = visible_articles
@@ -14422,6 +14428,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             int(data.get("page", 1) or 1),
             int(data.get("page_size", DEFAULT_ARTICLE_LIMIT) or DEFAULT_ARTICLE_LIMIT),
         )
+        result["articles"] = annotate_spam_scores(result["articles"])
         return self._json(200, result)
 
     def group_search_cancel_api(self, data: dict[str, Any]):
@@ -15360,6 +15367,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 "acknowledged_high": max(0, int(item.get("acknowledged_high", 0) or 0)),
                 "updated_ts": max(0, int(float(item.get("updated_ts", 0) or 0))),
             }
+        spam_filter_level = merged.get("spam_filter_level")
         settings = {
             "article_limit": max(25, min(2000, int(merged.get("article_limit", DEFAULT_ARTICLE_LIMIT)))),
             "preview_limit_mb": max(10, min(4096, int(merged.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB)))),
@@ -15380,6 +15388,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             "recent_groups": [str(x).strip() for x in (merged.get("recent_groups") or []) if str(x).strip()][:20],
             "group_states": dict(list((merged.get("group_states") or {}).items())[-100:]) if isinstance(merged.get("group_states"), dict) else {},
             "blocked_posters": sorted({str(x).strip() for x in (merged.get("blocked_posters") or []) if str(x).strip()})[:500],
+            "spam_filter_level": spam_filter_level if type(spam_filter_level) is int and 0 <= spam_filter_level <= 3 else 0,
             "group_seen_high": dict(list((merged.get("group_seen_high") or {}).items())[-500:]) if isinstance(merged.get("group_seen_high"), dict) else {},
             "group_read_states": group_read_states,
             "browser_tabs": [dict(x) for x in (merged.get("browser_tabs") or []) if isinstance(x, dict)][:20],
