@@ -156,11 +156,13 @@ jobs:
           python -m py_compile src/app/portable_runtime.py src/app/spam_filter.py src/app/header_index.py release/windows/validate-portable-isolation.py release/windows/validate-browse-stability.py release/windows/validate-spam-filter.py release/windows/validate-header-index.py release/windows/validate-browser-choice.py
           python release/windows/validate-portable-isolation.py
           python release/windows/validate-browse-stability.py
+          python release/windows/validate-newsgroups-stability.py
           python release/windows/validate-import-reliability.py
           python release/windows/validate-spam-filter.py
           python release/windows/validate-header-index.py
           python release/windows/validate-browser-choice.py
           node release/windows/validate-browse-stability.js
+          node release/windows/validate-newsgroups-ui.js
 
           $env:NEWZDECK_BENCH_BROWSER = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
           if (-not (Test-Path -LiteralPath $env:NEWZDECK_BENCH_BROWSER -PathType Leaf)) { throw 'Chrome is required for the Windows browser regression checks.' }

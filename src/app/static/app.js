@@ -1960,6 +1960,7 @@ function renderArticleSummary(elapsedMs=0){
 }
 function clearPreviewUnavailableForGroup(group){
   const prefix=`${state.providerId}|${group}|`;
+  for(const key of [...hiddenPreviewRetries.keys()])if(key.startsWith(prefix))hiddenPreviewRetries.delete(key);
   for(const key of [...state.unpreviewableMediaKeys]){if(key.startsWith(prefix)&&!state.unsupportedMediaKeys.has(key))state.unpreviewableMediaKeys.delete(key)}
   for(const [key,failure] of [...state.thumbFailureCache]){if(key.startsWith(prefix)&&!state.unsupportedMediaKeys.has(key))state.thumbFailureCache.delete(key)}
 }
@@ -4967,10 +4968,38 @@ function thumbnailFailureSkipsFullFallback(error){
   const info=friendlyPreviewError(error);return info.retryable===false&&['article_missing','multipart_incomplete','decode_failed','browse_cancelled','segments_missing','segment_reference_missing','segment_limit_exceeded','preview_too_large','media_not_previewable','video_sample_empty'].includes(info.code);
 }
 function isDefinitiveUnsupportedMedia(info){return info?.retryable===false&&['decode_failed','browser-decode-failed','ffmpeg-required'].includes(info.code)}
+const hiddenPreviewRetries=new Map();let hiddenPreviewTimer=null;
+// A passing problem must not hide a photo until the next refresh. Try again after
+// two minutes and once more after ten. Missing or broken posts stay hidden.
+function scheduleHiddenPreviewRestore(key,info){
+  if(!info?.retryable&&info?.code!=='deferred_preview_exhausted')return;
+  const entry=hiddenPreviewRetries.get(key)||{attempts:0,at:0};
+  if(entry.attempts>=2)return;
+  entry.attempts++;entry.at=Date.now()+(entry.attempts===1?120000:600000);
+  hiddenPreviewRetries.delete(key);hiddenPreviewRetries.set(key,entry);
+  if(hiddenPreviewRetries.size>5000)hiddenPreviewRetries.delete(hiddenPreviewRetries.keys().next().value);
+  if(!hiddenPreviewTimer)hiddenPreviewTimer=setTimeout(restoreHiddenPreviews,30000);
+}
+function restoreHiddenPreviews(){
+  hiddenPreviewTimer=null;
+  const active=!document.hidden&&!state.browseStopped&&state.activeView==='browse',now=Date.now(),prefix=`${state.providerId}|${state.selectedGroup}|`;
+  let waiting=false,restored=0;
+  for(const [key,entry] of hiddenPreviewRetries){
+    if(!entry.at)continue;
+    if(entry.at>now||!active){waiting=true;continue}
+    entry.at=0;
+    if(state.unsupportedMediaKeys.has(key)||!state.unpreviewableMediaKeys.delete(key))continue;
+    state.thumbFailureCache.delete(key);state.imageThumbCache.delete(key);
+    if(key.startsWith(prefix))restored++;
+  }
+  if(restored){state.articleProjection=null;if(state.groupRelatedMedia)state.mediaSetIndexValid=false;renderArticles({preserveScroll:true,reason:'preview-retry'})}
+  if(waiting)hiddenPreviewTimer=setTimeout(restoreHiddenPreviews,30000);
+}
 function rememberPreviewUnavailable(a,info){
   if(!a)return false;
   const key=previewKey(a);state.thumbDeferredRecoveryStarted.delete(key);state.articleProjection=null;if(a.media?.kind!=='video')state.unpreviewableMediaKeys.add(key);if(state.groupRelatedMedia)state.mediaSetIndexValid=false;
   if(a.media?.kind!=='video'&&isDefinitiveUnsupportedMedia(info))state.unsupportedMediaKeys.add(key);
+  else if(a.media?.kind!=='video')scheduleHiddenPreviewRestore(key,info);
   state.thumbFailureCache.set(key,{info,expires:isDefinitiveUnsupportedMedia(info)?Number.MAX_SAFE_INTEGER:Date.now()+(info.retryable?120000:1800000)});
   if(a.media?.kind!=='video'){const articleId=articleKey(a);state.selectedItems.delete(articleId);if(state.selectedArticleKey===articleId){state.selectedArticleKey='';resetPreview()}if(state.viewerKey===articleId)closeMediaViewer();}
   return true;
