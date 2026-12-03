@@ -3946,14 +3946,49 @@ def _load_name_resolution_cache() -> dict[str, dict[str, Any]]:
             _NAME_RESOLUTION_CACHE = {str(k): dict(v) for k, v in (source or {}).items() if isinstance(v, dict)}
         return _NAME_RESOLUTION_CACHE
 
-def _save_name_resolution_cache_locked() -> None:
-    cache = _load_name_resolution_cache()
-    cutoff = time.time() - 180 * 24 * 60 * 60
-    compact = [(k, v) for k, v in cache.items() if float(v.get("ts", 0) or 0) >= cutoff]
-    compact.sort(key=lambda kv: float(kv[1].get("ts", 0) or 0), reverse=True)
-    entries = dict(compact[:12000])
-    cache.clear(); cache.update(entries)
-    json_write(NAME_RESOLUTION_CACHE_FILE, {"version": 1, "entries": entries})
+NAME_RESOLUTION_SAVE_SECONDS = 10.0
+_NAME_RESOLUTION_SAVE_LOCK = threading.Lock()
+_NAME_RESOLUTION_SAVE_TIMER: threading.Timer | None = None
+_NAME_RESOLUTION_DIRTY = False
+
+
+def _schedule_name_resolution_save_locked() -> None:
+    global _NAME_RESOLUTION_DIRTY, _NAME_RESOLUTION_SAVE_TIMER
+    _NAME_RESOLUTION_DIRTY = True
+    if _NAME_RESOLUTION_SAVE_TIMER is None:
+        _NAME_RESOLUTION_SAVE_TIMER = threading.Timer(NAME_RESOLUTION_SAVE_SECONDS, _save_name_resolution_cache)
+        _NAME_RESOLUTION_SAVE_TIMER.daemon = True
+        _NAME_RESOLUTION_SAVE_TIMER.start()
+
+
+def _save_name_resolution_cache() -> None:
+    """Write found names to disk if any are new. Runs on a timer and at exit."""
+    global _NAME_RESOLUTION_DIRTY, _NAME_RESOLUTION_SAVE_TIMER
+    with _NAME_RESOLUTION_SAVE_LOCK:
+        with _NAME_RESOLUTION_CACHE_LOCK:
+            if _NAME_RESOLUTION_SAVE_TIMER is not None:
+                _NAME_RESOLUTION_SAVE_TIMER.cancel()
+                _NAME_RESOLUTION_SAVE_TIMER = None
+            if not _NAME_RESOLUTION_DIRTY:
+                return
+            _NAME_RESOLUTION_DIRTY = False
+            cache = _load_name_resolution_cache()
+            cutoff = time.time() - 180 * 24 * 60 * 60
+            compact = [(k, v) for k, v in cache.items() if float(v.get("ts", 0) or 0) >= cutoff]
+            compact.sort(key=lambda kv: float(kv[1].get("ts", 0) or 0), reverse=True)
+            entries = compact[:12000]
+            cache.clear(); cache.update(entries)
+        try:
+            # Entries are replaced, never edited, so they can be written unlocked.
+            # Short pieces let other threads run between them.
+            pieces = [json.dumps(dict(entries[i:i + 250]), ensure_ascii=False, separators=(",", ":"))[1:-1]
+                      for i in range(0, len(entries), 250)]
+            _atomic_text_write(NAME_RESOLUTION_CACHE_FILE, '{"version":1,"entries":{' + ",".join(pieces) + "}}")
+        except OSError as exc:
+            DIAGNOSTICS.event("warning", "name-resolution", f"Found names could not be saved yet: {exc}")
+            with _NAME_RESOLUTION_CACHE_LOCK:
+                _schedule_name_resolution_save_locked()
+
 
 def _name_resolution_lookup(provider_id: str, group: str, article: dict[str, Any]) -> dict[str, Any] | None:
     cache = _load_name_resolution_cache()
@@ -3978,7 +4013,7 @@ def _store_name_resolution_entries(entries: list[tuple[str, dict[str, Any]]]) ->
     with _NAME_RESOLUTION_CACHE_LOCK:
         for key, entry in entries:
             cache[key] = dict(entry)
-        _save_name_resolution_cache_locked()
+        _schedule_name_resolution_save_locked()
 
 def _apply_cached_name_resolutions(provider_id: str, group: str, articles: list[dict[str, Any]]) -> int:
     applied = 0
@@ -16292,7 +16327,11 @@ class AppHandler(SimpleHTTPRequestHandler):
                     if payload.get("smart_binary_pending") and bool(data.get("pending_status")):
                         cancel_check()
                         return self._json(200, {"smart_binary_pending": True})
-                    grouped = annotate_spam_scores(payload.get("articles") or [])
+                    # Other requests read the same posts, so names go onto copies.
+                    grouped = [dict(item) for item in payload.get("articles") or []]
+                    _apply_cached_name_resolutions(provider_id, group, grouped)
+                    named = grouped
+                    grouped = annotate_spam_scores(grouped)
                     grouped = annotate_cached_thumbnail_urls(provider_id, group, grouped)
                     if media_only:
                         grouped = [a for a in grouped if a.get("media")]
@@ -16304,7 +16343,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                     _browse_perf_add(_BROWSER_PERF_SERVER, mode, "article_total", elapsed_ms)
                     _browse_perf_counter(mode, "article_cache_hits", 1)
                     cancel_check()
-                    self._index_browse_page(provider, group, payload, cached["payload"].get("articles") or [])
+                    self._index_browse_page(provider, group, payload, named)
                     return self._json(200, payload)
 
         fetch_start = fetch_end = smart_extra = 0
@@ -16480,28 +16519,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             raise ValueError("Invalid name-resolution request")
         cancel_check = browse_session_cancel_check(provider_id, group, str(data.get("browse_session") or ""))
         result = resolve_article_names(provider_id, group, items, download_fallback=bool(data.get("download_fallback")), cancel_check=cancel_check)
-        if result.get("resolved"):
-            # Completed header pages are cheap to reload after the persistent name
-            # cache learns real filenames.  A progressive smart-binary page is
-            # different: its background reconstruction worker may replace that exact
-            # pending cache entry only when it still exists.  Deleting it here makes
-            # the UI poll start reconstruction over, and an aggressive resolver can
-            # starve package completion indefinitely.  Preserve pending entries; the
-            # reconstruction pass applies the persistent name cache before publishing
-            # its completed page.
-            with _BROWSE_SESSION_LOCK, ARTICLE_PAGE_CACHE_LOCK:
-                if cancel_check is not None:
-                    cancel_check()
-                stale = []
-                for key, cached in ARTICLE_PAGE_CACHE.items():
-                    if len(key) < 2 or key[0] != provider_id or key[1] != group:
-                        continue
-                    payload = (cached or {}).get("payload") or {}
-                    if bool(payload.get("smart_binary_pending")):
-                        continue
-                    stale.append(key)
-                for key in stale:
-                    ARTICLE_PAGE_CACHE.pop(key, None)
+        # Loaded pages pick up the new names when they are served again.
         return self._json(200, result)
 
     def archive_contents_api(self, data: dict[str, Any]):
@@ -18235,6 +18253,8 @@ def main():
     finally:
         DOWNLOAD_MANAGER.stop()
         httpd.server_close()
+        if DATA_DIR.is_dir():
+            _save_name_resolution_cache()
         if port_file:
             try:
                 pf = Path(port_file)

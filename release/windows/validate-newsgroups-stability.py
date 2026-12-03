@@ -450,6 +450,57 @@ def d4_waiting_for_a_page_uses_a_small_reply():
     check(len(client.page(1, progressive=True, pending_status=True)[1]['articles']) == len(page['articles']))
 
 
+@test
+def d5_found_names_keep_loaded_pages():
+    provider = fx.FakeProvider(row=lambda n: fx.header_row(n, f'"{n:032x}" yEnc (1/1)'))
+    client = fx.Client(S, provider)
+    page = client.page(1)[1]
+    post = page['articles'][0]
+    commands = len(provider.log)
+    real = S._resolve_article_name_worker
+    S._resolve_article_name_worker = lambda p, pid, group, item, **k: {
+        'client_key': item['client_key'], 'resolved': True, 'filename': 'found.jpg',
+        '_cache_key': S._name_resolution_cache_key(pid, group, item),
+        '_cache_entry': {'filename': 'found.jpg', 'source': 'yEnc header', 'confidence': 'high', 'ts': time.time()}}
+    try:
+        status, reply = client.post('/api/articles/resolve-names', {'provider_id': 'p', 'group': client.group,
+                                    'items': [{**post, 'client_key': 'k'}]})
+    finally:
+        S._resolve_article_name_worker = real
+    check(status == 200 and reply['resolved'] == 1, reply)
+    again = client.page(1)[1]
+    check(len(provider.log) == commands, 'the loaded page was thrown away')
+    named = [a for a in again['articles'] if a['article'] == post['article']][0]
+    check((named.get('media') or {}).get('filename') == 'found.jpg', named.get('media'))
+    check(len(again['articles']) == len(page['articles']))
+
+
+@test
+def d5_name_file_is_saved_later_and_on_exit():
+    writes, real = [], S._atomic_text_write
+    S._save_name_resolution_cache()
+    S._atomic_text_write = lambda path, text, **k: (writes.append(str(path)) if 'name-resolution' in str(path) else None, real(path, text, **k))[1]
+    try:
+        for n in range(20):
+            S._store_name_resolution_entries([(f'later{n}', {'filename': f'{n}.jpg', 'ts': time.time()})])
+        check(not writes, f'saved at once, {len(writes)} times')
+        S._save_name_resolution_cache()
+        check(len(writes) == 1, writes)
+        saved = S.json_read(S.NAME_RESOLUTION_CACHE_FILE, {})['entries']
+        check(all(f'later{n}' in saved for n in range(20)) and 'ts' in saved['later0'])
+        S._save_name_resolution_cache()
+        check(len(writes) == 1, 'saved again with nothing new')
+        # A failed save is tried again and loses nothing.
+        S._store_name_resolution_entries([('retry', {'filename': 'r.jpg', 'ts': time.time()})])
+        working, S._atomic_text_write = S._atomic_text_write, lambda *a, **k: (_ for _ in ()).throw(PermissionError('busy'))
+        S._save_name_resolution_cache()
+        S._atomic_text_write = working
+        S._save_name_resolution_cache()
+        check('retry' in S.json_read(S.NAME_RESOLUTION_CACHE_FILE, {})['entries'], 'the failed save was lost')
+    finally:
+        S._atomic_text_write = real
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
