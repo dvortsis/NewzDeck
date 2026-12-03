@@ -79,7 +79,12 @@ def group_articles(a):return sorted(a,key=lambda x:x['article'],reverse=True)
 def normalize_subject(s):return s
 
 scope=globals().copy()
-scope.update({'NntpClient': FakeClient,'_provider_download_capacity':capacity,
+class Budget:
+    """Always has room. validate-newsgroups-stability.py checks the real limit."""
+    def slot(self, *args, **options): return self
+    def take(self, check): check()
+scope.update({'browse_client': lambda provider, **options: FakeClient(), 'CONNECTION_BUDGET': Budget(),
+              'ConnectionSlot': Budget, 'SLOT_SEARCH': 2,'_provider_download_capacity':capacity,
               '_GROUP_SEARCH_LANES':threading.BoundedSemaphore(4),
               '_track_interactive_client':lambda provider_id, client: nullcontext(),
               'unprotect_secret':lambda x:x})
