@@ -237,6 +237,8 @@ VIDEO_THUMB_SAMPLE_MB = 24
 PREVIEW_WORKER_COUNT = 80
 PREVIEW_SOCKET_TIMEOUT = 7.0
 BROWSE_HEADER_POOL_SIZE = 2
+# Off switch for one release: set NEWZDECK_CONNECTION_BUDGET=0.
+CONNECTION_BUDGET_ENABLED = os.environ.get("NEWZDECK_CONNECTION_BUDGET", "1") != "0"
 BROWSE_HEADER_IDLE_CLOSE_SECONDS = 60.0
 BROWSE_HEADER_IDLE_CLOSE_SMALL_ACCOUNT_SECONDS = 10.0
 SMART_BROWSE_WORKER_COUNT = 2
@@ -2443,6 +2445,7 @@ class NntpClient:
         self._aborted = False
         self._state_lock = threading.RLock()
         self._selected: tuple[str, dict[str, int | str]] | None = None
+        self.slot: ConnectionSlot | None = None
 
     def __enter__(self):
         self.connect()
@@ -2457,6 +2460,16 @@ class NntpClient:
                 self._aborted = False
         if cancel_check is not None:
             cancel_check()
+        if self.slot is None:
+            return self._open()
+        try:
+            self.slot.take(cancel_check, lambda: self._aborted)
+            return self._open()
+        except BaseException:
+            self.close()
+            raise
+
+    def _open(self):
         raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
         raw.settimeout(self.timeout)
         try:
@@ -2523,6 +2536,8 @@ class NntpClient:
                         sock.close()
                     except Exception:
                         pass
+                if self.slot is not None:
+                    self.slot.release()
 
     def abort(self):
         """Immediately break a blocking NNTP read from another thread.
@@ -3052,6 +3067,191 @@ class NntpClient:
         return results
 
 
+class ConnectionSlotBusy(TimeoutError):
+    """No free connection on this account yet. Trying again later is safe."""
+
+
+SLOT_CLICK, SLOT_WORK, SLOT_SEARCH = 0, 1, 2  # lower goes first
+SLOT_WAIT_SECONDS = {SLOT_CLICK: 15.0, SLOT_WORK: 30.0, SLOT_SEARCH: 30.0}
+
+
+class ConnectionSlot:
+    """One connection's place in its account's limit. Held from connect to close."""
+
+    def __init__(self, budget: "ConnectionBudget", provider: dict[str, Any], rank: int, wait: float | None = None) -> None:
+        self.budget, self.provider, self.rank = budget, dict(provider), rank
+        self.key = _AccountCapacityLimiter._key(provider)
+        self.wait = SLOT_WAIT_SECONDS[rank] if wait is None else wait
+        self.held = False
+        self.idle_since = 0.0
+        self.close_idle = None
+
+    def take(self, cancel_check=None, aborted=None) -> None:
+        self.budget._take(self, cancel_check, aborted)
+
+    def release(self) -> None:
+        self.budget._release(self)
+
+    def set_idle(self, close_idle) -> None:
+        """Let others close this connection when they need its place."""
+        self.budget._set_idle(self, close_idle)
+
+    def set_busy(self, rank: int | None = None) -> bool:
+        """Use an idle connection again. False when background work must leave it for clicks."""
+        return self.budget._set_busy(self, self.rank if rank is None else rank)
+
+    def wanted(self) -> bool:
+        """True when more urgent work is waiting for a connection on this account."""
+        return self.budget._is_wanted(self.key, self.rank)
+
+
+class ConnectionBudget:
+    """Keep all browsing connections of an account within its limit.
+
+    Every connection holds one slot. Background work leaves one slot for clicks,
+    and an idle connection gives its place to whoever needs it. A task that
+    already has a connection must use wait=0, so waiting can never form a circle.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition(threading.RLock())
+        self._slots: dict[tuple[Any, ...], set[ConnectionSlot]] = {}
+        self._waiting: dict[tuple[Any, ...], list[int]] = {}
+
+    def slot(self, provider: dict[str, Any], rank: int, wait: float | None = None) -> ConnectionSlot:
+        return ConnectionSlot(self, provider, rank, wait)
+
+    def attach(self, client, slot: ConnectionSlot):
+        if CONNECTION_BUDGET_ENABLED:
+            try:
+                client.slot = slot
+                # Safety net for a connection that is dropped without close().
+                weakref.finalize(client, slot.release).atexit = False
+            except (AttributeError, TypeError):
+                slot.release()
+        return client
+
+    def in_use(self, provider: dict[str, Any]) -> int:
+        with self._cond:
+            return len(self._slots.get(_AccountCapacityLimiter._key(provider), ()))
+
+    @staticmethod
+    def _limit(ceiling: int, rank: int) -> int:
+        return ceiling if rank == SLOT_CLICK else max(1, ceiling - 1)
+
+    def _is_wanted(self, key, rank: int) -> bool:
+        with self._cond:
+            return any(other < rank for other in self._waiting.get(key, ()))
+
+    def _claim(self, slot: ConnectionSlot, ceiling: int):
+        """Return (taken, idle connection to close). Caller holds the lock."""
+        if slot.held:
+            return True, None
+        if any(other < slot.rank for other in self._waiting.get(slot.key, ())):
+            return False, None
+        slots = self._slots.get(slot.key, set())
+        busy = sum(1 for other in slots if other.close_idle is None)
+        if busy >= self._limit(ceiling, slot.rank):
+            return False, None
+        if len(slots) < ceiling:
+            slot.held = True
+            self._slots.setdefault(slot.key, set()).add(slot)
+            return True, None
+        victim = max((other for other in slots if other.close_idle is not None),
+                     key=lambda other: (other.rank, -other.idle_since), default=None)
+        if victim is None:
+            return False, None
+        close_idle, victim.close_idle = victim.close_idle, None
+        return False, close_idle
+
+    def try_take(self, slot: ConnectionSlot) -> bool:
+        """Take a slot without waiting."""
+        if not CONNECTION_BUDGET_ENABLED:
+            return True
+        while True:
+            ceiling = _ACCOUNT_CAPACITY._ceiling(slot.provider)
+            with self._cond:
+                taken, close_idle = self._claim(slot, ceiling)
+            if taken:
+                return True
+            if close_idle is None:
+                return False
+            close_idle()
+
+    @contextmanager
+    def waiting(self, slot: ConnectionSlot):
+        """Show that this slot is being waited for, so less urgent work steps aside."""
+        with self._cond:
+            self._waiting.setdefault(slot.key, []).append(slot.rank)
+        try:
+            yield
+        finally:
+            with self._cond:
+                ranks = self._waiting[slot.key]
+                ranks.remove(slot.rank)
+                if not ranks:
+                    self._waiting.pop(slot.key, None)
+                self._cond.notify_all()
+
+    def _take(self, slot: ConnectionSlot, cancel_check=None, aborted=None) -> None:
+        if not CONNECTION_BUDGET_ENABLED or self.try_take(slot):
+            return
+        deadline = time.monotonic() + slot.wait
+        with self.waiting(slot):
+            while True:
+                if cancel_check is not None:
+                    cancel_check()
+                if aborted is not None and aborted():
+                    raise BrowseSessionCancelled("Browsing connection cancelled")
+                if self.try_take(slot):
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ConnectionSlotBusy("Provider interactive connection pool busy")
+                with self._cond:
+                    self._cond.wait(min(0.05, remaining))
+
+    def _release(self, slot: ConnectionSlot) -> None:
+        with self._cond:
+            if not slot.held:
+                return
+            slot.held, slot.close_idle = False, None
+            slots = self._slots.get(slot.key)
+            if slots is not None:
+                slots.discard(slot)
+                if not slots:
+                    self._slots.pop(slot.key, None)
+            self._cond.notify_all()
+
+    def _set_idle(self, slot: ConnectionSlot, close_idle) -> None:
+        with self._cond:
+            if slot.held:
+                slot.close_idle, slot.idle_since = close_idle, time.monotonic()
+                self._cond.notify_all()
+
+    def _set_busy(self, slot: ConnectionSlot, rank: int) -> bool:
+        if not CONNECTION_BUDGET_ENABLED or not slot.held:
+            return True
+        ceiling = _ACCOUNT_CAPACITY._ceiling(slot.provider)
+        with self._cond:
+            others = sum(1 for other in self._slots.get(slot.key, ()) if other is not slot and other.close_idle is None)
+            if rank != SLOT_CLICK and (others >= self._limit(ceiling, rank) or self._is_wanted(slot.key, rank)):
+                return False
+            slot.rank, slot.close_idle = rank, None
+            return True
+
+
+CONNECTION_BUDGET = ConnectionBudget()
+
+
+def browse_client(provider: dict[str, Any], rank: int = SLOT_CLICK, *, wait: float | None = None,
+                  slot: ConnectionSlot | None = None, cls=None, **options) -> NntpClient:
+    """Make a browsing connection that counts toward the account's limit."""
+    client = (cls or NntpClient)(provider["host"], provider["port"], bool(provider.get("ssl", True)), provider.get("username", ""),
+                                 unprotect_secret(provider.get("password_protected", "")), **options)
+    return CONNECTION_BUDGET.attach(client, slot or CONNECTION_BUDGET.slot(provider, rank, wait))
+
+
 class BrowseHeaderClientPool:
     """Small warm NNTP pool dedicated to interactive header browsing.
 
@@ -3138,30 +3338,59 @@ class BrowseHeaderClientPool:
         timer = threading.Timer(seconds, expire)
         timer.daemon = True; holder["idle_timer"] = timer; timer.start()
 
-    def acquire(self, provider: dict[str, Any], group: str, cancel_check=None, tracking=None) -> tuple[tuple[Any, ...], dict[str, Any], NntpClient]:
+    def acquire(self, provider: dict[str, Any], group: str, cancel_check=None, tracking=None, rank: int = SLOT_CLICK) -> tuple[tuple[Any, ...], dict[str, Any], NntpClient]:
+        slot = CONNECTION_BUDGET.slot(provider, rank)
+        try:
+            with ExitStack() as queue:
+                key, holder, create = self._find(provider, cancel_check, slot, queue)
+            if not create:
+                slot.release()
+            return self._ready(key, holder, create, provider, group, cancel_check, tracking, slot)
+        except BaseException:
+            slot.release()
+            raise
+
+    def _find(self, provider, cancel_check, slot, queue):
+        """Choose a warm connection, or a place for a new one. Waits its turn."""
+        queued = False
         key = self.key(provider); create = False; holder = None
-        deadline = time.monotonic() + 8.0
+        deadline = time.monotonic() + slot.wait
         while holder is None:
             if cancel_check is not None:
                 cancel_check()
+            # Outside the pool lock: this may close an idle connection of this pool.
+            with self.cond:
+                idle = any(not item.get("busy") and item.get("client") for item in self.pools.get(key, ()))
+                room = len(self.pools.get(key, ())) < self.max_per_provider
+            if room and not idle:
+                CONNECTION_BUDGET.try_take(slot)
             with self.cond:
                 pool = self.pools.setdefault(key, [])
                 for item in pool:
                     if not item.get("busy") and not item.get("closed") and item.get("client"):
+                        own = getattr(item["client"], "slot", None)
+                        if own is not None and not own.set_busy(slot.rank):
+                            continue
                         holder = item; holder["busy"] = True
                         timer = holder.pop("idle_timer", None); holder["idle_marker"] = None
                         if timer is not None:
                             try: timer.cancel()
                             except Exception: pass
                         break
-                if holder is None and len(pool) < self.max_per_provider:
+                if holder is None and len(pool) < self.max_per_provider and (slot.held or not CONNECTION_BUDGET_ENABLED):
                     holder = {"busy": True, "closed": False, "client": None, "group": "", "last_used": time.monotonic()}
                     pool.append(holder); create = True
                 elif holder is None:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError("Timed out waiting for an interactive NNTP header connection")
-                    self.cond.wait(timeout=min(0.05 if cancel_check is not None else 0.25, remaining))
+                    if not queued:
+                        queued = True
+                        queue.enter_context(CONNECTION_BUDGET.waiting(slot))
+                    self.cond.wait(timeout=min(0.05, remaining))
+        return key, holder, create
+
+    def _ready(self, key, holder, create, provider, group, cancel_check, tracking, slot):
         def track(client: NntpClient) -> NntpClient:
             if cancel_check is not None:
                 tracking.enter_context(cancel_check.track(client))
@@ -3183,8 +3412,7 @@ class BrowseHeaderClientPool:
                     client.close()
                     client = None
             if client is None:
-                password = unprotect_secret(provider.get("password_protected", ""))
-                client = NntpClient(provider["host"], provider["port"], bool(provider.get("ssl", True)), provider.get("username", ""), password, timeout=15.0, probe_capabilities=False)
+                client = browse_client(provider, slot=slot, timeout=15.0, probe_capabilities=False)
                 holder["client"] = client
                 track(client).connect(cancel_check=cancel_check)
             if holder.get('retired'):
@@ -3206,12 +3434,23 @@ class BrowseHeaderClientPool:
             self._close_holder(key, holder); return
         with self.cond:
             holder["busy"] = False; holder["last_used"] = time.monotonic(); self.cond.notify_all()
+            slot = getattr(holder["client"], "slot", None)
+            if slot is not None:
+                slot.set_idle(lambda: self._close_idle(key, holder))
         self._arm_idle_close(key, holder)
 
+    def _close_idle(self, key: tuple[Any, ...], holder: dict[str, Any]) -> None:
+        """Close an idle connection because its place is needed elsewhere."""
+        with self.cond:
+            if holder.get("busy") or holder not in self.pools.get(key, ()):
+                return
+            holder["busy"] = True
+        self._close_holder(key, holder)
+
     @contextmanager
-    def lease(self, provider: dict[str, Any], group: str, cancel_check=None):
+    def lease(self, provider: dict[str, Any], group: str, cancel_check=None, rank: int = SLOT_CLICK):
         with ExitStack() as tracking:
-            key, holder, client = self.acquire(provider, group, cancel_check, tracking)
+            key, holder, client = self.acquire(provider, group, cancel_check, tracking, rank)
             healthy = False
             try:
                 yield client
@@ -4762,11 +5001,7 @@ def _probe_archive_metadata(provider: dict[str, Any], group: str, item: dict[str
     message_id = normalize_nzb_message_id(first.get("message_id"))
     if type(article) is not int or not 0 < article < 2**63 or not re.fullmatch(r'<[!-;=?-~]{1,250}>', message_id):
         return [], ""
-    password = unprotect_secret(provider.get("password_protected", ""))
-    client = NntpClient(
-        provider["host"], provider["port"], bool(provider.get("ssl", True)),
-        provider.get("username", ""), password, timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False,
-    )
+    client = browse_client(provider, SLOT_WORK, timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False)
     try:
         with _track_browse_client(cancel_check, client), _track_interactive_client(str(provider.get("id") or ""), client):
             client.connect(cancel_check=cancel_check)
@@ -4774,6 +5009,8 @@ def _probe_archive_metadata(provider: dict[str, Any], group: str, item: dict[str
             prefix = client.archive_header_sample(article, message_id, cancel_check or (lambda: None))
         names, source = _parse_archive_prefix_filenames(prefix)
         return names[:100], source if names else ""
+    except ConnectionSlotBusy:
+        raise  # not an answer, so it must not be remembered as "no names"
     except Exception:
         if cancel_check is not None:
             cancel_check()
@@ -4808,11 +5045,7 @@ def _metadata_title_hint(names: list[str]) -> str:
     return max(counts.values(), key=lambda item: (item[0], len(item[1])))[1][:512]
 
 def _probe_yenc_name(provider: dict[str, Any], group: str, target: int | str, *, cancel_check=None) -> tuple[str, dict[str, Any]]:
-    password = unprotect_secret(provider.get("password_protected", ""))
-    client = NntpClient(
-        provider["host"], provider["port"], bool(provider.get("ssl", True)),
-        provider.get("username", ""), password, timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False,
-    )
+    client = browse_client(provider, SLOT_WORK, timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False)
     try:
         with _track_browse_client(cancel_check, client), _track_interactive_client(str(provider.get("id") or ""), client):
             client.connect(cancel_check=cancel_check)
@@ -4862,6 +5095,8 @@ def _probe_small_metadata(provider: dict[str, Any], group: str, item: dict[str, 
         if ext == ".par2":
             return _parse_par2_filenames(data), "PAR2 metadata"
         return _parse_sfv_filenames(data), "SFV metadata"
+    except ConnectionSlotBusy:
+        raise
     except Exception:
         if cancel_check is not None:
             cancel_check()
@@ -5190,9 +5425,7 @@ def inspect_unknown_article(provider_id: str, group: str, item: dict[str, Any]) 
         raise ValueError("Invalid newsgroup")
     provider = provider_by_id(provider_id)
     target = _unknown_target(item)
-    client = NntpClient(provider["host"], provider["port"], bool(provider.get("ssl", True)),
-                        provider.get("username", ""), unprotect_secret(provider.get("password_protected", "")),
-                        timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False)
+    client = browse_client(provider, timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False)
     try:
         client.connect(); client.group(group)
         prefix, meta = client.body_yenc_decoded_prefix(target, max_decoded=16384, max_wire=98304)
@@ -5264,9 +5497,7 @@ def save_unknown_fragment(provider_id: str, group: str, item: dict[str, Any]) ->
         raise ValueError("Article exceeds 4 MB safety limit")
     provider = provider_by_id(provider_id)
     target = _unknown_target(item)
-    client = _UnknownLimitedClient(provider["host"], provider["port"], bool(provider.get("ssl", True)),
-                                    provider.get("username", ""), unprotect_secret(provider.get("password_protected", "")),
-                                    timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False)
+    client = browse_client(provider, cls=_UnknownLimitedClient, timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False)
     stage = _UnknownLimitedBuffer()
     try:
         client.connect(); client.group(group)
@@ -14964,7 +15195,7 @@ def _finish_progressive_smart_page(provider_id: str, provider: dict[str, Any], g
     mode = _browse_mode(content_filter)
     try:
         started = time.perf_counter(); pool_started = time.perf_counter()
-        with BROWSE_HEADER_POOL.lease(provider, group, cancel_check) as client:
+        with BROWSE_HEADER_POOL.lease(provider, group, cancel_check, SLOT_WORK) as client:
             _browse_perf_add(_BROWSER_PERF_SERVER, mode, "background_pool_wait", (time.perf_counter() - pool_started) * 1000.0)
             group_started = time.perf_counter(); client.group(group)
             _browse_perf_add(_BROWSER_PERF_SERVER, mode, "background_group", (time.perf_counter() - group_started) * 1000.0)
@@ -15063,7 +15294,7 @@ def _finish_progressive_video_page(provider_id: str, provider: dict[str, Any], g
         max_positions = max(limit, min(VIDEO_DISCOVERY_MAX_HEADER_POSITIONS, limit * VIDEO_DISCOVERY_MAX_PAGES))
         scan_limit = min(max_positions, header_budget) if header_budget else max_positions
         calls = 0
-        with BROWSE_HEADER_POOL.lease(provider, group, cancel_check) as client:
+        with BROWSE_HEADER_POOL.lease(provider, group, cancel_check, SLOT_WORK) as client:
             client.group(group)
             while True:
                 _apply_cached_name_resolutions(provider_id, group, raw)
@@ -16291,7 +16522,7 @@ class AppHandler(SimpleHTTPRequestHandler):
 
         cache_hit = bool(cached) and not refresh
         if not cache_hit:
-            with NntpClient(provider["host"], provider["port"], bool(provider.get("ssl", True)), provider.get("username", ""), password) as client:
+            with browse_client(provider) as client:
                 groups = client.list_active(None)
             cached = {"groups": groups, "loaded_at": time.time(), "source": "network"}
             cache_source = "network"
@@ -16647,14 +16878,11 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self._json(429, {'error': 'Another archive inspection is running. Try again shortly.'})
         connection = getattr(self, 'connection', None)
         try:
-            password = unprotect_secret(provider.get('password_protected', ''))
-
             def sample_metadata(sidecar_first):
                 # A bounded BODY read can leave unread lines. Close this connection
                 # before sending any new OVER or BODY command.
                 check()
-                client = NntpClient(provider['host'], provider['port'], bool(provider.get('ssl', True)),
-                                    provider.get('username', ''), password, timeout=5, probe_capabilities=False)
+                client = browse_client(provider, SLOT_WORK if background else SLOT_CLICK, timeout=5, probe_capabilities=False)
                 try:
                     with check.track(client), _track_interactive_client(provider_id, client):
                         client.connect(cancel_check=check)
@@ -16758,9 +16986,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                                 uncached.append(item)
                     if not uncached or time.monotonic() >= deadline:
                         continue
-                    password = unprotect_secret(candidate.get('password_protected', ''))
-                    client = NntpClient(candidate['host'], candidate['port'], bool(candidate.get('ssl', True)),
-                                        candidate.get('username', ''), password, timeout=2, probe_capabilities=False)
+                    client = browse_client(candidate, wait=max(0.1, deadline - now), timeout=2, probe_capabilities=False)
                     try:
                         with check.track(client), _track_interactive_client(candidate_id, client):
                             client.connect(cancel_check=check)
@@ -16839,9 +17065,8 @@ class AppHandler(SimpleHTTPRequestHandler):
     def _archive_nearby_scan(self, provider: dict[str, Any], group: str, article: int, slots: dict[int, str],
                              deadline: float, check: BrowseCancellation) -> dict[str, Any]:
         result: dict[str, Any] = {'provider': provider.get('name') or provider.get('host'), 'matches': []}
-        client = NntpClient(provider['host'], provider['port'], bool(provider.get('ssl', True)),
-                            provider.get('username', ''), unprotect_secret(provider.get('password_protected', '')),
-                            timeout=max(0.1, min(1.5, deadline - time.monotonic())), probe_capabilities=False)
+        left = max(0.1, deadline - time.monotonic())
+        client = browse_client(provider, wait=left, timeout=min(1.5, left), probe_capabilities=False)
         try:
             with check.track(client), _track_interactive_client(str(provider.get('id') or ''), client):
                 client.connect(cancel_check=check)
