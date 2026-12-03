@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Newsgroups stability checks. Each test names the review item it protects."""
+import contextlib
 import io
 import os
 import socket
@@ -644,6 +645,235 @@ def s1_page_cache_is_limited_by_size():
         finally:
             S.ARTICLE_PAGE_CACHE.clear()
             S.ARTICLE_PAGE_CACHE.update(kept)
+
+
+def part_body(target):
+    return fx.yenc(b'x' * 20000, 'photo.jpg', part=1, total=1)
+
+
+def use_everything(client, provider, record, seconds=0, only=''):
+    """Run every browsing feature at once. Returns {feature: [problem, ...]}."""
+    problems = {}
+    lock = threading.Lock()
+
+    def job(name, func, times):
+        def run():
+            for _ in range(times):
+                try:
+                    detail = func()
+                except Exception as exc:
+                    detail = f'{type(exc).__name__}: {exc}'
+                if detail:
+                    with lock:
+                        problems.setdefault(name, []).append(str(detail)[:160])
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
+
+    counter = iter(range(1, 10**6))
+
+    def page():
+        status, data = client.page(next(counter), limit=100)
+        return '' if status == 200 else data
+
+    def thumb():
+        number = next(counter)
+        segments = [{'article': number * 100 + n, 'message_id': f'<t{number}.{n}@x>', 'part': n, 'bytes': 20000} for n in range(1, 7)]
+        path = ROOT / f'thumb-{number}.bin'
+        for _ in range(4):  # the page asks again when the account is busy
+            try:
+                S.run_preview_task(S._assemble_segments, record, client.group, segments, path, None, None, None, 3, provider=record)
+                return ''
+            except TimeoutError as exc:
+                last = exc
+        return last
+
+    def names():
+        number = next(counter)
+        items = [{'client_key': f'k{number}.{n}', 'article': number * 10 + n, 'message_id': f'<n{number}.{n}@x>', 'subject': 'abc', 'bytes': 700000,
+                  'segments': [{'article': number * 10 + n, 'message_id': f'<n{number}.{n}@x>', 'part': 1, 'bytes': 700000}]} for n in range(4)]
+        status, data = client.post('/api/articles/resolve-names', {'provider_id': 'p', 'group': client.group, 'items': items})
+        return '' if status == 200 and all(r.get('resolved') for r in data['results']) else data
+
+    def unknown():
+        number = next(counter)
+        S.inspect_unknown_article('p', client.group, {'article': number, 'message_id': f'<u{number}@x>', 'subject': 'abc', 'bytes': 20000,
+                                                      'segments': [{'article': number, 'message_id': f'<u{number}@x>', 'part': 1, 'bytes': 20000}]})
+
+    def status():
+        code, data = client.post('/api/groups/status', {'provider_id': 'p', 'groups': ['alt.a', 'alt.b']})
+        return '' if code == 200 else data
+
+    def search():
+        code, data = client.post('/api/group-search/start', {'provider_id': 'p', 'group': client.group, 'query': 'IMG_0000', 'filters': {}})
+        job_id = data['search']['id']
+        end = time.time() + 60
+        while time.time() < end:
+            state = client.post('/api/group-search/status', {'id': job_id})[1]['search']
+            if state['status'] not in ('queued', 'scanning'):
+                return '' if state['status'] == 'completed' else state
+            time.sleep(0.1)
+        client.post('/api/group-search/cancel', {'id': job_id})
+        return 'search never finished'
+
+    threads = [job('page', page, 6), job('page', page, 6), job('names', names, 2), job('unknown', unknown, 4),
+               job('status', status, 4), job('search', search, 1)] + [job('thumb', thumb, 3) for _ in range(6)]
+    for thread in threads:
+        thread.join(90)
+    if any(thread.is_alive() for thread in threads):
+        problems['hang'] = ['something never finished']
+    return problems
+
+
+def settle(record):
+    """All slots come back once idle connections close."""
+    end = time.time() + 15
+    while time.time() < end and S.CONNECTION_BUDGET.in_use(record):
+        time.sleep(0.1)
+    check(not S.CONNECTION_BUDGET.in_use(record), f'{S.CONNECTION_BUDGET.in_use(record)} connections never gave their place back')
+    check(not S.CONNECTION_BUDGET._waiting, S.CONNECTION_BUDGET._waiting)
+
+
+@contextlib.contextmanager
+def connection_limit(limit):
+    """Set an account's limit directly. Otherwise the test server counts as downloading, which lowers it."""
+    real = S._AccountCapacityLimiter._ceiling
+    S._AccountCapacityLimiter._ceiling = staticmethod(lambda provider: limit or provider['connections'])
+    try:
+        yield
+    finally:
+        S._AccountCapacityLimiter._ceiling = staticmethod(real)
+
+
+@contextlib.contextmanager
+def count_sockets(port):
+    """Count NewzDeck's own open sockets. A provider notices a broken one a little late."""
+    real, opened, most = S.socket.create_connection, [], [0]
+
+    def connect(address, *args, **kwargs):
+        sock = real(address, *args, **kwargs)
+        if address[1] != port:
+            return sock
+        opened.append(sock)
+        most[0] = max(most[0], sum(1 for item in opened if item.fileno() != -1))
+        return sock
+    S.socket.create_connection = connect
+    try:
+        yield most
+    finally:
+        S.socket.create_connection = real
+
+
+def budget_run(limit=0, **changes):
+    provider = fx.FakeProvider(delay=0.01, high=30_000, body=part_body)
+    client = fx.Client(S, provider, **changes)
+    record = S.get_providers()[0]
+    started = time.perf_counter()
+    with connection_limit(limit):
+        problems = use_everything(client, provider, record)
+    return provider, record, problems, time.perf_counter() - started
+
+
+@test
+def h1_three_connections_are_never_exceeded():
+    provider, record, problems, seconds = budget_run(connections=3, username='three')
+    check(not problems, problems)
+    check(provider.peak == 3 and not provider.refused, f'{provider.peak} connections were open at once')
+    settle(record)
+
+
+@test
+def h1_two_connections_still_work():
+    provider, record, problems, seconds = budget_run(connections=2, username='two')
+    check(not problems, problems)
+    check(provider.peak == 2, provider.peak)
+    settle(record)
+
+
+@test
+def h1_one_connection_still_works():
+    provider, record, problems, seconds = budget_run(connections=1, username='one')
+    check(not problems, problems)
+    check(provider.peak <= 1, provider.peak)
+    settle(record)
+
+
+@test
+def h1_busy_downloads_leave_room_for_a_page():
+    provider, record, problems, seconds = budget_run(limit=1, connections=3, username='busy')
+    check(not problems and provider.peak <= 1, (provider.peak, problems))
+    settle(record)
+
+
+@test
+def h1_reconnecting_gives_every_place_back():
+    provider = fx.FakeProvider(delay=0.02, high=30_000, body=part_body)
+    client = fx.Client(S, provider, connections=4, username='retire')
+    record = S.get_providers()[0]
+    done = threading.Event()
+
+    def disturb():
+        while not done.wait(0.4):
+            S.BROWSE_HEADER_POOL.retire_provider('p', provider_ids={'p'})
+            S._retire_interactive_previews('p', target_ids={'p'})
+            provider.drop_all()
+    thread = threading.Thread(target=disturb, daemon=True)
+    thread.start()
+    with connection_limit(0), count_sockets(provider.port) as most:
+        problems = use_everything(client, provider, record)
+    done.set()
+    thread.join()
+    check('hang' not in problems, problems)
+    check(2 <= most[0] <= 4, f'{most[0]} sockets were open at once')
+    settle(record)
+    check(client.page(99, limit=100)[0] == 200, 'pages stopped working')
+
+
+@test
+def h1_a_click_waits_less_than_background_work():
+    with connection_limit(0):
+        check_click_order()
+
+
+def check_click_order():
+    provider = fx.FakeProvider(delay=0.0, body=part_body)
+    record = {**provider.record(), 'connections': 2, 'username': 'order'}
+    budget = S.CONNECTION_BUDGET
+    work = budget.slot(record, S.SLOT_WORK)
+    work.take()
+    second = budget.slot(record, S.SLOT_WORK, wait=0.2)
+    try:
+        second.take()
+        check(False, 'background work used the place kept for clicks')
+    except S.ConnectionSlotBusy:
+        pass
+    click = budget.slot(record, S.SLOT_CLICK)
+    click.take()
+    order, search = [], budget.slot(record, S.SLOT_SEARCH)
+    late = budget.slot(record, S.SLOT_WORK)
+    threads = [threading.Thread(target=lambda s=s, n=n: (s.take(), order.append(n)), daemon=True) for s, n in ((search, 'search'), (late, 'work'))]
+    for thread in threads:
+        thread.start()
+        time.sleep(0.1)
+    click.release()
+    work.release()
+    time.sleep(0.3)
+    check(order == ['work'], order)
+    late.release()
+    threads[0].join(2)
+    check(order == ['work', 'search'], order)
+    search.release()
+    check(not budget.in_use(record))
+
+
+@test
+def h1_off_switch():
+    S.CONNECTION_BUDGET_ENABLED = False
+    try:
+        provider, record, problems, seconds = budget_run(connections=20, username='off')
+        check(not problems and not S.CONNECTION_BUDGET.in_use(record), problems)
+    finally:
+        S.CONNECTION_BUDGET_ENABLED = True
 
 
 def main():

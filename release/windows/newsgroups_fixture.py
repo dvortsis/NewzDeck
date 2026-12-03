@@ -111,6 +111,7 @@ class FakeProvider:
         time.sleep(0.15)
 
     def _serve(self, conn):
+        time.sleep(0.03)  # let connections that were just closed leave the count
         with self.lock:
             refuse = self.max_connections and len(self.open) >= self.max_connections
             if refuse:
@@ -140,7 +141,7 @@ class FakeProvider:
     def _command(self, out, text):
         name = text.upper().split()[0]
         self.log.append(name)
-        if self.delay:
+        if self.delay and name != 'QUIT':
             time.sleep(self.delay)
         if self.goodbye:
             self.goodbye = False

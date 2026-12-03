@@ -5911,6 +5911,8 @@ _preview_tokens: dict[str, dict[str, Any]] = {}
 # A lock disappears once no build holds or waits for it.
 _preview_build_locks: "weakref.WeakValueDictionary[str, threading.Lock]" = weakref.WeakValueDictionary()
 _preview_worker_local = threading.local()
+_preview_idle_lock = threading.Lock()
+_preview_idle_holders: list[dict[str, Any]] = []
 PREVIEW_EXECUTOR = ThreadPoolExecutor(max_workers=PREVIEW_WORKER_COUNT, thread_name_prefix="usenet-preview")
 # v3.6.8: visible very-large multipart images may borrow a very small number
 # of extra BODY lanes.  The global cap is deliberately lower than the normal
@@ -5985,57 +5987,62 @@ def _track_interactive_client(provider_id: str, client: NntpClient):
                 if bucket is not None:
                     bucket.discard(client)
 
-def _cancel_preview_idle_timer(holder: dict[str, Any] | None) -> None:
-    if not holder:
+def _close_preview_holder(holder: dict[str, Any] | None) -> None:
+    if not holder or not holder.get("client"):
         return
-    timer = holder.pop("idle_timer", None)
-    holder["idle_marker"] = None
-    if timer is not None:
-        try:
-            timer.cancel()
-        except Exception:
-            pass
+    holder["closed"] = True
+    try:
+        holder["client"].close()
+    except Exception:
+        pass
 
 def _close_worker_client() -> None:
-    holder = getattr(_preview_worker_local, "holder", None)
-    _cancel_preview_idle_timer(holder)
-    if holder and holder.get("client"):
-        try:
-            holder["client"].close()
-        except Exception:
-            pass
-        holder["closed"] = True
+    _close_preview_holder(getattr(_preview_worker_local, "holder", None))
     _preview_worker_local.holder = None
+
+def _take_idle_preview_holder(key: tuple[Any, ...], group: str) -> dict[str, Any] | None:
+    """Reuse a warm connection another worker left behind, same group first."""
+    rank = getattr(_preview_worker_local, "rank", SLOT_WORK)
+    with _preview_idle_lock:
+        matches = [holder for holder in reversed(_preview_idle_holders) if holder["key"] == key]
+        for holder in sorted(matches, key=lambda item: item.get("group") != group):
+            slot = getattr(holder["client"], "slot", None)
+            if slot is None or slot.set_busy(rank):
+                _preview_idle_holders.remove(holder)
+                holder.pop("idle_timer").cancel()
+                return holder
+    return None
 
 def _arm_preview_worker_idle_close() -> None:
     """Release an idle preview socket quickly after a browsing burst.
 
     High-concurrency gallery browsing may temporarily use most of a provider's
-    configured connection budget. Keep sockets warm while work is flowing, but
-    close each worker's NNTP session a few seconds after its last task so a real
-    download can reclaim the provider connection budget promptly.
+    configured connection budget. A finished worker leaves its connection for the
+    next one, and it closes a few seconds later so a real download can reclaim the
+    provider connection budget promptly.
     """
     holder = getattr(_preview_worker_local, "holder", None)
+    _preview_worker_local.holder = None
     if not holder or not holder.get("client") or holder.get("closed"):
         return
-    _cancel_preview_idle_timer(holder)
-    marker = object()
-    holder["idle_marker"] = marker
-    client = holder["client"]
-    def expire() -> None:
-        if holder.get("idle_marker") is not marker:
-            return
-        if time.monotonic() - float(holder.get("last_used", 0.0)) < PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS - 0.05:
-            return
-        try:
-            client.close()
-        except Exception:
-            pass
-        holder["closed"] = True
-        holder["idle_timer"] = None
-    timer = threading.Timer(PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS, expire)
+    if not holder["client"].is_connected():
+        _close_preview_holder(holder)
+        return
+    def close_idle() -> None:
+        with _preview_idle_lock:
+            if holder not in _preview_idle_holders:
+                return
+            _preview_idle_holders.remove(holder)
+        _close_preview_holder(holder)
+    holder["last_used"] = time.monotonic()
+    timer = threading.Timer(PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS, close_idle)
     timer.daemon = True
     holder["idle_timer"] = timer
+    with _preview_idle_lock:
+        _preview_idle_holders.append(holder)
+        slot = getattr(holder["client"], "slot", None)
+        if slot is not None:
+            slot.set_idle(close_idle)
     timer.start()
 
 def _preview_worker_client(provider: dict[str, Any], group: str, force_reconnect: bool = False, cancel_check=None) -> NntpClient:
@@ -6052,16 +6059,14 @@ def _preview_worker_client(provider: dict[str, Any], group: str, force_reconnect
                 raise BrowseSessionCancelled('Provider connection was replaced')
 
     holder = getattr(_preview_worker_local, "holder", None)
-    _cancel_preview_idle_timer(holder)
     now = time.monotonic()
+    if holder is None and not force_reconnect:
+        holder = _preview_worker_local.holder = _take_idle_preview_holder(key, group)
     stale = bool(holder and (holder.get("closed") or not holder["client"].is_connected() or now - float(holder.get("last_used", now)) > 90))
     if force_reconnect or stale or not holder or holder.get("key") != key:
         _close_worker_client()
-        password = unprotect_secret(provider.get("password_protected", ""))
-        client = NntpClient(
-            provider["host"], provider["port"], bool(provider.get("ssl", True)),
-            provider.get("username", ""), password, timeout=PREVIEW_SOCKET_TIMEOUT, probe_capabilities=False,
-        )
+        client = browse_client(provider, getattr(_preview_worker_local, "rank", SLOT_WORK),
+                               timeout=PREVIEW_SOCKET_TIMEOUT, probe_capabilities=False)
         try:
             with _interactive_preview_lock:
                 if key[-1] != _interactive_preview_generation.get(provider_id, 0):
@@ -7040,6 +7045,21 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
             acquired += 1
         else:
             break
+    extra_clients: list[NntpClient] = []
+    if acquired and len(segments) >= 4:
+        # The first lane connects before the others ask, and the others never wait.
+        try:
+            _preview_worker_client(provider, group, cancel_check=cancel_check)
+            for _ in range(acquired):
+                slot = CONNECTION_BUDGET.slot(provider, SLOT_WORK)
+                if not CONNECTION_BUDGET.try_take(slot):
+                    break
+                extra_clients.append(browse_client(provider, slot=slot))
+        except (NntpError, OSError):
+            _close_worker_client()  # one lane tries again below
+    for _ in range(acquired - len(extra_clients)):
+        THUMB_EXTRA_LANE_SEMAPHORE.release()
+    acquired = len(extra_clients)
     actual = 1 + acquired
     if actual <= 1 or len(segments) < 4:
         for _ in range(acquired):
@@ -7048,14 +7068,12 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
 
     ordered = sorted(segments, key=lambda seg: int(seg.get("part", 1) or 1))
     buckets = [ordered[i::actual] for i in range(actual)]
-    password = unprotect_secret(provider.get("password_protected", ""))
 
-    def fetch_bucket(bucket: list[dict[str, Any]], warm: bool) -> list[tuple[int, bytes, dict[str, Any]]]:
+    def fetch_bucket(bucket: list[dict[str, Any]], direct_client: NntpClient | None) -> list[tuple[int, bytes, dict[str, Any]]]:
         results: list[tuple[int, bytes, dict[str, Any]]] = []
-        direct_client = None
+        warm = direct_client is None
         try:
             if not warm:
-                direct_client = NntpClient(provider["host"], provider["port"], bool(provider.get("ssl", True)), provider.get("username", ""), password)
                 with _track_browse_client(cancel_check, direct_client):
                     direct_client.connect(cancel_check=cancel_check)
                     direct_client.group(group)
@@ -7074,7 +7092,7 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
                                     direct_client.__exit__(None, None, None)
                                 except Exception:
                                     pass
-                                direct_client = NntpClient(provider["host"], provider["port"], bool(provider.get("ssl", True)), provider.get("username", ""), password)
+                                direct_client = browse_client(provider, SLOT_WORK, wait=0)
                                 with _track_browse_client(cancel_check, direct_client):
                                     direct_client.connect(cancel_check=cancel_check)
                                     direct_client.group(group)
@@ -7109,8 +7127,8 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
     started = time.monotonic()
     try:
         with ThreadPoolExecutor(max_workers=max(1, actual - 1), thread_name_prefix="thumb-body-lane") as extras:
-            futures = [extras.submit(fetch_bucket, buckets[i], False) for i in range(1, actual)]
-            pieces = fetch_bucket(buckets[0], True)
+            futures = [extras.submit(fetch_bucket, buckets[i], extra_clients[i - 1]) for i in range(1, actual)]
+            pieces = fetch_bucket(buckets[0], None)
             for fut in futures:
                 pieces.extend(fut.result())
         pieces.sort(key=lambda item: item[0])
@@ -7136,6 +7154,8 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
         temp_path.unlink(missing_ok=True)
         raise
     finally:
+        for client in extra_clients:
+            client.close()
         for _ in range(acquired):
             THUMB_EXTRA_LANE_SEMAPHORE.release()
 
@@ -7513,7 +7533,7 @@ class _AccountCapacityLimiter:
             self._cond.notify_all()
 
     @contextmanager
-    def acquire(self, provider: dict[str, Any] | None, *, speculative: bool = False, cancel_check=None, timeout: float = 4.0):
+    def acquire(self, provider: dict[str, Any] | None, *, speculative: bool = False, cancel_check=None, timeout: float = 4.0, rank: int = SLOT_CLICK):
         if not provider:
             yield True
             return
@@ -7525,7 +7545,7 @@ class _AccountCapacityLimiter:
                 if cancel_check is not None:
                     cancel_check()
                 in_use = int(self._in_use.get(key, 0))
-                ceiling = self._ceiling(provider)
+                ceiling = ConnectionBudget._limit(self._ceiling(provider), rank) if CONNECTION_BUDGET_ENABLED else self._ceiling(provider)
                 if speculative:
                     if in_use >= 1 or in_use >= ceiling or float(self._backoff_until.get(key, 0.0)) > time.monotonic():
                         acquired = False
@@ -7559,7 +7579,7 @@ _ACCOUNT_CAPACITY = _AccountCapacityLimiter()
 
 def run_preview_task(func, *args, perf_mode: str | None = None, perf_stage_prefix: str = "preview",
                      speculative_cancel: BrowseCancellation | None = None,
-                     provider: dict[str, Any] | None = None, cancel_check=None):
+                     provider: dict[str, Any] | None = None, cancel_check=None, rank: int = SLOT_WORK):
     global _FOREGROUND_PREVIEWS, _BACKGROUND_PREVIEW
     if speculative_cancel is not None and _ACCOUNT_CAPACITY.in_backoff(provider):
         return {"deferred": True, "reason": "preview-busy"}
@@ -7576,6 +7596,7 @@ def run_preview_task(func, *args, perf_mode: str | None = None, perf_stage_prefi
     submitted = time.perf_counter()
     def _run():
         worker_started = time.perf_counter()
+        _preview_worker_local.rank = rank
         if perf_mode is not None:
             _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, f"{perf_stage_prefix}_executor_wait", (worker_started - submitted) * 1000.0)
         try:
@@ -7594,7 +7615,7 @@ def run_preview_task(func, *args, perf_mode: str | None = None, perf_stage_prefi
         if preempt is not None:
             preempt.preempt()
         with _ACCOUNT_CAPACITY.acquire(provider, speculative=(speculative_cancel is not None),
-                                       cancel_check=speculative_cancel or cancel_check) as admitted:
+                                       cancel_check=speculative_cancel or cancel_check, rank=rank) as admitted:
             if not admitted:
                 return {"deferred": True, "reason": "preview-busy"}
             return PREVIEW_EXECUTOR.submit(_run).result()
@@ -7937,12 +7958,20 @@ class GroupSearchManager:
         cursor_lock = threading.Lock()
         cursor = [0]
         low = 0
-        password = ""
+
+        def wait_for_slot() -> ConnectionSlot:
+            """Wait as long as needed. Stopping the search ends the wait."""
+            def check_stop():
+                if cancel_event.is_set() or stop_event.is_set():
+                    raise NntpError("Search stopped")
+            slot = CONNECTION_BUDGET.slot(provider, SLOT_SEARCH, wait=float("inf"))
+            slot.take(check_stop)
+            return slot
 
         def connect_client() -> NntpClient:
+            slot = wait_for_slot()
             started = time.perf_counter()
-            c = NntpClient(provider["host"], provider["port"], bool(provider.get("ssl", True)),
-                           provider.get("username", ""), password, timeout=15.0, probe_capabilities=look_for_images)
+            c = browse_client(provider, slot=slot, timeout=15.0, probe_capabilities=look_for_images)
             try:
                 with _track_interactive_client(str(provider.get("id") or ""), c):
                     c.connect()
@@ -7982,6 +8011,12 @@ class GroupSearchManager:
                 if not acquired: return
                 with self.lock: job["active_workers"] += 1
                 while not (cancel_event.is_set() or stop_event.is_set() or enough.is_set()):
+                    if client is not None and getattr(client, "slot", None) is not None and client.slot.wanted():
+                        # A small account: let the waiting page or thumbnail go first.
+                        with self.lock: job["clients"].discard(client)
+                        try: client.close()
+                        except Exception: pass
+                        client = None
                     with cursor_lock:
                         if cursor[0] < low: break
                         end = cursor[0]
@@ -8075,7 +8110,6 @@ class GroupSearchManager:
 
         try:
             provider = provider_by_id(provider_id)
-            password = unprotect_secret(provider.get("password_protected", ""))
             if cancel_event.is_set():
                 with self.lock: job["status"] = "cancelled"; job["completed_at"] = time.time()
                 return
@@ -17163,7 +17197,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 result = run_preview_task(
                     prepare_preview, provider, group, segments, media, max_mb, cancel_check,
                     speculative_cancel=cancel_check if preload and cancel_check is not None else None,
-                    provider=provider, cancel_check=cancel_check,
+                    provider=provider, cancel_check=cancel_check, rank=SLOT_WORK if preload else SLOT_CLICK,
                 )
         except Exception as exc:
             if preload and cancel_check is not None and cancel_check.preempted:
