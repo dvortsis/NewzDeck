@@ -1,6 +1,7 @@
 """Storage and runtime identity for the marker-enabled Windows ZIP."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
@@ -74,27 +75,55 @@ class PortableRuntime:
     def stored_path(self, value: str | Path, *, within: str = "") -> str:
         return PORTABLE_PATH_PREFIX + self.path(value, within=within).relative_to(self.storage).as_posix()
 
-    def encode_paths(self, value):
-        """Make storage paths in NewzDeck-owned state independent of the drive or package name."""
-        if isinstance(value, dict):
-            return {key: self.encode_paths(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [self.encode_paths(item) for item in value]
-        if isinstance(value, str):
-            candidate = Path(value)
-            if candidate.is_absolute() and candidate.is_relative_to(self.storage):
-                return PORTABLE_PATH_PREFIX + candidate.relative_to(self.storage).as_posix()
-        return value
+    def record_paths(self, record, fields, *, encode: bool, within: str = ""):
+        """Translate declared path fields without interpreting titles or other metadata."""
+        if not isinstance(record, dict):
+            return record
+        transform = self.stored_path if encode else self.path
+        result = dict(record)
+        for field in fields:
+            value = result.get(field)
+            if isinstance(value, list):
+                result[field] = [str(transform(path, within=within)) if path else path for path in value]
+            elif value:
+                result[field] = str(transform(value, within=within))
+        return result
 
-    def decode_paths(self, value, *, require_contained: bool = False):
-        if isinstance(value, dict):
-            return {key: self.decode_paths(item, require_contained=require_contained) for key, item in value.items()}
-        if isinstance(value, list):
-            return [self.decode_paths(item, require_contained=require_contained) for item in value]
-        if isinstance(value, str) and (value.startswith(PORTABLE_PATH_PREFIX)
-                                      or (require_contained and Path(value).is_absolute())):
-            return str(self.path(value))
-        return value
+    def download_state(self, state, *, encode: bool):
+        if not isinstance(state, dict):
+            return state
+
+        def context_path(record):
+            context = record.get("automation_context")
+            if isinstance(context, dict):
+                record["automation_context"] = self.record_paths(context, ("planned_root_folder",), encode=encode)
+
+        result = dict(state)
+        if isinstance(state.get("jobs"), list):
+            jobs = [self.record_paths(job, ("path", "partial_path", "flat_output_staging"), encode=encode) for job in state["jobs"]]
+            for job in jobs:
+                if isinstance(job, dict):
+                    context_path(job)
+            result["jobs"] = jobs
+        if isinstance(state.get("collections"), dict):
+            collections = {}
+            for key, raw in state["collections"].items():
+                record = self.record_paths(raw, ("automation_destination",), encode=encode)
+                collections[key] = record
+                if not isinstance(record, dict):
+                    continue
+                context_path(record)
+                if "direct_unpack" in record:
+                    record["direct_unpack"] = self.record_paths(record["direct_unpack"], ("first_archive", "output_dir"), encode=encode)
+                imported = self.record_paths(record.get("automation_import"), ("destination", "destinations"), encode=encode)
+                if isinstance(imported, dict):
+                    for name in ("files", "kept_files", "inspection"):
+                        rows = imported.get(name)
+                        if isinstance(rows, list):
+                            imported[name] = [self.record_paths(row, ("destination",), encode=encode) for row in rows]
+                    record["automation_import"] = imported
+            result["collections"] = collections
+        return result
 
     def prepare(self) -> None:
         for directory in (self.storage, self.temp):
@@ -116,6 +145,7 @@ class PortableRuntime:
             lock.close()
             raise RuntimeError("This portable folder already has a running NewzDeck backend") from exc
         self._lock = lock
+        self._recover_flat_output_links()
         for directory, subdirs, files in os.walk(self.storage, onerror=self._raise_walk_error):
             for entry in (*subdirs, *files):
                 self._check_entry(Path(directory) / entry)
@@ -125,6 +155,52 @@ class PortableRuntime:
         for name in ("TMP", "TEMP", "TMPDIR"):
             os.environ[name] = str(self.temp)
         tempfile.tempdir = str(self.temp)
+
+    def _recover_flat_output_links(self) -> None:
+        """Finish an old, journaled promotion whose two names are both local."""
+        try:
+            settings = json.loads(self.path("data/settings.json").read_text(encoding="utf-8-sig"))
+            state = json.loads(self.path("data/downloads.json").read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            return  # The storage walk still validates every unrecognized link.
+        if not isinstance(settings, dict) or not isinstance(state, dict) or not isinstance(state.get("jobs"), list):
+            return
+        try:
+            root = self.path(settings.get("download_folder") or "downloads", within="downloads")
+        except (OSError, ValueError):
+            return
+        inspected = set()
+        for job in state["jobs"]:
+            if not isinstance(job, dict) or not job.get("flat_output_requested") or job.get("flat_output_done"):
+                continue
+            plan = job.get("flat_output_plan")
+            if not isinstance(plan, dict) or not plan or not job.get("path"):
+                continue
+            original = Path(str(job["path"]).removeprefix(PORTABLE_PATH_PREFIX))
+            try:
+                stage = self.path(job.get("flat_output_staging") or original.parent, within="downloads")
+            except (OSError, ValueError):
+                continue
+            if stage in inspected or stage == root or not stage.is_relative_to(root):
+                continue
+            inspected.add(stage)
+            for relative, name in plan.items():
+                rel = Path(relative)
+                if (rel.anchor or not rel.parts or any(part in {".", ".."} or ":" in part or part.endswith((" ", ".")) for part in rel.parts)
+                        or not isinstance(name, str) or not name or Path(name).name != name or ":" in name or name.endswith((" ", "."))):
+                    continue
+                source, dest = stage / rel, root / name
+                self.path(source.parent, within="downloads")
+                try:
+                    first, second = source.lstat(), dest.lstat()
+                except FileNotFoundError:
+                    continue
+                if all(stat.S_ISREG(info.st_mode) and info.st_nlink == 2 and info.st_ino
+                       and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                       for info in (first, second)) and (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino):
+                    source.unlink()
 
     @staticmethod
     def _raise_walk_error(exc: OSError) -> None:

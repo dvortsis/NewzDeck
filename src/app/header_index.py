@@ -1,0 +1,693 @@
+"""Opt-in bounded SQLite FTS5 local header index for repeat search and offline read-only browse."""
+from __future__ import annotations
+
+import email.utils
+import json
+import re
+import sqlite3
+import threading
+import time
+from contextlib import closing, contextmanager
+from pathlib import Path
+from typing import Any
+
+
+def merge_ranges(ranges: list[list[int]] | list[tuple[int, int]]) -> list[list[int]]:
+    cleaned = sorted(
+        ([min(int(a), int(b)), max(int(a), int(b))] for a, b in ranges if int(a) > 0 and int(b) > 0),
+        key=lambda item: (item[0], item[1]),
+    )
+    if not cleaned:
+        return []
+    merged: list[list[int]] = [cleaned[0]]
+    for start, end in cleaned[1:]:
+        prev = merged[-1]
+        if start <= prev[1] + 1:
+            if end > prev[1]:
+                prev[1] = end
+        else:
+            merged.append([start, end])
+    return merged
+
+
+def range_gaps(ranges: list[list[int]]) -> list[list[int]]:
+    merged = merge_ranges(ranges)
+    gaps: list[list[int]] = []
+    for idx in range(len(merged) - 1):
+        left_end = merged[idx][1]
+        right_start = merged[idx + 1][0]
+        if right_start > left_end + 1:
+            gaps.append([left_end + 1, right_start - 1])
+    return gaps
+
+
+def _article_timestamp(date_raw: str) -> float:
+    text = str(date_raw or "").strip()
+    if not text:
+        return 0.0
+    try:
+        dt = email.utils.parsedate_to_datetime(text)
+        return float(dt.timestamp()) if dt else 0.0
+    except Exception:
+        return 0.0
+
+
+def build_fts_query(raw: str) -> str:
+    tokens = re.findall(r"[A-Za-z0-9_@.-]+", str(raw or "").strip())
+    parts: list[str] = []
+    for token in tokens[:16]:
+        cleaned = token.replace('"', "").strip("-.")
+        if not cleaned or cleaned.upper() in {"AND", "OR", "NOT", "NEAR"}:
+            continue
+        parts.append(f'"{cleaned}"*')
+    return " AND ".join(parts)
+
+
+class LocalHeaderIndex:
+    """Bounded per-account + per-group header store backed by SQLite + FTS5."""
+
+    DB_NAME = "header-index.sqlite3"
+    DEFAULT_LIMIT_MB = 256
+
+    def __init__(self, data_dir: Path, *, portable: Any = None) -> None:
+        self.data_dir = Path(data_dir)
+        self.portable = portable
+        self._lock = threading.RLock()
+        self._fts5_checked: bool | None = None
+
+    def _db_path(self) -> Path:
+        path = self.data_dir / self.DB_NAME
+        if self.portable is not None:
+            path = self.portable.path(path, within="data")
+            for suffix in ("-wal", "-shm", "-journal", "-rebuild"):
+                self.portable.path(path.with_name(path.name + suffix), within="data")
+        return path
+
+    def exists(self) -> bool:
+        try:
+            return self._db_path().is_file()
+        except Exception:
+            return False
+
+    def disk_usage_bytes(self) -> int:
+        path = self._db_path()
+        total = 0
+        for candidate in (
+            path,
+            path.with_name(path.name + "-wal"),
+            path.with_name(path.name + "-shm"),
+            path.with_name(path.name + "-journal"),
+        ):
+            try:
+                if candidate.is_file():
+                    total += int(candidate.stat().st_size)
+            except OSError:
+                pass
+        return total
+
+    def fts5_available(self) -> bool:
+        if self._fts5_checked is not None:
+            return self._fts5_checked
+        try:
+            with closing(sqlite3.connect(":memory:")) as conn:
+                conn.execute("CREATE VIRTUAL TABLE _probe_fts USING fts5(body, tokenize='unicode61')")
+            self._fts5_checked = True
+        except sqlite3.Error:
+            self._fts5_checked = False
+        return bool(self._fts5_checked)
+
+    @contextmanager
+    def _connect(self, *, create: bool = True):
+        path = self._db_path()
+        if not create and not path.is_file():
+            yield None
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path, timeout=4.0)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA busy_timeout=4000")
+            self._ensure_schema(conn)
+            yield conn
+
+    def _ensure_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS index_groups (
+                account_key TEXT NOT NULL,
+                group_name TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 0,
+                low_article INTEGER NOT NULL DEFAULT 0,
+                high_article INTEGER NOT NULL DEFAULT 0,
+                group_low INTEGER NOT NULL DEFAULT 0,
+                group_high INTEGER NOT NULL DEFAULT 0,
+                total_articles INTEGER NOT NULL DEFAULT 0,
+                last_indexed_ts REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'idle',
+                coverage_json TEXT NOT NULL DEFAULT '[]',
+                PRIMARY KEY (account_key, group_name)
+            );
+            CREATE TABLE IF NOT EXISTS headers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_key TEXT NOT NULL,
+                group_name TEXT NOT NULL,
+                article INTEGER NOT NULL,
+                message_id TEXT NOT NULL DEFAULT '',
+                subject TEXT NOT NULL DEFAULT '',
+                poster TEXT NOT NULL DEFAULT '',
+                date_raw TEXT NOT NULL DEFAULT '',
+                date_ts REAL NOT NULL DEFAULT 0,
+                bytes INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL DEFAULT 'file',
+                filename TEXT NOT NULL DEFAULT '',
+                extension TEXT NOT NULL DEFAULT '',
+                raw_json TEXT NOT NULL,
+                UNIQUE (account_key, group_name, article)
+            );
+            CREATE INDEX IF NOT EXISTS idx_headers_scope_article
+                ON headers (account_key, group_name, article DESC);
+            CREATE INDEX IF NOT EXISTS idx_headers_evict
+                ON headers (date_ts ASC, article ASC);
+            """
+        )
+        if self.fts5_available():
+            conn.executescript(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS headers_fts USING fts5(
+                    subject, filename, poster, message_id, group_name,
+                    content='headers', content_rowid='id', tokenize='unicode61'
+                );
+                CREATE TRIGGER IF NOT EXISTS headers_ai AFTER INSERT ON headers BEGIN
+                    INSERT INTO headers_fts(rowid, subject, filename, poster, message_id, group_name)
+                    VALUES (new.id, new.subject, new.filename, new.poster, new.message_id, new.group_name);
+                END;
+                CREATE TRIGGER IF NOT EXISTS headers_ad AFTER DELETE ON headers BEGIN
+                    INSERT INTO headers_fts(headers_fts, rowid, subject, filename, poster, message_id, group_name)
+                    VALUES ('delete', old.id, old.subject, old.filename, old.poster, old.message_id, old.group_name);
+                END;
+                CREATE TRIGGER IF NOT EXISTS headers_au AFTER UPDATE ON headers BEGIN
+                    INSERT INTO headers_fts(headers_fts, rowid, subject, filename, poster, message_id, group_name)
+                    VALUES ('delete', old.id, old.subject, old.filename, old.poster, old.message_id, old.group_name);
+                    INSERT INTO headers_fts(rowid, subject, filename, poster, message_id, group_name)
+                    VALUES (new.id, new.subject, new.filename, new.poster, new.message_id, new.group_name);
+                END;
+                """
+            )
+
+    def _group_payload(self, row: sqlite3.Row) -> dict[str, Any]:
+        try:
+            ranges = merge_ranges(json.loads(row["coverage_json"] or "[]"))
+        except Exception:
+            ranges = []
+        gaps = range_gaps(ranges)
+        return {
+            "account_key": str(row["account_key"]),
+            "group": str(row["group_name"]),
+            "enabled": bool(row["enabled"]),
+            "low_article": int(row["low_article"] or 0),
+            "high_article": int(row["high_article"] or 0),
+            "group_low": int(row["group_low"] or 0),
+            "group_high": int(row["group_high"] or 0),
+            "total_articles": int(row["total_articles"] or 0),
+            "last_indexed_ts": float(row["last_indexed_ts"] or 0.0),
+            "status": str(row["status"] or "idle"),
+            "ranges": ranges,
+            "gaps": gaps,
+            "gap_count": len(gaps),
+        }
+
+    def is_group_enabled(self, account_key: str, group_name: str) -> bool:
+        if not account_key or not group_name or not self.exists():
+            return False
+        with self._lock, self._connect(create=False) as conn:
+            if conn is None:
+                return False
+            row = conn.execute(
+                "SELECT enabled FROM index_groups WHERE account_key = ? AND group_name = ?",
+                (str(account_key), str(group_name)),
+            ).fetchone()
+            return bool(row and row["enabled"])
+
+    def has_group_data(self, account_key: str, group_name: str) -> bool:
+        if not account_key or not group_name or not self.exists():
+            return False
+        with self._lock, self._connect(create=False) as conn:
+            if conn is None:
+                return False
+            row = conn.execute(
+                "SELECT 1 FROM headers WHERE account_key = ? AND group_name = ? LIMIT 1",
+                (str(account_key), str(group_name)),
+            ).fetchone()
+            return row is not None
+
+    def set_group_enabled(self, account_key: str, group_name: str, enabled: bool) -> dict[str, Any]:
+        acct = str(account_key or "").strip()
+        grp = str(group_name or "").strip()
+        if not acct or not grp:
+            raise ValueError("Account key and newsgroup are required")
+        with self._lock, self._connect(create=True) as conn:
+            assert conn is not None
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO index_groups (account_key, group_name, enabled, status)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(account_key, group_name) DO UPDATE SET
+                        enabled = excluded.enabled,
+                        status = CASE WHEN excluded.enabled = 1 THEN 'ready' ELSE 'paused' END
+                    """,
+                    (acct, grp, 1 if enabled else 0, "ready" if enabled else "paused"),
+                )
+            row = conn.execute(
+                "SELECT * FROM index_groups WHERE account_key = ? AND group_name = ?",
+                (acct, grp),
+            ).fetchone()
+            return self._group_payload(row)
+
+    @staticmethod
+    def _compact_raw_article(article: dict[str, Any]) -> str:
+        cleaned = {k: v for k, v in article.items() if k not in {"cached_thumbnail_url", "cached_thumbnail_token"}}
+        return json.dumps(cleaned, separators=(",", ":"), ensure_ascii=False)
+
+    @staticmethod
+    def _anchor_article_number(article: dict[str, Any]) -> int:
+        nums = [int(seg.get("article", 0) or 0) for seg in (article.get("segments") or []) if isinstance(seg, dict)]
+        return max(nums) if nums else int(article.get("article", 0) or 0)
+
+    def _refresh_group_aggregates(self, conn: sqlite3.Connection, account_key: str, group_name: str) -> None:
+        agg = conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(MIN(article), 0) AS lo, COALESCE(MAX(article), 0) AS hi FROM headers WHERE account_key = ? AND group_name = ?",
+            (account_key, group_name),
+        ).fetchone()
+        cnt = int(agg["cnt"] or 0)
+        lo = int(agg["lo"] or 0)
+        hi = int(agg["hi"] or 0)
+        meta = conn.execute(
+            "SELECT coverage_json FROM index_groups WHERE account_key = ? AND group_name = ?",
+            (account_key, group_name),
+        ).fetchone()
+        if cnt <= 0 or lo <= 0 or hi < lo:
+            clipped_json = "[]"
+        else:
+            try:
+                existing = json.loads((meta["coverage_json"] if meta else "") or "[]")
+            except Exception:
+                existing = []
+            clipped: list[list[int]] = []
+            for span in existing:
+                if not isinstance(span, (list, tuple)) or len(span) < 2:
+                    continue
+                a = max(lo, int(span[0]))
+                b = min(hi, int(span[1]))
+                if a <= b:
+                    clipped.append([a, b])
+            clipped_json = json.dumps(merge_ranges(clipped), separators=(",", ":"))
+        conn.execute(
+            "UPDATE index_groups SET total_articles = ?, low_article = ?, high_article = ?, coverage_json = ? WHERE account_key = ? AND group_name = ?",
+            (cnt, lo, hi, clipped_json, account_key, group_name),
+        )
+
+    def _enforce_storage_cap(self, conn: sqlite3.Connection, limit_bytes: int) -> int:
+        evicted = 0
+        cap = max(256 * 1024, int(limit_bytes))
+        if self.disk_usage_bytes() <= cap:
+            return 0
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            pass
+        for _ in range(80):
+            if self.disk_usage_bytes() <= cap:
+                break
+            total_row = conn.execute("SELECT COUNT(*) FROM headers").fetchone()
+            total_rows = int(total_row[0] or 0) if total_row else 0
+            if total_rows <= 0:
+                break
+            batch_size = max(50, min(250, total_rows // 4))
+            rows = conn.execute(
+                "SELECT id, account_key, group_name FROM headers ORDER BY date_ts ASC, article ASC LIMIT ?",
+                (batch_size,),
+            ).fetchall()
+            if not rows:
+                break
+            ids = [(int(r["id"]),) for r in rows]
+            touched = {(str(r["account_key"]), str(r["group_name"])) for r in rows}
+            with conn:
+                conn.executemany("DELETE FROM headers WHERE id = ?", ids)
+                for acct, grp in touched:
+                    self._refresh_group_aggregates(conn, acct, grp)
+            evicted += len(ids)
+            try:
+                conn.commit()
+                conn.execute("VACUUM")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+        return evicted
+
+    def ingest_articles(
+        self,
+        account_key: str,
+        group_name: str,
+        articles: list[dict[str, Any]],
+        *,
+        range_start: int = 0,
+        range_end: int = 0,
+        group_low: int = 0,
+        group_high: int = 0,
+        limit_mb: int = DEFAULT_LIMIT_MB,
+    ) -> dict[str, Any]:
+        acct = str(account_key or "").strip()
+        grp = str(group_name or "").strip()
+        if not acct or not grp or not self.exists():
+            return {"indexed": 0, "skipped": True}
+        with self._lock, self._connect(create=False) as conn:
+            if conn is None:
+                return {"indexed": 0, "skipped": True}
+            meta = conn.execute(
+                "SELECT * FROM index_groups WHERE account_key = ? AND group_name = ?",
+                (acct, grp),
+            ).fetchone()
+            if not meta or not meta["enabled"]:
+                return {"indexed": 0, "skipped": True}
+
+            reset_detected = False
+            stored_low = int(meta["low_article"] or 0)
+            stored_high = int(meta["high_article"] or 0)
+            if (group_high > 0 and stored_low > 0 and group_high < stored_low) or (
+                group_low > 0 and stored_high > 0 and group_low > stored_high
+            ):
+                reset_detected = True
+
+            try:
+                existing_ranges = [] if reset_detected else json.loads(meta["coverage_json"] or "[]")
+            except Exception:
+                existing_ranges = []
+            lo_span = int(range_start or 0)
+            hi_span = int(range_end or 0)
+            if lo_span > 0 and hi_span >= lo_span:
+                existing_ranges.append([lo_span, hi_span])
+            merged = merge_ranges(existing_ranges)
+
+            batch: list[tuple[Any, ...]] = []
+            for item in articles:
+                if not isinstance(item, dict):
+                    continue
+                art_num = self._anchor_article_number(item)
+                if art_num <= 0:
+                    continue
+                media = item.get("media") if isinstance(item.get("media"), dict) else {}
+                date_raw = str(item.get("date") or "")
+                batch.append(
+                    (
+                        acct,
+                        grp,
+                        art_num,
+                        str(item.get("message_id") or ""),
+                        str(item.get("subject") or ""),
+                        str(item.get("from") or ""),
+                        date_raw,
+                        _article_timestamp(date_raw),
+                        max(0, int(item.get("bytes", 0) or 0)),
+                        str(media.get("kind") or "file"),
+                        str(media.get("filename") or ""),
+                        str(media.get("extension") or "").lower().lstrip("."),
+                        self._compact_raw_article(item),
+                    )
+                )
+
+            now = time.time()
+            with conn:
+                if reset_detected:
+                    conn.execute("DELETE FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp))
+                if batch:
+                    conn.executemany(
+                        """
+                        INSERT INTO headers (
+                            account_key, group_name, article, message_id, subject, poster,
+                            date_raw, date_ts, bytes, kind, filename, extension, raw_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(account_key, group_name, article) DO UPDATE SET
+                            message_id = excluded.message_id,
+                            subject = excluded.subject,
+                            poster = excluded.poster,
+                            date_raw = excluded.date_raw,
+                            date_ts = excluded.date_ts,
+                            bytes = excluded.bytes,
+                            kind = excluded.kind,
+                            filename = excluded.filename,
+                            extension = excluded.extension,
+                            raw_json = excluded.raw_json
+                        """,
+                        batch,
+                    )
+                conn.execute(
+                    """
+                    UPDATE index_groups
+                    SET group_low = ?, group_high = ?, last_indexed_ts = ?, status = 'indexed', coverage_json = ?
+                    WHERE account_key = ? AND group_name = ?
+                    """,
+                    (
+                        int(group_low or meta["group_low"] or 0),
+                        int(group_high or meta["group_high"] or 0),
+                        now,
+                        json.dumps(merged, separators=(",", ":")),
+                        acct,
+                        grp,
+                    ),
+                )
+                self._refresh_group_aggregates(conn, acct, grp)
+
+            cap_bytes = int(limit_mb) if limit_mb < 0 else max(32, min(4096, int(limit_mb or self.DEFAULT_LIMIT_MB))) * 1024 * 1024
+            evicted = self._enforce_storage_cap(conn, cap_bytes) if limit_mb >= 0 else self._enforce_storage_cap(conn, abs(int(limit_mb)))
+            return {
+                "indexed": len(batch),
+                "reset_detected": reset_detected,
+                "evicted": evicted,
+                "ranges": merged,
+                "gaps": range_gaps(merged),
+            }
+
+    def search(
+        self,
+        account_key: str,
+        query: str = "",
+        *,
+        group: str | None = None,
+        kind: str = "all",
+        poster: str = "",
+        min_bytes: int = 0,
+        max_bytes: int = 0,
+        age_days: int = 0,
+        limit: int = 300,
+        page: int = 1,
+    ) -> dict[str, Any]:
+        acct = str(account_key or "").strip()
+        grp = str(group or "").strip()
+        if not acct or not self.exists():
+            return {"articles": [], "total": 0, "page": 1, "page_count": 0, "groups_searched": [], "coverage": [], "source": "local_index"}
+
+        limit = max(25, min(1000, int(limit or 300)))
+        page = max(1, int(page or 1))
+        offset = (page - 1) * limit
+        fts_query = build_fts_query(query)
+        clauses: list[str] = ["h.account_key = ?"]
+        params: list[Any] = [acct]
+        join_sql = ""
+        if fts_query and self.fts5_available():
+            join_sql = "JOIN headers_fts fts ON fts.rowid = h.id"
+            clauses.append("headers_fts MATCH ?")
+            params.append(fts_query)
+        elif str(query or "").strip():
+            like = f"%{str(query).strip()}%"
+            clauses.append("(h.subject LIKE ? OR h.filename LIKE ? OR h.poster LIKE ? OR h.message_id LIKE ?)")
+            params.extend([like, like, like, like])
+        if grp:
+            clauses.append("h.group_name = ?")
+            params.append(grp)
+        k = str(kind or "all").lower()
+        if k == "images":
+            clauses.append("h.kind = 'image'")
+        elif k == "videos":
+            clauses.append("h.kind = 'video'")
+        elif k == "media":
+            clauses.append("h.kind IN ('image', 'video')")
+        elif k == "archives":
+            clauses.append("(h.kind = 'archive' OR h.extension IN ('rar','zip','7z','par2','sfv','nfo'))")
+        if str(poster or "").strip():
+            clauses.append("LOWER(h.poster) LIKE ?")
+            params.append(f"%{str(poster).strip().lower()}%")
+        if int(min_bytes or 0) > 0:
+            clauses.append("h.bytes >= ?")
+            params.append(int(min_bytes))
+        if int(max_bytes or 0) > 0:
+            clauses.append("h.bytes <= ?")
+            params.append(int(max_bytes))
+        if int(age_days or 0) > 0:
+            clauses.append("h.date_ts >= ?")
+            params.append(time.time() - int(age_days) * 86400)
+
+        where_sql = " AND ".join(clauses)
+        with self._lock, self._connect(create=False) as conn:
+            if conn is None:
+                return {"articles": [], "total": 0, "page": 1, "page_count": 0, "groups_searched": [], "coverage": [], "source": "local_index"}
+            total = int(conn.execute(f"SELECT COUNT(*) FROM headers h {join_sql} WHERE {where_sql}", params).fetchone()[0] or 0)
+            rows = conn.execute(
+                f"SELECT h.raw_json, h.group_name FROM headers h {join_sql} WHERE {where_sql} ORDER BY h.date_ts DESC, h.article DESC LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+            group_rows = conn.execute(
+                "SELECT * FROM index_groups WHERE account_key = ?" + (" AND group_name = ?" if grp else " ORDER BY last_indexed_ts DESC"),
+                [acct, grp] if grp else [acct],
+            ).fetchall()
+            coverage = [self._group_payload(r) for r in group_rows if int(r["total_articles"] or 0) > 0 or bool(r["enabled"])]
+            articles: list[dict[str, Any]] = []
+            for row in rows:
+                try:
+                    item = json.loads(row["raw_json"])
+                    if isinstance(item, dict):
+                        item.setdefault("group", row["group_name"])
+                        articles.append(item)
+                except Exception:
+                    continue
+            page_count = max(1, (total + limit - 1) // limit) if total else 0
+            return {
+                "articles": articles,
+                "total": total,
+                "page": min(page, page_count) if page_count else 1,
+                "page_count": page_count,
+                "groups_searched": sorted({c["group"] for c in coverage}),
+                "coverage": coverage,
+                "source": "local_index",
+            }
+
+    def browse_offline(
+        self,
+        account_key: str,
+        group_name: str,
+        *,
+        limit: int = 300,
+        page: int = 1,
+        direction: str = "newest",
+    ) -> dict[str, Any] | None:
+        acct = str(account_key or "").strip()
+        grp = str(group_name or "").strip()
+        if not acct or not grp or not self.exists():
+            return None
+        with self._lock, self._connect(create=False) as conn:
+            if conn is None:
+                return None
+            meta = conn.execute(
+                "SELECT * FROM index_groups WHERE account_key = ? AND group_name = ?",
+                (acct, grp),
+            ).fetchone()
+            total = int(
+                conn.execute("SELECT COUNT(*) FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp)).fetchone()[0] or 0
+            )
+            if total <= 0:
+                return None
+            limit = max(25, min(2000, int(limit or 300)))
+            page = max(1, int(page or 1))
+            page_count = max(1, (total + limit - 1) // limit)
+            page = min(page, page_count)
+            order = "ASC" if direction == "oldest" else "DESC"
+            offset = (page - 1) * limit
+            rows = conn.execute(
+                f"SELECT raw_json FROM headers WHERE account_key = ? AND group_name = ? ORDER BY article {order} LIMIT ? OFFSET ?",
+                (acct, grp, limit, offset),
+            ).fetchall()
+            articles: list[dict[str, Any]] = []
+            for row in rows:
+                try:
+                    obj = json.loads(row["raw_json"])
+                    if isinstance(obj, dict):
+                        articles.append(obj)
+                except Exception:
+                    continue
+            cov = self._group_payload(meta) if meta else {"ranges": [], "gaps": [], "gap_count": 0, "total_articles": total, "last_indexed_ts": 0.0}
+            return {
+                "articles": articles,
+                "paging": {
+                    "page": page,
+                    "page_count": page_count,
+                    "page_size": limit,
+                    "has_next": page < page_count,
+                    "has_prev": page > 1,
+                    "next_page": page + 1 if page < page_count else None,
+                    "prev_page": page - 1 if page > 1 else None,
+                    "low": cov.get("low_article", 0),
+                    "high": cov.get("high_article", 0),
+                },
+                "index_coverage": cov,
+            }
+
+    def status(self, account_key: str | None = None, group_name: str | None = None) -> dict[str, Any]:
+        with self._lock, self._connect(create=False) as conn:
+            if conn is None:
+                return {
+                    "fts5_available": self.fts5_available(),
+                    "disk_bytes": self.disk_usage_bytes(),
+                    "total_articles": 0,
+                    "groups": [],
+                    "group": None,
+                }
+            if account_key and group_name:
+                grp_row = conn.execute(
+                    "SELECT * FROM index_groups WHERE account_key = ? AND group_name = ?",
+                    (str(account_key), str(group_name)),
+                ).fetchone()
+            else:
+                grp_row = None
+            rows = conn.execute(
+                "SELECT * FROM index_groups" + (" WHERE account_key = ?" if account_key else "") + " ORDER BY last_indexed_ts DESC",
+                [str(account_key)] if account_key else [],
+            ).fetchall()
+            groups = [self._group_payload(row) for row in rows]
+            total = sum(int(g["total_articles"] or 0) for g in groups)
+            return {
+                "fts5_available": self.fts5_available(),
+                "disk_bytes": self.disk_usage_bytes(),
+                "total_articles": total,
+                "groups": groups,
+                "group": self._group_payload(grp_row) if grp_row else None,
+            }
+
+    def clear(self, account_key: str | None = None, group_name: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if not self.exists():
+                return {"ok": True, "removed_articles": 0, "disk_bytes": 0}
+            acct = str(account_key or "").strip()
+            grp = str(group_name or "").strip()
+            with self._connect(create=False) as conn:
+                assert conn is not None
+                with conn:
+                    if acct and grp:
+                        removed = int(conn.execute("SELECT COUNT(*) FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp)).fetchone()[0] or 0)
+                        conn.execute("DELETE FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp))
+                        conn.execute("DELETE FROM index_groups WHERE account_key = ? AND group_name = ?", (acct, grp))
+                    elif acct:
+                        removed = int(conn.execute("SELECT COUNT(*) FROM headers WHERE account_key = ?", (acct,)).fetchone()[0] or 0)
+                        conn.execute("DELETE FROM headers WHERE account_key = ?", (acct,))
+                        conn.execute("DELETE FROM index_groups WHERE account_key = ?", (acct,))
+                    else:
+                        removed = int(conn.execute("SELECT COUNT(*) FROM headers").fetchone()[0] or 0)
+                        conn.execute("DELETE FROM headers")
+                        conn.execute("DELETE FROM index_groups")
+                try:
+                    conn.commit()
+                    conn.execute("VACUUM")
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except sqlite3.Error:
+                    pass
+            return {"ok": True, "removed_articles": removed, "disk_bytes": self.disk_usage_bytes()}
+
+    def rebuild(self) -> dict[str, Any]:
+        with self._lock, self._connect(create=True) as conn:
+            assert conn is not None
+            if self.fts5_available():
+                with conn:
+                    conn.execute("INSERT INTO headers_fts(headers_fts) VALUES('rebuild')")
+            row = conn.execute("PRAGMA integrity_check").fetchone()
+            integrity = str(row[0] if row else "unknown")
+            return {"ok": integrity == "ok", "integrity": integrity, "disk_bytes": self.disk_usage_bytes()}

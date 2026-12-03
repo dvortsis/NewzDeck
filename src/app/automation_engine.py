@@ -595,7 +595,7 @@ DEFAULT_PROFILES = [
 class MediaAutomationEngine:
     portable_runtime = None
 
-    def __init__(self, data_dir: Path, protect_secret: Callable[[str], str], unprotect_secret: Callable[[str], str], download_manager, get_providers: Callable[[], list[dict[str,Any]]], version='3.7.34', *, portable_runtime=None):
+    def __init__(self, data_dir: Path, protect_secret: Callable[[str], str], unprotect_secret: Callable[[str], str], download_manager, get_providers: Callable[[], list[dict[str,Any]]], version='3.7.35', *, portable_runtime=None):
         self.data_dir = Path(data_dir)
         self.portable_runtime = portable_runtime
         self.library_file = self.data_dir / 'media-library.json'
@@ -840,7 +840,7 @@ class MediaAutomationEngine:
         x=_read(self.library_file,[])
         if not isinstance(x,list): return []
         if self.portable_runtime:
-            x=self.portable_runtime.decode_paths(x, require_contained=True)
+            x=self._portable_library_paths(x, encode=False)
         # v3.5.15: Automatic TV library naming means the canonical series title,
         # not the historical ``Title (Year)`` convention.  Normalize persisted
         # automatic values on read so existing libraries (for example
@@ -868,12 +868,26 @@ class MediaAutomationEngine:
         _write(self.library_file,self.portable_library_for_restore(x) if self.portable_runtime else x)
 
     def portable_library_for_restore(self, library):
+        return self._portable_library_paths(library, encode=True)
+
+    def _portable_library_paths(self, library, *, encode):
         runtime = self.portable_runtime
-        library = runtime.decode_paths(library, require_contained=True)
-        for item in library:
-            if isinstance(item, dict) and item.get('root_folder'):
-                item['root_folder'] = str(runtime.path(item['root_folder'], within='library'))
-        return runtime.encode_paths(library)
+        result = []
+        for raw in library:
+            item = runtime.record_paths(raw, ('root_folder',), encode=encode, within='library')
+            if isinstance(item, dict):
+                item = runtime.record_paths(item, ('integrity_excluded_path',), encode=encode)
+                if 'movie_file' in item:
+                    item['movie_file'] = runtime.record_paths(item['movie_file'], ('path',), encode=encode)
+                if isinstance(item.get('seasons'), list):
+                    item['seasons'] = [
+                        {**season, 'episodes': [runtime.record_paths(ep, ('file_path', 'integrity_excluded_path'), encode=encode)
+                                                for ep in season['episodes']]}
+                        if isinstance(season, dict) and isinstance(season.get('episodes'), list) else season
+                        for season in item['seasons']
+                    ]
+            result.append(item)
+        return result
 
     def portable_config_for_restore(self, config):
         runtime = self.portable_runtime
@@ -894,9 +908,6 @@ class MediaAutomationEngine:
     def _config(self):
         x=self._read_small_cached(self.config_file,{})
         x=x if isinstance(x,dict) else {}
-        if self.portable_runtime:
-            x=self.portable_runtime.decode_paths(x)
-
         changed=False
         for plural,singular in (('tv_roots','tv_root'),('movie_roots','movie_root')):
             roots=x.get(plural)
@@ -982,11 +993,16 @@ class MediaAutomationEngine:
 
     def _auto_runtime(self):
         x=_read(self.automation_runtime_file,{})
-        if self.portable_runtime:
-            x=self.portable_runtime.decode_paths(x)
         if not isinstance(x,dict): x={}
         if not isinstance(x.get('targets'),dict): x['targets']={}
-        return x
+        return self._portable_runtime_paths(x, encode=False)
+
+    def _portable_runtime_paths(self, value, *, encode):
+        if not self.portable_runtime or not isinstance(value.get('targets'), dict):
+            return value
+        targets = {key: self.portable_runtime.record_paths(record, ('imported_path',), encode=encode)
+                   for key, record in value['targets'].items()}
+        return {**value, 'targets': targets}
 
     @staticmethod
     def _runtime_target_parts(key:str) -> dict[str,Any]:
@@ -1147,7 +1163,7 @@ class MediaAutomationEngine:
             self._write_auto_runtime(value)
 
     def _write_auto_runtime(self, value):
-        _write_compact(self.automation_runtime_file,self.portable_runtime.encode_paths(value) if self.portable_runtime else value)
+        _write_compact(self.automation_runtime_file,self._portable_runtime_paths(value, encode=True))
 
     @staticmethod
     def _runtime_target_stamp(rec:dict[str,Any]|None) -> float:

@@ -4,6 +4,8 @@
 
 This plan covers the v3.7.34 checkout at `770c038` on `feature/newzdeck-stability-portable`. The repository’s release source is tagged `v3.7.34` at `e5dffc1`. Phase 0 added discovery documents and synthetic probes. The production changes below await approval. See the [validation report](VALIDATION_REPORT.md) for reproduction commands and measurements.
 
+The next feature cycle is described in the [browsing, archive recovery, and performance plan](BROWSE_FEATURE_PLAN.md).
+
 ## Confirmed defects
 
 | Finding | Root cause and evidence |
@@ -46,6 +48,10 @@ Begin after the P0 gates pass. Use an isolated Python module for bounded compile
 
 Expose enable/disable, sensitivity, aggregate count and Show Filtered Results. Preserve the complete result payload required for reversible viewing and keep the classification off the threading and network paths for binaries. Evaluate held-out synthetic labels, including malformed records and false-positive cases. There is no classifier baseline for accuracy in v3.7.34.
 
+## Phase 6 · Remaining release gates
+
+Complete the Phase 1 browse stability work, capture the independent Windows Portable file and registry trace, and run clean-install and upgrade tests against the candidate Setup on a disposable Windows system. The [Phase 6 validation results](VALIDATION_REPORT.md#phase-6-browse-stability-and-windows-validation) record evidence and outstanding checks.
+
 ## Proposed file changes after approval
 
 | Phase | Production files | Validation |
@@ -55,6 +61,7 @@ Expose enable/disable, sensitivity, aggregate count and Show Filtered Results. P
 | 3 | `src/app/static/app.js`, `src/app/static/styles.css` | Add viewport, stable selection and append/reorder coverage to `release/windows/validate-browse-stability.js`; rerun existing media-set and thumbnail suites. |
 | 4 | Add `src/app/spam_filter.py`. Update `src/app/server.py`, `src/app/static/app.js`, `src/app/static/index.html` and the source file list in `release/windows/build-portable.py`. | Add `release/windows/validate-spam-filter.py` and `release/windows/validate-spam-filter-ui.js`. |
 | 5 | `.github/workflows/publish-release-trigger.yml` for targeted gate wiring, following existing version/trigger policy. | Update `docs/VALIDATION_REPORT.md` with before/after metrics, test results and the portable audit. |
+| 6 | Apply the remaining Phase 1 changes and add the loopback browse validator to the Windows release workflow. | Verify settings revisions, directional paging, cancellation and bounded automatic browsing. Capture the elevated file and registry trace and run Setup clean-install and upgrade on a disposable Windows system. |
 
 ## Acceptance and risks
 

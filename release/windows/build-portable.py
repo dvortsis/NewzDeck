@@ -50,6 +50,7 @@ def copy_app(stage: pathlib.Path, sabctools_package: pathlib.Path):
         "automation_engine.py",
         "portable_runtime.py",
         "spam_filter.py",
+        "header_index.py",
         "yenc_decoder.py",
         "build-manifest.json",
         "start.bat",
@@ -106,7 +107,7 @@ def validate_source(version: str):
         sys.executable, "-m", "py_compile",
         str(APP / "server.py"), str(APP / "flat_output.py"), str(APP / "sab_engine.py"),
         str(APP / "automation_engine.py"), str(APP / "portable_runtime.py"), str(APP / "spam_filter.py"),
-        str(APP / "yenc_decoder.py"),
+        str(APP / "header_index.py"), str(APP / "yenc_decoder.py"),
     ])
     node = shutil.which("node")
     if node:
@@ -171,6 +172,7 @@ def write_manifest(stage: pathlib.Path, version: str):
             {"path": "src/app/automation_engine.py", "sha256": sha(APP / "automation_engine.py")},
             {"path": "src/app/portable_runtime.py", "sha256": sha(APP / "portable_runtime.py")},
             {"path": "src/app/spam_filter.py", "sha256": sha(APP / "spam_filter.py")},
+            {"path": "src/app/header_index.py", "sha256": sha(APP / "header_index.py")},
             {"path": "src/app/yenc_decoder.py", "sha256": sha(APP / "yenc_decoder.py")},
             {"path": "src/app/static/app.js", "sha256": sha(APP / "static" / "app.js")},
             {"path": "src/app/static/index.html", "sha256": sha(APP / "static" / "index.html")},
@@ -218,7 +220,7 @@ def main():
         if bad:
             raise SystemExit(f"ZIP CRC failure: {bad}")
         required = list(HELPERS) + [
-            "server.py", "flat_output.py", "portable_runtime.py", "spam_filter.py", "NewzDeck.portable",
+            "server.py", "flat_output.py", "portable_runtime.py", "spam_filter.py", "header_index.py", "NewzDeck.portable",
             "yenc_decoder.py", "version.txt", "LICENSE.txt",
             "SOURCE_MANIFEST.json", "static/tmdb-logo.svg", "sabctools/__init__.py",
             "sabctools/sabctools.cp312-win_amd64.pyd",

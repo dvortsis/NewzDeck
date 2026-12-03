@@ -9,12 +9,21 @@ owns the persisted plan and the completion/ownership checks.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 from typing import Callable
 
 
+def _is_link(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
-                             save_plan: Callable[[dict[str, str]], None]) -> dict[str, str]:
+                             save_plan: Callable[[dict[str, str]], None], *, windows_rename: bool = False) -> dict[str, str]:
     """Promote completed payloads to root without overwrites, or fail closed.
 
     `plan` maps the original job-relative path to the unique final basename.
@@ -24,10 +33,10 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
     """
     root = Path(root).expanduser().resolve(strict=True)
     source = Path(source).expanduser()
-    if source.is_symlink():
-        raise ValueError('Refusing to flatten a symlinked completed-download folder')
-    source = source.resolve(strict=True)
-    if source == root or root not in source.parents or not source.is_dir():
+    if _is_link(source):
+        raise ValueError('Refusing to flatten a linked completed-download folder')
+    source = source.resolve(strict=False)
+    if source == root or root not in source.parents or (source.exists() and not source.is_dir()):
         raise ValueError('Completed source must be a job directory within the Download Folder')
     if not isinstance(plan, dict):
         raise ValueError('Invalid persisted completed-download name plan')
@@ -35,8 +44,8 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
     # already removed in a previous pass. No traversal or alternate roots.
     for rel, name in plan.items():
         relpath = Path(rel)
-        if (not rel or relpath.is_absolute() or '..' in relpath.parts
-                or not name or Path(name).name != name or name in ('.', '..')):
+        if (not rel or relpath.anchor or '..' in relpath.parts
+                or not name or ':' in name or Path(name).name != name or name in ('.', '..')):
             raise ValueError('Unsafe completed-download name plan')
     files = []
     dirs = []
@@ -44,12 +53,12 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
         folder = Path(current)
         for name in children:
             child = folder / name
-            if child.is_symlink():
-                raise ValueError('Refusing to flatten a symlinked archive directory')
+            if _is_link(child):
+                raise ValueError('Refusing to flatten a linked archive directory')
             dirs.append(child)
         for name in filenames:
             child = folder / name
-            if child.is_symlink() or not child.is_file():
+            if _is_link(child) or not child.is_file():
                 raise ValueError('Refusing to flatten an unsafe archive entry')
             files.append(child)
     if not files and not plan:
@@ -77,7 +86,7 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
             destination = root / name
             if destination.exists():
                 try:
-                    if os.path.samefile(item, destination):
+                    if not _is_link(destination) and os.path.samefile(item, destination):
                         item.unlink()  # interrupted between atomic link and unlink
                         break
                 except OSError:
@@ -90,12 +99,17 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
                 index += 1
                 continue
             try:
+                if windows_rename and os.name == 'nt':
+                    # Windows rename is atomic and refuses an existing destination.
+                    # Portable startup requires outputs to have a single link.
+                    item.rename(destination)
+                    break
                 os.link(item, destination)  # atomic, fails if destination exists
             except FileExistsError:
                 # An interrupted/concurrent link of this SAME source is not a
                 # collision. Finish its unlink instead of creating a duplicate.
                 try:
-                    if destination.is_file() and os.path.samefile(item, destination):
+                    if not _is_link(destination) and destination.is_file() and os.path.samefile(item, destination):
                         item.unlink()
                         break
                 except OSError:
@@ -114,9 +128,10 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
     # Every planned final output must still exist before removing the job folder.
     for name in plan.values():
         dest = root / name
-        if not dest.is_file() or dest.is_symlink():
+        if not dest.is_file() or _is_link(dest):
             raise RuntimeError('A previously finalized file is missing; staging folder preserved')
     for folder in sorted(dirs, key=lambda value: len(value.parts), reverse=True):
         folder.rmdir()  # fail closed if SAB or another process left any residue
-    source.rmdir()
+    if source.exists():
+        source.rmdir()
     return dict(plan)

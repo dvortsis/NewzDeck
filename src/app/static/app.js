@@ -1,16 +1,22 @@
+function readBrowserPreference(key,storage='localStorage'){
+  try{return window[storage].getItem(key)}catch(_error){return null}
+}
+function writeBrowserPreference(key,value,storage='localStorage'){
+  try{window[storage].setItem(key,value)}catch(_error){}
+}
 const PORTABLE_EDITION = document.documentElement?.dataset?.portable === 'true';
 const state = {
   providers: [], providerId: '', groups: [], groupsTotal: 0, groupPageSize: 1000,
   selectedGroup: '', articles: [], selectedArticleKey: '', selectedItems: new Map(), selectionAnchorKey: '', articlePage: 1, articlePaging: null, articleSearchTerm: '',
   spamFilterLevel: 0, showFilteredSpam: false,
-  loadedPages: new Set(), continuousMode: true, continuousLoading: false, thumbnailSize: 'medium', browseScrollTop: 0, browseSessionToken:'', browseAbortController:null, headerPrefetch:null, progressiveBinaryTimer:null, smartBinaryPending:false, browseScrollVelocity:0, browseScrollDirection:1, lastBrowseScrollTop:0, lastBrowseScrollTs:0, lastBrowseScrollPerfTs:0, thumbCacheTrimTimer:null, continuousJumpHoldUntil:0, continuousJumpTimer:null, thumbGeometry:new Map(), thumbGeometryTs:0, thumbHolderRegistry:new Map(), thumbHolderRegistryStats:{hits:0,fallbacks:0}, speculativeThumbStats:{started:0,completed:0,cancelled:0},
+  loadedPages: new Set(), continuousMode: true, continuousLoading: false, thumbnailSize: 'medium', browseScrollTop: 0, browseSessionToken:'', browseAbortController:null, progressiveBinaryTimer:null, smartBinaryPending:false, browseScrollVelocity:0, browseScrollDirection:1, lastBrowseScrollTop:0, lastBrowseScrollTs:0, lastBrowseScrollPerfTs:0, thumbCacheTrimTimer:null, continuousJumpHoldUntil:0, continuousJumpTimer:null, thumbGeometry:new Map(), thumbGeometryTs:0, thumbHolderRegistry:new Map(), thumbHolderRegistryStats:{hits:0,fallbacks:0}, speculativeThumbStats:{started:0,completed:0,cancelled:0},
   viewMode: 'gallery', previewCache: new Map(), previewPromises: new Map(), imageThumbCache: new Map(), imageThumbPromises: new Map(), setCoverImagePromises: new Map(), videoThumbCache: new Map(), videoThumbPromises: new Map(), thumbQueued: new Set(), thumbQueue: [],
   thumbActive: 0, thumbVideoActive: 0, thumbSetActive: 0, thumbHttpActive: 0, thumbHttpQueue: [], thumbHttpSeq: 0, thumbConcurrency: 7, videoThumbConcurrency: 1, setCoverConcurrency: 3, galleryGeneration: 0, previewConcurrencyMode:'idle', previewRamp:null, thumbFailureCache: new Map(), thumbImageRecovery: new Map(), thumbQualityQueue:[], thumbQualityTimer:null, emptyImageSweepTimer:null, thumbActiveTasks: new Map(), thumbEscalations: new Map(), thumbEscalationActive: 0, thumbDeferredRecoveryTimers:new Map(), thumbDeferredRecoveryStarted:new Map(), unsupportedMediaKeys: new Set(), unpreviewableMediaKeys: new Set(), mediaSetBrokenKeys:new Set(), mediaSetProbePromises:new Map(), mediaSetStreamAnchors:new Map(), mediaSetIndexBuckets:new Map(), mediaSetIndexValid:false, relatedSetPaneKey:'', relatedCoverResumeTimer:null, relatedCoverStats:{started:0,completed:0,failed:0,totalQueueWaitMs:0,maxQueueWaitMs:0,totalRunMs:0,maxRunMs:0,domTargetMisses:0,orphanRepairs:0,activationPasses:0,cachePaints:0,activationQueues:0,queuePromotions:0,crossGenerationPaints:0,staleSessionDrops:0}, lastRelatedCoverSnapshot:'', unavailableHideQueue: new Map(), unavailableHideTimer: null,
   downloadSnapshot: {paused:false,jobs:[],collections:[],counts:{},folder:''}, downloadedIndex: new Set(), queuedIndex: new Set(), downloadIndexSignature:'', downloadFilter:'active', removingAllCompleted:false, downloadHistoryLimit:50, downloadHistoryOffset:0, downloadHistoryLoaded:[], downloadHistorySearchTerm:'', downloadSearchTerm:'', selectedDownloads:new Set(), downloadSelectionAnchor:'', expandedDownloads:new Set(), expandedCollections:new Set(), postProgressMemory:new Map(), activeView:'browse', downloadOrganization:'flat',
-  groupSearchJob:null, searchMode:false, browsePageBeforeSearch:1, groupSearchPollTimer:null, favorites:new Set(), bookmarkFolders:[], recentGroups:[], groupStates:{}, groupSessions:new Map(), groupMode:'all', nameResolutionInFlight:false, nameResolutionAttempted:new Set(), nameResolutionFailures:new Map(), nameResolutionDeferred:new Map(), nameResolutionClassifications:new Map(), nameResolutionTimer:null, nameResolutionAutoRemaining:24, nameResolutionBackoffUntil:0, nameResolutionResultRenderTimer:null, nameResolutionResultRenderDirty:false, nameResolutionResultRenderBatches:0, nameResolutionResultRenderGroup:'', nameResolutionResultRenderProvider:'', nameResolutionResultRenderFirstAt:0, nameResolutionResultRenderManual:false,
-  viewerOpen:false, viewerKey:'', viewerFit:true, viewerMode:'fit', viewerZoom:1, viewerRotation:0, viewerSetOnly:false, viewerReturnState:null, viewerPreloadTimer:null, viewerDrag:null, viewerInfoOpen:false, articleSearchReturn:null, articleSearchHistory:[], articleSearchTimer:null, perfMetrics:{}, perfTelemetryPending:[], perfTelemetryTimer:null, perfTelemetrySending:false, uiSaveTimer:null, groupStateSaveTimer:null, groupsPaneWidth:320, groupRelatedMedia:false, groupBinarySets:true, binaryPackageFilter:'downloadable', binaryPackageSort:'newest', binaryMinSizeValue:0, binaryMinSizeUnit:'MB', smartBinaryHeaders:0, expandedBinarySets:new Set(), binarySetGroups:new Map(), settingsData:{}, activeMediaSetKey:'', savedSearches:[], activeSavedSearchId:'', blockedPosters:new Set(), showBlockedPosters:false, groupSeenHigh:{}, groupReadStates:{}, currentSeenArticles:new Set(), currentUnseenArticles:new Set(), currentReadStateKey:'', groupVisitBaseline:{}, articleStatusFilter:'all', trackedGroupStatus:{}, groupStatusRefreshTimer:null, browserTabs:[], activeBrowserTabId:'', diagnosticsSnapshot:null, onlineUpdate:null, pendingNzbFiles:[], currentNzbPreview:null, archivePasswordJobId:'', dragDownloadId:'', onboardingActive:false, serviceStatus:null, serviceTransition:'', automation:null, automationTab:'tv', automationLoadError:'', automationCalendarView:localStorage.getItem('newzdeckAutomationCalendarView')==='month'?'month':'guide', automationCalendarKind:localStorage.getItem('newzdeckAutomationCalendarKind')||'all', automationCalendarStatus:localStorage.getItem('newzdeckAutomationCalendarStatus')||'all', automationCalendarRange:Number(localStorage.getItem('newzdeckAutomationCalendarRange')||30), automationCalendarMonth:'', automationCalendarSelectedDate:'', discover:null, discoverTab:'home', discoverItems:[], discoverCurrentDetail:null, discoverLoadToken:0, discoverDetailToken:0, discoverDetailCache:{}, discoverDetailCacheTs:{}, discoverDetailInflight:{}, discoverDetailPrefetchTimers:{}, discoverDetailPrefetchActive:0, discoverDetailPrefetchLimit:2, discoverGenres:{tv:[],movie:[]}, discoverPersonReturn:null, discoverPage:1, discoverPayloadCache:{home:null,for_you:null}, discoverPayloadCacheTs:{home:0,for_you:0}
+  groupSearchJob:null, searchMode:false, browsePageBeforeSearch:1, groupSearchPollTimer:null, favorites:new Set(), bookmarkFolders:[], recentGroups:[], groupStates:{}, groupMode:'all', nameResolutionInFlight:false, nameResolutionAttempted:new Set(), nameResolutionFailures:new Map(), nameResolutionDeferred:new Map(), nameResolutionClassifications:new Map(), nameResolutionTimer:null, nameResolutionAutoRemaining:24, nameResolutionBackoffUntil:0, nameResolutionResultRenderTimer:null, nameResolutionResultRenderDirty:false, nameResolutionResultRenderBatches:0, nameResolutionResultRenderGroup:'', nameResolutionResultRenderProvider:'', nameResolutionResultRenderFirstAt:0, nameResolutionResultRenderManual:false,
+  viewerOpen:false, viewerKey:'', viewerFit:true, viewerMode:'fit', viewerZoom:1, viewerRotation:0, viewerSetOnly:false, viewerReturnState:null, viewerPreloadTimer:null, viewerDrag:null, viewerInfoOpen:false, articleSearchReturn:null, articleSearchHistory:[], articleSearchTimer:null, perfMetrics:{}, perfTelemetryPending:[], perfTelemetryTimer:null, perfTelemetrySending:false, uiSaveTimer:null, groupStateSaveTimer:null, groupsPaneWidth:320, groupRelatedMedia:false, groupBinarySets:true, binaryPackageFilter:'downloadable', binaryPackageSort:'newest', binaryMinSizeValue:0, binaryMinSizeUnit:'MB', expandedBinarySets:new Set(), binarySetGroups:new Map(), settingsData:{}, activeMediaSetKey:'', savedSearches:[], activeSavedSearchId:'', blockedPosters:new Set(), showBlockedPosters:false, groupSeenHigh:{}, groupReadStates:{}, currentSeenArticles:new Set(), currentUnseenArticles:new Set(), currentReadStateKey:'', groupVisitBaseline:{}, articleStatusFilter:'all', trackedGroupStatus:{}, groupStatusRefreshTimer:null, browserTabs:[], activeBrowserTabId:'', diagnosticsSnapshot:null, onlineUpdate:null, pendingNzbFiles:[], currentNzbPreview:null, archivePasswordJobId:'', dragDownloadId:'', onboardingActive:false, serviceStatus:null, serviceTransition:'', automation:null, automationTab:'tv', automationLoadError:'', automationCalendarView:readBrowserPreference('newzdeckAutomationCalendarView')==='month'?'month':'guide', automationCalendarKind:readBrowserPreference('newzdeckAutomationCalendarKind')||'all', automationCalendarStatus:readBrowserPreference('newzdeckAutomationCalendarStatus')||'all', automationCalendarRange:Number(readBrowserPreference('newzdeckAutomationCalendarRange')||30), automationCalendarMonth:'', automationCalendarSelectedDate:'', discover:null, discoverTab:'home', discoverItems:[], discoverCurrentDetail:null, discoverLoadToken:0, discoverDetailToken:0, discoverDetailCache:{}, discoverDetailCacheTs:{}, discoverDetailInflight:{}, discoverDetailPrefetchTimers:{}, discoverDetailPrefetchActive:0, discoverDetailPrefetchLimit:2, discoverGenres:{tv:[],movie:[]}, discoverPersonReturn:null, discoverPage:1, discoverPayloadCache:{home:null,for_you:null}, discoverPayloadCacheTs:{home:0,for_you:0}
 };
-const UI_VERSION = '3.7.34';
+const UI_VERSION = '3.7.35';
 const $ = (id) => document.getElementById(id);
 const THEME_STORAGE_KEY = 'newzdeckTheme';
 const GROUPS_PANE_WIDTH_KEY = 'newzdeckGroupsPaneWidth';
@@ -23,13 +29,75 @@ function groupsPaneWidthBounds(workspaceWidth,viewportWidth){
   return{min:GROUPS_PANE_MIN_WIDTH,max:Math.max(GROUPS_PANE_MIN_WIDTH,Math.min(GROUPS_PANE_MAX_WIDTH,maxBySpace))}
 }
 function clampGroupsPaneWidth(value,workspaceWidth,viewportWidth){const bounds=groupsPaneWidthBounds(workspaceWidth,viewportWidth),n=Number(value);return Math.max(bounds.min,Math.min(bounds.max,Math.round(Number.isFinite(n)?n:GROUPS_PANE_DEFAULT_WIDTH)))}
-const THEME_IDS = Object.freeze(['night','light','midnight','ocean','emerald','amethyst','rosewood','sunset','arctic','graphite','sandstone','aurora']);
-const LIGHT_THEME_IDS = new Set(['light','arctic','sandstone']);
-const THEME_BROWSER_COLORS = Object.freeze({night:'#080d16',light:'#f4f7fa',midnight:'#070c18',ocean:'#071617',emerald:'#08140d',amethyst:'#100a18',rosewood:'#16090e',sunset:'#150d08',arctic:'#eff7fb',graphite:'#0d0f12',sandstone:'#f6f0e7',aurora:'#080e19'});
-function normalizeTheme(value){const v=String(value||'').trim().toLowerCase();return THEME_IDS.includes(v)?v:'night'}
-function savedTheme(){try{return normalizeTheme(localStorage.getItem(THEME_STORAGE_KEY)||'night')}catch(_e){return 'night'}}
-function applyTheme(value,{persist=false}={}){const theme=normalizeTheme(value);document.documentElement.dataset.theme=theme;document.documentElement.style.colorScheme=LIGHT_THEME_IDS.has(theme)?'light':'dark';const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.content=THEME_BROWSER_COLORS[theme]||THEME_BROWSER_COLORS.night;if(persist){try{localStorage.setItem(THEME_STORAGE_KEY,theme)}catch(_e){}}return theme}
+const THEME_IDS=Object.freeze({
+  dark:[
+    ['night','Night'],['black','Black'],['midnight','Midnight'],['graphite','Graphite'],
+    ['slate','Slate'],['cobalt','Cobalt'],['ocean','Ocean'],['emerald','Emerald'],
+    ['forest','Forest'],['aurora','Aurora'],['amethyst','Amethyst'],['plum','Plum'],
+    ['rosewood','Rosewood'],['sunset','Sunset'],['espresso','Espresso'],
+  ],
+  light:[
+    ['light','Light'],['porcelain','Porcelain'],['mist','Mist'],['arctic','Arctic'],
+    ['ice-blue','Ice Blue'],['sea-glass','Sea Glass'],['sage','Sage'],['olive','Olive'],
+    ['honey','Honey'],['sandstone','Sandstone'],['linen','Linen'],['peach','Peach'],
+    ['rose','Rose'],['lavender','Lavender'],['periwinkle','Periwinkle'],
+  ],
+});
+const THEMES=new Map(Object.entries(THEME_IDS).flatMap(([mode,choices])=>
+  choices.map(([id,name])=>[id,{mode,name}])));
+const THEME_SWATCHES='<i></i>'.repeat(5);
+function normalizeTheme(value){
+  const id=String(value||'').trim().toLowerCase();
+  return THEMES.has(id)?id:'night';
+}
+let committedTheme='night';
+try{committedTheme=normalizeTheme(localStorage.getItem(THEME_STORAGE_KEY))}catch(_e){}
+function savedTheme(){return committedTheme}
+function applyTheme(value,{persist=false}={}){
+  const theme=normalizeTheme(value),root=document.documentElement;
+  root.dataset.theme=theme;
+  root.dataset.colorMode=THEMES.get(theme).mode;
+  const meta=document.querySelector('meta[name="theme-color"]');
+  if(meta)meta.content=getComputedStyle(root).getPropertyValue('--bg').trim()||'#090d14';
+  if(persist){
+    committedTheme=theme;
+    try{localStorage.setItem(THEME_STORAGE_KEY,theme)}catch(_e){}
+  }
+  return theme;
+}
+function setThemeDraft(value){
+  const theme=normalizeTheme(value);
+  $('settingsTheme').value=theme;
+  $('themeCurrentName').textContent=THEMES.get(theme).name;
+  $('themeCurrentPalette').dataset.theme=theme;
+  const option=$(`theme-choice-${theme}`);
+  if(option)option.checked=true;
+}
+function setupThemePicker(){
+  const picker=$('themePicker'),choices=$('themeChoices');
+  if(!picker||!choices)return;
+  choices.innerHTML=Object.entries(THEME_IDS).map(([mode,entries])=>
+    `<fieldset><legend>${mode==='dark'?'Dark':'Light'}</legend>${entries.map(([id,name])=>
+      `<label class="theme-option"><input type="radio" name="theme-choice" id="theme-choice-${id}" value="${id}"/>
+        <span>${name}</span><span class="theme-palette" data-theme="${id}" aria-hidden="true">${THEME_SWATCHES}</span></label>`
+    ).join('')}</fieldset>`
+  ).join('');
+  $('themeCurrentPalette').innerHTML=THEME_SWATCHES;
+  setThemeDraft(savedTheme());
+  choices.addEventListener('change',event=>{
+    if(event.target.name!=='theme-choice')return;
+    setThemeDraft(applyTheme(event.target.value));
+  });
+  picker.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||!picker.open)return;
+    event.preventDefault();
+    event.stopPropagation();
+    picker.open=false;
+    $('themePickerTrigger').focus();
+  });
+}
 applyTheme(savedTheme());
+setupThemePicker();
 const els = {
   providerSelect:$('providerSelect'), providerDot:$('providerDot'), groupsList:$('groupsList'), groupsPaneResizer:$('groupsPaneResizer'), groupHint:$('groupHint'),
   groupSearch:$('groupSearch'), groupSort:$('groupSort'), browserTabs:$('browserTabs'), mutedPostersBtn:$('mutedPostersBtn'), groupsMoreWrap:$('groupsMoreWrap'), loadMoreGroupsBtn:$('loadMoreGroupsBtn'), groupAllBtn:$('groupAllBtn'), groupFavoritesBtn:$('groupFavoritesBtn'), groupRecentBtn:$('groupRecentBtn'), favoriteCount:$('favoriteCount'), recentCount:$('recentCount'), bookmarkTools:$('bookmarkTools'), newBookmarkFolderBtn:$('newBookmarkFolderBtn'), recentTools:$('recentTools'), clearRecentBtn:$('clearRecentBtn'),
@@ -54,7 +122,6 @@ const els = {
 };
 let thumbObserver = null;
 let relatedSetObserver = null;
-let continuousObserver = null;
 let downloadSnapshotRequestId = 0;
 let downloadSnapshotAppliedId = 0;
 let downloadSnapshotAppliedSeq = 0;
@@ -100,36 +167,67 @@ async function api(path, body=null, options={}){
   if(controller&&timeoutMs)timer=setTimeout(()=>controller.abort('timeout'),timeoutMs);
   if(controller&&externalSignal){abortListener=()=>controller.abort('superseded');if(externalSignal.aborted)abortListener();else externalSignal.addEventListener('abort',abortListener,{once:true})}
   const opts = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {};
+  if(options.keepalive)opts.keepalive=true;
   if(controller)opts.signal=controller.signal;
+  const browseSignal=externalSignal&&externalSignal===state.browseAbortController?.signal;
+  if(browseSignal){state.browseRequestsInFlight=(state.browseRequestsInFlight||0)+1;updateBrowseStop()}
   try{
     const r = await fetch(path, opts); let data={}; try{data=await r.json()}catch{}
-    if(!r.ok){let msg=data.error || `Request failed (${r.status})`;if(data.detail&&String(data.detail)!==String(data.error||''))msg+=` — ${data.detail}`;msg=friendlyTransportErrorMessage(msg,path,'http');const err=new Error(msg);err.data=data;err.status=r.status;throw err} return data;
+    if(!r.ok){let msg=data.error || `Request failed (${r.status})`;if(data.detail&&String(data.detail)!==String(data.error||''))msg+=` — ${data.detail}`;msg=friendlyTransportErrorMessage(msg,path,'http');const err=new Error(msg);err.data=data;err.status=r.status;err.code=data.error_code==='browse_cancelled'?'browse-cancelled':data.code;throw err} return data;
   }catch(e){
     if(e?.name==='AbortError'){if(externalSignal?.aborted){const err=new Error('Browsing request superseded.');err.code='browse-cancelled';throw err}const err=new Error(options?.timeoutMessage||'Request timed out. NewzDeck stopped waiting so the interface can recover.');err.code='ui-timeout';throw err}
     if(e instanceof Error&&!e?.status)e.message=friendlyTransportErrorMessage(e.message,path,'network');
     throw e;
-  }finally{if(timer)clearTimeout(timer);if(externalSignal&&abortListener)externalSignal.removeEventListener('abort',abortListener)}
+  }finally{
+    if(timer)clearTimeout(timer);
+    if(externalSignal&&abortListener)externalSignal.removeEventListener('abort',abortListener);
+    if(browseSignal&&externalSignal===state.browseAbortController?.signal){state.browseRequestsInFlight--;updateBrowseStop()}
+  }
 }
 
 function makeBrowseSessionToken(){try{return crypto.randomUUID()}catch{return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}}
+const browseOwner=makeBrowseSessionToken();
+let browseSequence=0, activeBrowseSession=null, progressivePageRequest=null;
 function browseRequestOptions(extra={}){return {...extra,...(state.browseAbortController?{signal:state.browseAbortController.signal}:{})}}
 function browsePayload(payload={}){return {...payload,...(state.browseSessionToken?{browse_session:state.browseSessionToken}:{})}}
-async function beginBrowseSession(group=state.selectedGroup,{preserveProgressive=false}={}){
-  if(state.browseAbortController){if(state.thumbVideoActive>0)perfRecord('video_thumbnail_client_cancel',0,true,{reason:`session-rotate-active-${Math.min(99,Number(state.thumbVideoActive||0))}`});state.browseAbortController.abort();}
-  if(state.progressiveBinaryTimer){clearTimeout(state.progressiveBinaryTimer);state.progressiveBinaryTimer=null}
-  state.headerPrefetch=null;if(!preserveProgressive)state.smartBinaryPending=false;state.browseAbortController=new AbortController();state.browseSessionToken=makeBrowseSessionToken();
+function cancelBrowseSession({keepalive=false}={}){
+  const previous=activeBrowseSession;
+  activeBrowseSession=null;
+  if(previous){
+    previous.controller.abort();
+    api('/api/browse/session',{provider_id:previous.provider,group:previous.group,browse_session:previous.token,stop:true},{timeoutMs:4000,keepalive}).catch(()=>{});
+  }
+  clearTimeout(state.progressiveBinaryTimer);
+  clearTimeout(catalogueTimer);catalogueTimer=null;
+  state.progressiveBinaryTimer=null;state.smartBinaryPending=false;
+  state.browseAbortController=null;state.browseSessionToken='';state.browseRequestsInFlight=0;progressivePageRequest=null;
+}
+async function beginBrowseSession(group=state.selectedGroup){
+  if(state.thumbVideoActive>0)perfRecord('video_thumbnail_client_cancel',0,true,{reason:`session-rotate-active-${Math.min(99,Number(state.thumbVideoActive||0))}`});
+  cancelBrowseSession();
+  const session={provider:state.providerId,group,controller:new AbortController(),token:`${browseOwner}.${++browseSequence}`};
+  state.browseStopped=false;
+  activeBrowseSession=session;state.browseAbortController=session.controller;state.browseSessionToken=session.token;
+  if(typeof clearViewerDecodedCache==='function')clearViewerDecodedCache();
   state.thumbQueue=[];state.thumbQueued.clear();state.thumbGeometry.clear();state.thumbGeometryTs=0;state.thumbHolderRegistry.clear();state.previewPromises.clear();state.imageThumbPromises.clear();state.setCoverImagePromises.clear();state.videoThumbPromises.clear();if(state.unavailableHideTimer){clearTimeout(state.unavailableHideTimer);state.unavailableHideTimer=null}state.unavailableHideQueue.clear();if(state.thumbQualityTimer){clearTimeout(state.thumbQualityTimer);state.thumbQualityTimer=null}state.thumbQualityQueue.length=0;
-  try{await api('/api/browse/session',{provider_id:state.providerId,group,browse_session:state.browseSessionToken},{timeoutMs:4000})}
-  catch(e){if(e?.code!=='browse-cancelled'){state.browseSessionToken='';console.warn('Could not register browsing session',e)}}
+  await api('/api/browse/session',{provider_id:session.provider,group,browse_session:session.token},{timeoutMs:4000,signal:session.controller.signal});
+  return session;
 }
 function rotateBrowsePreviewSession(){
-  if(!state.selectedGroup)return Promise.resolve();const pending=!!state.smartBinaryPending,page=state.articlePage,generation=++state.galleryGeneration;
-  const promise=beginBrowseSession(state.selectedGroup,{preserveProgressive:pending}).then(()=>{if(generation!==state.galleryGeneration)return;if(pending){state.smartBinaryPending=true;scheduleProgressiveBinaryCompletion(page,generation)}scheduleThumbnailDemandScan()});
-  promise.catch(e=>console.warn('Could not rotate browsing preview session',e));return promise;
+  if(!state.selectedGroup)return Promise.resolve();
+  const pending=progressivePageRequest, generation=++state.galleryGeneration;
+  if(state.continuousLoading){state.continuousLoading=false;setArticleLoading(false,true);pauseAutomaticBrowse()}
+  const promise=beginBrowseSession(state.selectedGroup).then(session=>{
+    if(generation!==state.galleryGeneration||session!==activeBrowseSession)return;
+    if(pending){state.smartBinaryPending=true;scheduleProgressiveBinaryCompletion({...pending,browse_session:session.token},generation)}
+    scheduleThumbnailDemandScan();scheduleCatalogue();
+  });
+  promise.catch(e=>{if(e.code!=='browse-cancelled')toast(e.message,'error')});
+  return promise;
 }
 async function metadataApi(path,body=null){return api(path,body,{timeoutMs:40000,timeoutMessage:'Metadata request timed out. NewzDeck stopped waiting; try again in a moment or check Automation → Health.'})}
 
-function browserPerfMode(){const mode=String(els.contentFilter?.value||'all').toLowerCase();return ['images','videos','media','all'].includes(mode)?mode:'all'}
+function browserPerfMode(){const mode=String(els.contentFilter?.value||'all').toLowerCase();return ['images','videos','media','archives','all'].includes(mode)?mode:'all'}
 function schedulePerfTelemetryFlush(){if(state.perfTelemetryTimer||state.perfTelemetrySending)return;state.perfTelemetryTimer=setTimeout(flushPerfTelemetry,5000)}
 async function flushPerfTelemetry(){
   if(state.perfTelemetryTimer){clearTimeout(state.perfTelemetryTimer);state.perfTelemetryTimer=null}if(state.perfTelemetrySending||!state.perfTelemetryPending.length)return;
@@ -190,7 +288,112 @@ function relatedCoverSchedulerSummaryText(){
   const avgWait=stats.started?stats.totalQueueWaitMs/stats.started:0,finished=Number(stats.completed||0)+Number(stats.failed||0),avgRun=finished?stats.totalRunMs/finished:0;
   return `${visibleLoading} visible loading • ${orphaned} orphaned • ${visible.length}/${queued.length} visible/total queued • ${Number(state.thumbSetActive||0)} active • reserve ${relatedCoverReserveTarget()} • oldest ${Math.round(oldest)} ms • avg start wait ${Math.round(avgWait)} ms • max ${Math.round(Number(stats.maxQueueWaitMs||0))} ms • avg run ${Math.round(avgRun)} ms • target misses ${Number(stats.domTargetMisses||0)} • repairs ${Number(stats.orphanRepairs||0)} • cache paints ${Number(stats.cachePaints||0)} • activations ${Number(stats.activationPasses||0)} • promotions ${Number(stats.queuePromotions||0)} • isolated in-flight ${Number(state.setCoverImagePromises?.size||0)} • cross-generation paints ${Number(stats.crossGenerationPaints||0)} • stale-session drops ${Number(stats.staleSessionDrops||0)}`;
 }
-function toast(msg,type=''){ if(state.serviceTransition&&/failed to fetch|networkerror|load failed/i.test(String(msg||'')))return;const n=document.createElement('div'); n.className=`toast ${type}`;n.textContent=msg;$('toastStack').appendChild(n);setTimeout(()=>n.remove(),4200); }
+function toast(msg,type=''){
+  const text=String(msg||'');
+  if(state.serviceTransition&&/failed to fetch|networkerror|load failed/i.test(text))return;
+  const stack=$('toastStack'),error=type==='error';
+  // A repeated error updates nothing: one copy stays until it is closed.
+  if(error&&[...stack.children].some(x=>x.dataset.message===text))return;
+  const n=document.createElement('div');n.className=`toast ${type}`;n.dataset.message=text;n.textContent=text;
+  const live=$(error?'toastAlert':'toastPolite');if(live)live.textContent=text;
+  if(error){
+    const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close message');
+    close.innerHTML='<i class="ui-icon close" aria-hidden="true"></i>';close.onclick=()=>n.remove();n.append(close);
+  }
+  stack.appendChild(n);
+  if(error)return;
+  const leave=()=>{if(n.matches(':hover'))setTimeout(leave,1500);else n.remove()};setTimeout(leave,6000);
+}
+// Ask in the app's own dialog. Resolves to true/false, or to text/null with `input`.
+function askUser({title,message='',confirmLabel='Continue',cancelLabel='Cancel',danger=false,input=null}){
+  return new Promise(resolve=>{
+    const dialog=document.createElement('dialog'),form=document.createElement('form'),heading=document.createElement('h2');
+    dialog.className='modal-card ask-dialog';form.method='dialog';heading.id='askDialogTitle';heading.textContent=title;
+    dialog.setAttribute('aria-labelledby',heading.id);form.append(heading);
+    for(const line of String(message).split('\n').filter(x=>x.trim())){const p=document.createElement('p');p.textContent=line;form.append(p)}
+    let field=null;
+    if(input){
+      const label=document.createElement('label');label.textContent=input.label||'Name';
+      field=document.createElement('input');field.value=input.value||'';field.maxLength=input.maxLength||120;field.required=true;label.append(field);form.append(label);
+    }
+    const row=document.createElement('div');row.className='form-actions';
+    const no=document.createElement('button'),yes=document.createElement('button');
+    no.type='button';no.className='secondary-btn';no.textContent=cancelLabel;
+    yes.type='submit';yes.className=danger?'danger-btn solid':'primary-btn';yes.textContent=confirmLabel;
+    row.append(no,yes);form.append(row);dialog.append(form);document.body.append(dialog);
+    const origin=document.activeElement;let answer=input?null:false;
+    no.onclick=()=>dialog.close();
+    form.onsubmit=()=>{answer=input?field.value:true};
+    // Keep Escape and Tab inside this dialog instead of the screen under it.
+    dialog.addEventListener('keydown',event=>event.stopPropagation());
+    dialog.addEventListener('close',()=>{dialog.remove();if(origin?.isConnected)origin.focus?.({preventScroll:true});resolve(answer)});
+    dialog.showModal();(field||no).focus();field?.select();
+  });
+}
+function confirmAction(options){return askUser(options)}
+// One tooltip for icon buttons: on hover after a short wait, and at once on keyboard focus.
+function setupTooltips(){
+  const tip=document.createElement('div');tip.className='ui-tip';tip.setAttribute('role','presentation');
+  let timer=0,owner=null;
+  const name=el=>el.dataset.tip||el.getAttribute('aria-label')||el.textContent.trim();
+  const hide=()=>{
+    clearTimeout(timer);tip.remove();
+    if(owner){if(owner.dataset.tip&&!owner.title)owner.title=owner.dataset.tip;delete owner.dataset.tip;owner=null}
+  };
+  const show=(el,wait)=>{
+    if(owner===el)return;hide();owner=el;
+    // Hold the native title back so two tooltips never show at once.
+    if(el.title){el.dataset.tip=el.title;el.removeAttribute('title')}
+    timer=setTimeout(()=>{
+      if(!el.isConnected||!name(el))return;
+      tip.textContent=name(el);(el.closest('dialog[open]')||document.body).append(tip);
+      const r=el.getBoundingClientRect(),t=tip.getBoundingClientRect();
+      const below=r.bottom+8+t.height<innerHeight-8;
+      tip.style.left=`${Math.max(8,Math.min(r.left+r.width/2-t.width/2,innerWidth-t.width-8))}px`;
+      tip.style.top=`${below?r.bottom+8:r.top-8-t.height}px`;
+    },wait);
+  };
+  const target=event=>event.target.closest?.('.icon-only');
+  document.addEventListener('pointerover',event=>{if(event.pointerType==='touch')return;const el=target(event);el?show(el,400):hide()});
+  document.addEventListener('focusin',event=>{const el=target(event);el?.matches(':focus-visible')?show(el,0):hide()});
+  for(const type of ['pointerdown','focusout','scroll'])document.addEventListener(type,hide,true);
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')hide()},true);
+}
+function setupPopMenus(){
+  const open=()=>document.querySelector('details.pop-menu[open]');
+  document.addEventListener('pointerdown',event=>{const menu=open();if(menu&&!menu.contains(event.target))menu.open=false});
+  document.addEventListener('keydown',event=>{
+    const menu=event.key==='Escape'&&open();if(!menu)return;
+    event.preventDefault();event.stopPropagation();menu.open=false;menu.querySelector('summary').focus();
+  },true);
+  document.querySelectorAll('details.pop-menu').forEach(menu=>{
+    menu.addEventListener('focusout',event=>{if(event.relatedTarget&&!menu.contains(event.relatedTarget))menu.open=false});
+    if(menu.classList.contains('download-more'))menu.addEventListener('click',event=>{if(event.target.closest('button'))menu.open=false});
+  });
+}
+// One tab behavior for every strip: roles, arrow keys, and a dropdown when space is tight.
+function setupTabStrip(strip){
+  if(!strip||strip.dataset.tabsReady)return;strip.dataset.tabsReady='1';
+  const buttons=()=>[...strip.querySelectorAll('button')];
+  const select=document.createElement('select');select.className='compact-tab-select';
+  select.setAttribute('aria-label',strip.getAttribute('aria-label')||'Section');
+  const sync=()=>{
+    const list=buttons(),active=list.findIndex(b=>b.classList.contains('active'));
+    list.forEach((b,i)=>{b.setAttribute('role','tab');b.setAttribute('aria-selected',String(i===active));b.tabIndex=i===Math.max(0,active)?0:-1});
+    const labels=list.map(b=>b.dataset.label||b.textContent.trim());
+    if([...select.options].map(o=>o.text).join('|')!==labels.join('|'))select.replaceChildren(...labels.map((text,i)=>new Option(text,String(i))));
+    select.value=String(Math.max(0,active));
+    select.classList.toggle('hidden',strip.classList.contains('hidden'));
+  };
+  strip.setAttribute('role','tablist');strip.after(select);
+  select.onchange=()=>buttons()[Number(select.value)]?.click();
+  strip.addEventListener('keydown',event=>{
+    const list=buttons(),at=list.indexOf(event.target.closest('button'));if(at<0)return;
+    const next={ArrowRight:at+1,ArrowLeft:at-1,Home:0,End:list.length-1}[event.key];if(next===undefined)return;
+    event.preventDefault();const target=list[(next+list.length)%list.length];target.click();(buttons()[(next+list.length)%list.length]||target).focus();
+  });
+  sync();new MutationObserver(sync).observe(strip,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
+}
 function beginButtonActivity(button,label='Working…'){
   if(!button)return ()=>{};
   const previous={disabled:!!button.disabled,text:button.textContent||'',aria:button.getAttribute('aria-busy')};
@@ -203,9 +406,67 @@ function setAutomationItemActivity(title='',detail=''){
   $('autoItemActivityTitle').textContent=title;$('autoItemActivityDetail').textContent=detail||'';box.classList.remove('hidden');
 }
 async function copyText(text){try{await navigator.clipboard.writeText(String(text||''));toast('Copied to clipboard.','success')}catch{const t=document.createElement('textarea');t.value=String(text||'');document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();toast('Copied to clipboard.','success')}}
-function closeContextMenu(){document.querySelector('.desktop-context-menu')?.remove()}
-function showContextMenu(x,y,items){closeContextMenu();const menu=document.createElement('div');menu.className='desktop-context-menu';for(const item of items){if(item.separator){menu.appendChild(document.createElement('hr'));continue}const b=document.createElement('button');b.type='button';b.textContent=item.label;b.disabled=!!item.disabled;b.onclick=()=>{closeContextMenu();if(item.action)item.action()};menu.appendChild(b)}document.body.appendChild(menu);const r=menu.getBoundingClientRect();menu.style.left=`${Math.max(8,Math.min(x,window.innerWidth-r.width-8))}px`;menu.style.top=`${Math.max(8,Math.min(y,window.innerHeight-r.height-8))}px`;setTimeout(()=>document.addEventListener('pointerdown',closeContextMenu,{once:true}),0)}
+let dismissContextMenu=null;
+function closeContextMenu(){dismissContextMenu?.()}
+function showContextMenu(x,y,items,trigger=null){
+  closeContextMenu();
+  const returnFocus=trigger||document.activeElement;
+  const menu=document.createElement('div');
+  menu.className='desktop-context-menu';
+  menu.setAttribute('role','menu');
+  items=items.filter(item=>!(item.onlyWhenEnabled&&item.disabled));
+  items=items.filter((item,i)=>!item.separator||(i>0&&i<items.length-1&&!items[i-1].separator));
+  const iconColumn=items.some(item=>item.icon||item.checked!=null);
+  if(!x&&!y&&trigger){const at=trigger.getBoundingClientRect();x=at.left;y=at.bottom+4}
+  const buttons=[];
+  const onOutside=event=>{if(!menu.contains(event.target))dismiss(false)};
+  function dismiss(restore=false){
+    document.removeEventListener('pointerdown',onOutside);
+    menu.remove();dismissContextMenu=null;
+    if(restore&&returnFocus?.isConnected)returnFocus.focus();
+  }
+  dismissContextMenu=dismiss;
+  for(const item of items){
+    if(item.separator){const divider=document.createElement('hr');divider.setAttribute('role','separator');menu.append(divider);continue}
+    const button=document.createElement('button');
+    button.type='button';button.setAttribute('role',item.checked==null?'menuitem':'menuitemradio');button.tabIndex=-1;
+    button.textContent=item.label;button.disabled=!!item.disabled;
+    if(iconColumn)button.dataset.icon=item.icon||'blank';
+    if(item.danger)button.className='danger';
+    if(item.checked!=null){button.setAttribute('aria-checked',String(!!item.checked));button.dataset.icon=item.checked?'check':'blank'}
+    button.onclick=()=>{dismiss(true);void item.action?.()};
+    menu.append(button);
+    if(!button.disabled)buttons.push(button);
+  }
+  menu.addEventListener('keydown',event=>{
+    if(event.key==='Escape'||event.key==='Tab'){
+      dismiss(true);
+      if(event.key==='Escape'){event.preventDefault();event.stopPropagation()}
+      return;
+    }
+    if(event.key.length===1&&event.key!==' '&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+      const from=buttons.indexOf(document.activeElement)+1,match=[...buttons.slice(from),...buttons.slice(0,from)].find(b=>b.textContent.trim().toLowerCase().startsWith(event.key.toLowerCase()));
+      if(match){event.preventDefault();event.stopPropagation();match.focus()}
+      return;
+    }
+    if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key)||!buttons.length)return;
+    event.preventDefault();event.stopPropagation();
+    const index=buttons.indexOf(document.activeElement);
+    const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+buttons.length+(event.key==='ArrowDown'?1:-1))%buttons.length;
+    buttons[next].focus();
+  });
+  document.body.append(menu);
+  const rect=menu.getBoundingClientRect();
+  menu.style.left=`${Math.max(8,Math.min(x,window.innerWidth-rect.width-8))}px`;
+  menu.style.top=`${Math.max(8,Math.min(y,window.innerHeight-rect.height-8))}px`;
+  document.addEventListener('pointerdown',onOutside);
+  buttons[0]?.focus({preventScroll:true});
+}
 function formatCount(n){ n=Number(n||0); return n>=1e6?(n/1e6).toFixed(1)+'m':n>=1e3?(n/1e3).toFixed(n>=1e5?0:1)+'k':n.toLocaleString(); }
+function articleNumberSpan(range){
+  const high=Number(range?.high),low=Number(range?.low);
+  return high>0&&low>=0&&high>=low?high-low+1:0;
+}
 function formatBytes(n){ n=Number(n||0); if(!n)return '—'; const units=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return `${n.toFixed(i>1?1:0)} ${units[i]}`; }
 function escapeHtml(s=''){ return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])); }
 const currentYearDateFormat=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'});
@@ -217,7 +478,19 @@ function shortDate(s){
 }
 function articleKey(a){ return a?.message_id || `${a?.article||''}|${a?.subject||''}`; }
 function articleGroup(a){return a?.group||state.selectedGroup||''}
-function previewKey(a){ return `${state.providerId}|${articleGroup(a)}|${articleKey(a)}`; }
+function previewSegmentsSignature(segments){
+  if(!Array.isArray(segments)||segments.length<=2)return '';
+  let hash=2166136261;
+  for(let i=0;i<segments.length;i++){
+    const part=String(segments[i]?.message_id||segments[i]?.article||i);
+    for(let j=0;j<part.length;j++){hash^=part.charCodeAt(j);hash=Math.imul(hash,16777619)}
+  }
+  return `${segments.length}:${(hash>>>0).toString(36)}`;
+}
+function previewKey(a){
+  const sig=previewSegmentsSignature(a?.segments);
+  return `${state.providerId}|${articleGroup(a)}|${articleKey(a)}${sig?`|${sig}`:''}`;
+}
 function segmentPayload(a){ return (a.segments||[]).map(s=>({...s,bytes:Number(s.bytes||0)||Math.ceil((a.bytes||0)/Math.max(1,a.segment_count||1))})); }
 function hydrateServerThumbnailHints(items){
   const lim=browseCacheLimits();let added=false;for(const a of items||[]){if(a?.small_image_suppressed&&a?.media?.kind==='image'){a.media_meta={...(a.media_meta||{}),width:Number(a.media_meta?.width||0),height:Number(a.media_meta?.height||0)};continue}const url=String(a?.cached_thumbnail_url||'');if(!url||!a?.media)continue;const key=previewKey(a),result={url,thumbnail_url:url,thumbnail_token:a.cached_thumbnail_token||'',cached:true,method:'header-cache-hint'};if(a.media.kind==='image')boundedCacheSet(state.imageThumbCache,key,result,lim.thumb);else if(a.media.kind==='video')boundedCacheSet(state.videoThumbCache,key,result,Math.max(96,Math.floor(lim.thumb*.28)));added=true;}if(added)scheduleRelatedSetCoverActivation();
@@ -236,44 +509,49 @@ function applyThumbnailSize(){
   if(els.thumbnailSize)els.thumbnailSize.value=state.thumbnailSize;
 }
 function updateContinuousButton(){
-  if(!els.continuousBrowseBtn)return;els.continuousBrowseBtn.classList.toggle('active',state.continuousMode);els.continuousBrowseBtn.setAttribute('aria-pressed',state.continuousMode?'true':'false');els.continuousBrowseBtn.title=state.continuousMode?'Continuous browsing is on — older headers load as you scroll':'Continuous browsing is off — use the page controls';
+  if(!els.continuousBrowseBtn)return;els.continuousBrowseBtn.classList.toggle('active',state.continuousMode);els.continuousBrowseBtn.setAttribute('aria-pressed',state.continuousMode?'true':'false');els.continuousBrowseBtn.title=state.continuousMode?'Continuous browsing is on. Newsgroup headers are catalogued in the background':'Continuous browsing is off. Use the page controls to load more headers';
 }
 function isAllPostsMode(){return els.contentFilter?.value==='all'}
-function effectiveViewMode(){return isAllPostsMode()?'list':state.viewMode}
+function isArchiveMode(){return els.contentFilter?.value==='archives'}
+function effectiveViewMode(){return isAllPostsMode()||isArchiveMode()?'list':state.viewMode}
 function syncBinaryMinSizeToolbar(){
   if(els.binaryMinSizeInput)els.binaryMinSizeInput.value=String(Math.max(0,Number(state.binaryMinSizeValue||0)));
   if(els.binaryMinSizeUnit)els.binaryMinSizeUnit.value=['MB','GB'].includes(state.binaryMinSizeUnit)?state.binaryMinSizeUnit:'MB';
 }
 function updateBrowseModeControls(){
-  const all=isAllPostsMode(),mode=effectiveViewMode(),packages=all&&state.groupBinarySets;
+  const all=isAllPostsMode(),archives=isArchiveMode(),mode=effectiveViewMode(),packages=all&&state.groupBinarySets;
   // The Related Media side pane exists only when Image Sets is enabled in a media view.
   // Reuse the existing full-width All Posts layout so the gallery gains its space back.
-  const hideRelatedPane=all||!state.groupRelatedMedia;
+  const hideRelatedPane=all||archives||!state.groupRelatedMedia;
   const browseView=$('browseView'),previewPane=browseView?.querySelector('.preview-pane');
   browseView?.classList.toggle('all-posts-wide',hideRelatedPane);
+  browseView?.toggleAttribute('data-group-selected',!!state.selectedGroup);
   if(previewPane){previewPane.setAttribute('aria-hidden',hideRelatedPane?'true':'false');if(hideRelatedPane)previewPane.classList.remove('open')}
-  els.articleViewToggle?.classList.toggle('hidden',all);els.binaryViewToggle?.classList.toggle('hidden',!all);
+  els.articleViewToggle?.classList.toggle('hidden',all||archives);els.binaryViewToggle?.classList.toggle('hidden',!all);
+  $('archiveCompletenessLabel')?.classList.toggle('hidden',!archives);
+  if(archives&&$('archiveCompleteness'))$('archiveCompleteness').value=currentArchivePanel().completeness;
   els.binaryPackagesBtn?.classList.toggle('active',packages);els.rawPostsBtn?.classList.toggle('active',all&&!state.groupBinarySets);
   syncBinaryMinSizeToolbar();
-  document.querySelector('.thumbnail-size-label')?.classList.toggle('hidden',all);
+  document.querySelector('.thumbnail-size-label')?.classList.toggle('hidden',all||archives);
   els.galleryViewBtn?.classList.toggle('active',mode==='gallery');els.listViewBtn?.classList.toggle('active',mode==='list');
-  if(els.galleryViewBtn)els.galleryViewBtn.disabled=all;if(els.listViewBtn)els.listViewBtn.disabled=all;
+  if(els.galleryViewBtn)els.galleryViewBtn.disabled=all||archives;if(els.listViewBtn)els.listViewBtn.disabled=all||archives;
   updateGroupRelatedButton();
 }
 function updateGroupRelatedButton(){
-  if(!els.groupRelatedBtn)return;const all=isAllPostsMode(),active=state.groupRelatedMedia;
+  if(!els.groupRelatedBtn)return;const all=isAllPostsMode()||isArchiveMode(),active=state.groupRelatedMedia;
   els.groupRelatedBtn.classList.toggle('hidden',all);els.groupRelatedBtn.classList.toggle('active',!all&&active);els.groupRelatedBtn.setAttribute('aria-pressed',!all&&active?'true':'false');
-  els.groupRelatedBtn.textContent=active?'▦ Image Sets: ON':'▦ Image Sets: OFF';
+  els.groupRelatedBtn.textContent=active?'Image Sets: ON':'Image Sets: OFF';
   els.groupRelatedBtn.title=active?'Image Sets are on. Click to display every image and video individually.':'Image Sets are off. Click to group related image and video posts.';
 }
 
-function savedGroupsPaneWidth(){try{const raw=localStorage.getItem(GROUPS_PANE_WIDTH_KEY);if(raw==null||raw==='')return GROUPS_PANE_DEFAULT_WIDTH;const n=Number(raw);return Number.isFinite(n)?n:GROUPS_PANE_DEFAULT_WIDTH}catch(_e){return GROUPS_PANE_DEFAULT_WIDTH}}
+let groupsPanePreferredWidth=null;
+function savedGroupsPaneWidth(){if(groupsPanePreferredWidth!==null)return groupsPanePreferredWidth;try{const raw=localStorage.getItem(GROUPS_PANE_WIDTH_KEY);if(raw==null||raw==='')return GROUPS_PANE_DEFAULT_WIDTH;const n=Number(raw);return Number.isFinite(n)?n:GROUPS_PANE_DEFAULT_WIDTH}catch(_e){return GROUPS_PANE_DEFAULT_WIDTH}}
 function applyGroupsPaneWidth(value,{persist=false}={}){
   if(!els.browseView)return GROUPS_PANE_DEFAULT_WIDTH;
   const bounds=groupsPaneWidthBounds(els.browseView.clientWidth,window.innerWidth),width=clampGroupsPaneWidth(value,els.browseView.clientWidth,window.innerWidth);
   state.groupsPaneWidth=width;els.browseView.style.setProperty('--groups-pane-width',`${width}px`);
   if(els.groupsPaneResizer){els.groupsPaneResizer.setAttribute('aria-valuemin',String(bounds.min));els.groupsPaneResizer.setAttribute('aria-valuemax',String(bounds.max));els.groupsPaneResizer.setAttribute('aria-valuenow',String(width));els.groupsPaneResizer.title=`Drag to resize Newsgroups column • ${width}px • Double-click to reset`}
-  if(persist){try{localStorage.setItem(GROUPS_PANE_WIDTH_KEY,String(width))}catch(_e){}}
+  if(persist){groupsPanePreferredWidth=width;saveUiSettings();try{localStorage.setItem(GROUPS_PANE_WIDTH_KEY,String(width))}catch(_e){}}
   return width
 }
 function initGroupsPaneResizer(){
@@ -296,41 +574,233 @@ function compactReadStates(){
   for(const [key,raw] of entries){const through=Math.max(0,Number(raw?.seen_through||0));const seen=[...new Set((Array.isArray(raw?.seen_articles)?raw.seen_articles:[]).map(Number).filter(n=>Number.isFinite(n)&&n>through))].sort((a,b)=>a-b).slice(-1500);const unseen=[...new Set((Array.isArray(raw?.unseen_articles)?raw.unseen_articles:[]).map(Number).filter(n=>Number.isFinite(n)&&n>0&&n<=through))].sort((a,b)=>a-b).slice(-750);out[key]={seen_through:through,seen_articles:seen,unseen_articles:unseen,acknowledged_high:Math.max(0,Number(raw?.acknowledged_high||0)),updated_ts:Number(raw?.updated_ts||now)}}
   state.groupReadStates=out;return out
 }
+let groupSettingsRevision='', groupSettingsWrites=Promise.resolve();
+const ownGroupSettingRevisions=new Map();
+const pendingGroupPreferences=new Map();
+let lastUiSettings={}, pendingUiSettings={};
+let browserTabsRevision='', browserTabsWrites=Promise.resolve(),browserTabsWriteError=null;
+const BROWSER_TAB_LIMIT=20;
+
+function uiSettingsSnapshot(){
+  return {groups_pane_width:groupsPanePreferredWidth,last_browse_provider:state.providerId||state.settingsData?.last_browse_provider||'',download_organization:state.downloadOrganization||'flat',group_related_media:state.groupRelatedMedia,group_binary_sets:state.groupBinarySets,binary_min_size_value:Number(state.binaryMinSizeValue||0),binary_min_size_unit:state.binaryMinSizeUnit||'MB',favorites:[...state.favorites],bookmark_folders:state.bookmarkFolders.map(f=>({id:f.id,name:f.name,groups:[...(f.groups||[])],collapsed:!!f.collapsed})),recent_groups:[...state.recentGroups],blocked_posters:[...state.blockedPosters],group_seen_high:{...state.groupSeenHigh},group_read_states:compactReadStates(),browser_tabs:state.browserTabs.map(t=>({id:t.id,provider_id:t.provider_id,group:t.group,title:t.title||t.group,...(t.view?{view:t.view}:{})})),active_browser_tab:state.activeBrowserTabId};
+}
 function saveUiSettings(){
-  clearTimeout(state.uiSaveTimer);state.uiSaveTimer=setTimeout(()=>api('/api/settings/save',{article_limit:Number(els.articleLimit?.value||300),thumbnail_size:state.thumbnailSize,continuous_browse:state.continuousMode,view_mode:state.viewMode,content_filter:els.contentFilter?.value||'images',download_organization:state.downloadOrganization||'flat',group_related_media:state.groupRelatedMedia,group_binary_sets:state.groupBinarySets,binary_min_size_value:Number(state.binaryMinSizeValue||0),binary_min_size_unit:state.binaryMinSizeUnit||'MB',favorites:[...state.favorites],bookmark_folders:state.bookmarkFolders.map(f=>({id:f.id,name:f.name,groups:[...(f.groups||[])],collapsed:!!f.collapsed})),recent_groups:state.recentGroups,group_states:state.groupStates,blocked_posters:[...state.blockedPosters],group_seen_high:state.groupSeenHigh,group_read_states:compactReadStates(),browser_tabs:state.browserTabs.map(t=>({id:t.id,provider_id:t.provider_id,group:t.group,title:t.title||t.group})),active_browser_tab:state.activeBrowserTabId}).catch(()=>{}),250);
+  if(!groupSettingsRevision)return;
+  const snapshot=uiSettingsSnapshot();
+  for(const [key,value] of Object.entries(snapshot)){
+    if(JSON.stringify(value)!==JSON.stringify(lastUiSettings[key]))pendingUiSettings[key]=value;
+  }
+  lastUiSettings=snapshot;
+  clearTimeout(state.uiSaveTimer);
+  state.uiSaveTimer=setTimeout(flushUiSettings,250);
+}
+function showBrowserTabsConflictNotice(){
+  const existing=document.querySelector('.toast[data-tab-conflict="1"]');
+  if(existing)existing.remove();
+  const notice=document.createElement('div');
+  notice.className='toast error';
+  notice.dataset.tabConflict='1';
+  notice.setAttribute('role','status');
+  notice.append('Tabs were changed in another window. ');
+  const reloadBtn=document.createElement('button');
+  reloadBtn.type='button';reloadBtn.textContent='Reload tabs';
+  reloadBtn.onclick=async()=>{
+    notice.remove();
+    try{
+      const saved=await api('/api/settings');
+      browserTabsRevision=saved.browser_tabs_revision||'';
+      browserTabsWriteError=null;
+      state.browserTabs=Array.isArray(saved.browser_tabs)?saved.browser_tabs.filter(t=>t&&t.group).slice(0,BROWSER_TAB_LIMIT):[];
+      state.activeBrowserTabId=String(saved.active_browser_tab||'');
+      lastUiSettings=uiSettingsSnapshot();
+      renderBrowserTabs();
+      if(state.activeBrowserTabId&&state.browserTabs.some(t=>t.id===state.activeBrowserTabId)){
+        await activateBrowserTab(state.activeBrowserTabId);
+      }
+    }catch(err){toast(err.message,'error')}
+  };
+  const keepBtn=document.createElement('button');
+  keepBtn.type='button';keepBtn.textContent='Keep mine';
+  keepBtn.onclick=async()=>{
+    notice.remove();
+    try{
+      const fresh=await api('/api/settings');
+      browserTabsRevision=fresh.browser_tabs_revision||'';
+      if(browserTabsRevision){
+        const payload={
+          browser_tabs:state.browserTabs.map(t=>({id:t.id,provider_id:t.provider_id,group:t.group,title:t.title||t.group,...(t.view?{view:t.view}:{})})),
+          active_browser_tab:state.activeBrowserTabId,
+          browser_tabs_revision:browserTabsRevision,
+        };
+        const result=await api('/api/settings/save',payload);
+        browserTabsRevision=result.browser_tabs_revision||'';
+        browserTabsWriteError=null;
+        lastUiSettings=uiSettingsSnapshot();
+        toast('Kept this window’s tabs.','success');
+      }
+    }catch(err){toast(err.message,'error')}
+  };
+  notice.append(reloadBtn,' ',keepBtn);
+  $('toastStack')?.append(notice);
+}
+function flushUiSettings(){
+  clearTimeout(state.uiSaveTimer);state.uiSaveTimer=null;
+  const changes=pendingUiSettings;pendingUiSettings={};
+  if('browser_tabs' in changes||'active_browser_tab' in changes){
+    const tabChanges={browser_tabs:lastUiSettings.browser_tabs,active_browser_tab:lastUiSettings.active_browser_tab};
+    delete changes.browser_tabs;delete changes.active_browser_tab;
+    browserTabsWrites=browserTabsWrites.then(async()=>{
+      if(!browserTabsRevision)return;
+      try{
+        const result=await api('/api/settings/save',{...tabChanges,browser_tabs_revision:browserTabsRevision});
+        browserTabsRevision=result.browser_tabs_revision||'';
+        browserTabsWriteError=null;
+      }catch(error){
+        browserTabsWriteError=error;
+        if(error.status===409){
+          browserTabsRevision='';
+          showBrowserTabsConflictNotice();
+        }else{
+          toast(error.message,'error');
+        }
+      }
+    });
+  }
+  const presentation=Object.keys(changes).length
+    ?api('/api/settings/save',{...changes,settings_revision:groupSettingsRevision}).then(()=>true,error=>{toast(error.message,'error');return false})
+    :Promise.resolve(true);
+  return Promise.all([browserTabsWrites,presentation]).then(([,saved])=>saved&&!browserTabsWriteError);
 }
 async function loadUiSettings(){
   try{
-    const settings=await api('/api/settings');state.settingsData=settings;
-    if(PORTABLE_EDITION)applyTheme(settings.ui_theme||'night',{persist:true});
+    const settings=await api('/api/settings');state.settingsData=settings;groupSettingsRevision=settings.settings_revision||'';
+    browserTabsRevision=settings.browser_tabs_revision||'';
+    browserTabsWriteError=null;
+    groupsPanePreferredWidth=Number.isFinite(settings.groups_pane_width)?settings.groups_pane_width:null;
+    if(settings.ui_theme)applyTheme(settings.ui_theme,{persist:true});
     if(els.articleLimit&&[...els.articleLimit.options].some(o=>o.value===String(settings.article_limit)))els.articleLimit.value=String(settings.article_limit);
     state.thumbnailSize=['small','medium','large','xlarge'].includes(settings.thumbnail_size)?settings.thumbnail_size:'medium';
     state.continuousMode=settings.continuous_browse!==false;
     state.viewMode=settings.view_mode==='list'?'list':'gallery';
     state.spamFilterLevel=[1,2,3].includes(settings.spam_filter_level)?settings.spam_filter_level:0;
-    if(els.contentFilter&&['images','videos','media','all'].includes(settings.content_filter))els.contentFilter.value=settings.content_filter;
-    state.downloadOrganization=['flat','newsgroup','kind','newsgroup_kind'].includes(settings.download_organization)?settings.download_organization:'flat';if(els.downloadOrganization)els.downloadOrganization.value=state.downloadOrganization;state.groupRelatedMedia=!!settings.group_related_media;state.groupBinarySets=settings.group_binary_sets!==false;const savedBinaryMin=Number(settings.binary_min_size_value||0);state.binaryMinSizeValue=Number.isFinite(savedBinaryMin)?Math.max(0,Math.min(1000000,savedBinaryMin)):0;const savedBinaryUnit=String(settings.binary_min_size_unit||'MB').toUpperCase();state.binaryMinSizeUnit=['MB','GB'].includes(savedBinaryUnit)?savedBinaryUnit:'MB';state.favorites=new Set(Array.isArray(settings.favorites)?settings.favorites:[]);state.bookmarkFolders=normalizeBookmarkFolders(settings.bookmark_folders);for(const f of state.bookmarkFolders)for(const g of f.groups)state.favorites.add(g);state.recentGroups=Array.isArray(settings.recent_groups)?settings.recent_groups.slice(0,20):[];state.groupStates=settings.group_states&&typeof settings.group_states==='object'?settings.group_states:{};state.blockedPosters=new Set(Array.isArray(settings.blocked_posters)?settings.blocked_posters:[]);state.groupSeenHigh=settings.group_seen_high&&typeof settings.group_seen_high==='object'?settings.group_seen_high:{};state.groupReadStates=settings.group_read_states&&typeof settings.group_read_states==='object'?settings.group_read_states:{};for(const [key,high] of Object.entries(state.groupSeenHigh)){if(!state.groupReadStates[key])state.groupReadStates[key]={seen_through:0,seen_articles:[],unseen_articles:[],acknowledged_high:Number(high||0),updated_ts:0}}state.browserTabs=Array.isArray(settings.browser_tabs)?settings.browser_tabs.filter(t=>t&&t.group).slice(0,20):[];state.activeBrowserTabId=String(settings.active_browser_tab||'');
-  }catch(_e){
-    state.viewMode=localStorage.getItem('usenetViewMode')==='list'?'list':'gallery';
+    if(els.contentFilter&&['images','videos','media','archives','all'].includes(settings.content_filter))els.contentFilter.value=settings.content_filter;
+    state.downloadOrganization=['flat','newsgroup','kind','newsgroup_kind'].includes(settings.download_organization)?settings.download_organization:'flat';if(els.downloadOrganization)els.downloadOrganization.value=state.downloadOrganization;state.groupRelatedMedia=!!settings.group_related_media;state.groupBinarySets=settings.group_binary_sets!==false;const savedBinaryMin=Number(settings.binary_min_size_value||0);state.binaryMinSizeValue=Number.isFinite(savedBinaryMin)?Math.max(0,Math.min(1000000,savedBinaryMin)):0;const savedBinaryUnit=String(settings.binary_min_size_unit||'MB').toUpperCase();state.binaryMinSizeUnit=['MB','GB'].includes(savedBinaryUnit)?savedBinaryUnit:'MB';state.favorites=new Set(Array.isArray(settings.favorites)?settings.favorites:[]);state.bookmarkFolders=normalizeBookmarkFolders(settings.bookmark_folders);for(const f of state.bookmarkFolders)for(const g of f.groups)state.favorites.add(g);state.recentGroups=Array.isArray(settings.recent_groups)?settings.recent_groups.slice(0,20):[];state.groupStates=settings.group_states&&typeof settings.group_states==='object'?settings.group_states:{};browseEdits.clear();for(const [key,value] of settings.browse_edits||[])browseEdits.set(key,value);state.blockedPosters=new Set((Array.isArray(settings.blocked_posters)?settings.blocked_posters:[]).map(normalizedPoster));state.groupSeenHigh=settings.group_seen_high&&typeof settings.group_seen_high==='object'?settings.group_seen_high:{};state.groupReadStates=settings.group_read_states&&typeof settings.group_read_states==='object'?settings.group_read_states:{};for(const [key,high] of Object.entries(state.groupSeenHigh)){if(!state.groupReadStates[key])state.groupReadStates[key]={seen_through:0,seen_articles:[],unseen_articles:[],acknowledged_high:Number(high||0),updated_ts:0}}state.browserTabs=Array.isArray(settings.browser_tabs)?settings.browser_tabs.filter(t=>t&&t.group).slice(0,BROWSER_TAB_LIMIT):[];state.activeBrowserTabId=String(settings.active_browser_tab||'');
+  }catch(e){
+    groupSettingsRevision='';
+    groupsPanePreferredWidth=null;
+    toast(e.message,'error');
+    state.viewMode=readBrowserPreference('usenetViewMode')==='list'?'list':'gallery';
     state.thumbnailSize='medium';state.continuousMode=true;state.downloadOrganization='flat';state.groupRelatedMedia=false;state.groupBinarySets=true;state.binaryMinSizeValue=0;state.binaryMinSizeUnit='MB';state.favorites=new Set();state.bookmarkFolders=[];state.recentGroups=[];state.groupStates={};state.blockedPosters=new Set();state.groupSeenHigh={};state.groupReadStates={};state.currentSeenArticles=new Set();state.currentUnseenArticles=new Set();state.currentReadStateKey='';state.groupVisitBaseline={};state.trackedGroupStatus={};state.browserTabs=[];state.activeBrowserTabId='';
   }
-  applyThumbnailSize();updateContinuousButton();updateBrowseModeControls();updateFavoriteUi();updateMutedPostersButton();updateSpamFilterControls();renderBrowserTabs();
+  lastUiSettings=uiSettingsSnapshot();
+  applyThumbnailSize();updateContinuousButton();updateBrowseModeControls();updateFavoriteUi();updateMutedPostersButton();updateSpamFilterControls();renderBrowserTabs();updateEasynewsSearchControl();
 }
 function switchSettingsTab(name){
-  document.querySelectorAll('[data-settings-tab]').forEach(b=>b.classList.toggle('active',b.dataset.settingsTab===name));
+  const select=$('settingsSectionSelect');
+  const previous=select?.value;
+  document.querySelectorAll('[data-settings-tab]').forEach(button=>{
+    const current=button.dataset.settingsTab===name;
+    button.classList.toggle('active',current);
+    if(current)button.setAttribute('aria-current','true');else button.removeAttribute('aria-current');
+  });
   document.querySelectorAll('[data-settings-section]').forEach(x=>x.classList.toggle('active',x.dataset.settingsSection===name));
+  if(select)select.value=name;
+  const active=document.querySelector('[data-settings-tab].active');
+  if(active?.closest('#settingsMore'))$('settingsMore').open=true;
+  if(previous!==name){
+    const content=document.querySelector('.settings-content');
+    if(content)content.scrollTop=0;
+  }
+}
+function setupSettingsNavigation(){
+  const select=$('settingsSectionSelect'),nav=$('settingsNav'),more=$('settingsMore');
+  for(const [label,buttons] of [['Everyday settings',nav.querySelectorAll(':scope > button')],
+    ['More settings',more.querySelectorAll('button')]]){
+    const group=document.createElement('optgroup');
+    group.label=label;
+    for(const button of buttons)group.append(new Option(button.textContent,button.dataset.settingsTab));
+    select.append(group);
+  }
+  select.addEventListener('change',()=>document.querySelector(`[data-settings-tab="${select.value}"]`)?.click());
+  const filter=$('settingsFilter'),none=document.createElement('p'),buttons=[...nav.querySelectorAll('[data-settings-tab]')];
+  none.className='settings-none';none.textContent='No settings match.';none.hidden=true;none.setAttribute('role','status');nav.append(none);
+  const apply=()=>{
+    const words=filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for(const button of buttons){
+      const text=`${button.textContent} ${document.querySelector(`[data-settings-section="${button.dataset.settingsTab}"]`)?.textContent||''}`.toLowerCase();
+      button.hidden=!words.every(word=>text.includes(word));
+    }
+    const shown=buttons.filter(button=>!button.hidden);
+    more.hidden=!shown.some(button=>more.contains(button));if(words.length)more.open=true;
+    none.hidden=shown.length>0;
+    if(words.length&&shown.length&&!shown.some(button=>button.classList.contains('active')))shown[0].click();
+  };
+  filter.addEventListener('input',apply);
+  filter.addEventListener('keydown',event=>{if(event.key==='Escape'&&filter.value){event.stopPropagation();filter.value='';apply()}});
+  $('settingsBtn').addEventListener('click',()=>{filter.value='';apply()});
+}
+function renderBrowserAvailability(){
+  const picker=$('settingsBrowser'),status=$('settingsBrowserStatus'),recovery=$('settingsBrowserRecovery'),options=state.browserOptions||[];
+  if(!picker||!status)return;
+  const mode=$('settingsPrivateBrowsing').checked?'private':'regular';
+  for(const item of picker.options){
+    const info=options.find(entry=>entry.id===item.value);
+    const label=item.dataset.browserLabel||item.textContent;
+    item.dataset.browserLabel=label;
+    item.textContent=info&&!info.installed?`${label} (not installed)`:label;
+    item.disabled=Boolean(info&&!info.installed&&!item.selected);
+  }
+  const selected=options.find(entry=>entry.id===picker.value);
+  let issue='';
+  if(selected&&!selected.installed)issue='Install this browser or choose an installed one.';
+  else if(selected&&selected[mode]===false)issue=`This browser’s Windows policy prevents ${mode} browsing.`;
+  else if(picker.value==='auto'&&options.length&&!options.some(entry=>entry[mode]))issue=`No supported browser is available in ${mode} mode.`;
+  status.textContent=issue;
+  if(recovery){
+    recovery.replaceChildren();
+    if(issue&&options.length){
+      const altBrowser=options.find(entry=>entry.id!==picker.value&&entry.installed&&entry[mode]);
+      if(altBrowser){
+        const btn=document.createElement('button');
+        btn.type='button';
+        btn.className='secondary-btn compact';
+        btn.textContent=`Use ${altBrowser.label||altBrowser.id} (${mode})`;
+        btn.onclick=()=>{picker.value=altBrowser.id;renderBrowserAvailability();picker.focus()};
+        recovery.append(btn);
+      }
+      const otherMode=mode==='private'?'regular':'private';
+      const supportsOther=selected?Boolean(selected.installed&&selected[otherMode]):options.some(entry=>entry.installed&&entry[otherMode]);
+      if(supportsOther){
+        const modeBtn=document.createElement('button');
+        modeBtn.type='button';
+        modeBtn.className='secondary-btn compact';
+        modeBtn.textContent=`Switch to ${otherMode} browsing`;
+        modeBtn.onclick=()=>{$('settingsPrivateBrowsing').checked=(otherMode==='private');renderBrowserAvailability();$('settingsPrivateBrowsing').focus()};
+        recovery.append(modeBtn);
+      }
+    }
+    recovery.classList.toggle('hidden',!recovery.childElementCount);
+  }
 }
 function populateSettingsForm(settings,health={}){
   state.settingsData=settings||{};
   const set=(id,value)=>{const el=$(id);if(el)el.value=String(value??'')};
   const check=(id,value)=>{const el=$(id);if(el)el.checked=!!value};
-  set('settingsTheme',savedTheme());
+  setThemeDraft(settings.ui_theme||savedTheme());
+  set('settingsBrowser',settings.desktop_browser||'auto');
+  check('settingsPrivateBrowsing',settings.desktop_private_browsing!==false);
+  check('settingsEasynewsWeb',settings.easynews_web_enabled===true);
+  renderBrowserAvailability();
+  $('settingsRelaunchBrowser')?.classList.toggle('hidden',!health.desktop_mode&&!health.service_mode);
+  if($('settingsRelaunchStatus'))$('settingsRelaunchStatus').textContent='';
   set('settingsViewMode',settings.view_mode||state.viewMode||'gallery');set('settingsContentFilter',settings.content_filter||els.contentFilter?.value||'images');set('settingsThumbnailSize',settings.thumbnail_size||state.thumbnailSize||'medium');
   check('settingsContinuousBrowse',settings.continuous_browse!==false);set('settingsArticleLimit',settings.article_limit||300);set('settingsPreviewLimit',settings.preview_limit_mb||512);check('settingsGroupRelated',!!settings.group_related_media);
   $('settingsDownloadFolder').textContent=settings.download_folder||state.downloadSnapshot?.folder||'—';$('settingsDownloadFolder').title=$('settingsDownloadFolder').textContent;set('settingsDownloadOrganization',settings.download_organization||state.downloadOrganization||'flat');set('settingsDiskReserve',settings.disk_reserve_gb||1);
   check('settingsWatchEnabled',!!settings.watch_folder_enabled);$('settingsWatchFolder').textContent=settings.watch_folder||'—';$('settingsWatchFolder').title=settings.watch_folder||'';check('settingsWatchArchive',settings.watch_archive_processed!==false);check('settingsSmartCategories',!!settings.smart_categories_enabled);set('settingsMoviesKeywords',settings.category_movies_keywords||'');set('settingsMoviesFolder',settings.category_movies_folder||'Movies');set('settingsTvKeywords',settings.category_tv_keywords||'');set('settingsTvFolder',settings.category_tv_folder||'TV');set('settingsImagesKeywords',settings.category_images_keywords||'');set('settingsImagesFolder',settings.category_images_folder||'Images');set('settingsOtherFolder',settings.category_other_folder||'Other');check('settingsBandwidthSchedule',!!settings.bandwidth_schedule_enabled);set('settingsBandwidthStart',settings.bandwidth_schedule_start||'18:00');set('settingsBandwidthEnd',settings.bandwidth_schedule_end||'23:00');set('settingsBandwidthLimit',settings.bandwidth_schedule_limit_mb_s||25);check('settingsCompletionNotification',!!settings.completion_notification);check('settingsCompletionOpenFolder',!!settings.completion_open_folder);const watchSel=$('settingsWatchProvider');if(watchSel){watchSel.innerHTML='<option value="">Automatic (first download provider)</option>'+state.providers.filter(p=>p.use_downloads!==false).map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name||p.host||'Provider')}</option>`).join('');watchSel.value=settings.watch_provider_id||'';}
   check('settingsPostProcessing',settings.post_processing!==false);check('settingsAutoRepair',settings.auto_repair!==false);check('settingsAutoFetchPar2',settings.auto_fetch_par2!==false);check('settingsAutoExtract',settings.auto_extract!==false);set('settingsDirectUnpackMode',settings.direct_unpack_mode||'auto');check('settingsExtractSubfolder',settings.extract_subfolder!==false);check('settingsCleanupArchives',!!settings.cleanup_archives);check('settingsAutomationMediaCleanup',settings.automation_media_cleanup!==false);set('settingsThumbCache',settings.thumbnail_cache_gb||2);
   const tools=[];if(health.par2)tools.push(health.par2_managed?'PAR2 repair ready (managed)':'PAR2 repair ready');else if(health.par2_auto_install)tools.push(health.par2_install_error?'PAR2 auto-install will retry when needed':'PAR2 tool will install automatically when needed');else tools.push('PAR2 tool not found');if(health.sevenzip)tools.push('7-Zip ready');else tools.push('7-Zip not found (ZIP extraction still works)');if(health.unrar)tools.push(health.unrar_managed?`Direct Unpack ready (managed UnRAR ${health.unrar_managed_version||'7.23'})`:'Direct Unpack ready (external UnRAR)');else if(health.unrar_auto_install)tools.push(health.unrar_install_error?'Managed UnRAR setup will retry automatically':`Managed UnRAR ${health.unrar_managed_version||'7.23'} installs automatically`);else tools.push('Direct Unpack unavailable');
+  check('settingsHeaderIndexEnabled',!!settings.header_index_enabled);set('settingsHeaderIndexLimitMb',settings.header_index_limit_mb||256);
+  void refreshHeaderIndexStatus({group:state.selectedGroup});
   const status=$('postToolStatus');status.textContent=tools.join(' • ');status.className=`post-tool-status ${(health.par2&&health.sevenzip)?'good':'warning'}`;
 }
 function renderServiceSettings(info={}){
@@ -380,7 +850,7 @@ async function waitForServiceSwitch(){
 function showServiceTransitionOverlay(mode='stop'){
   let box=$('serviceTransitionOverlay');if(!box){box=document.createElement('div');box.id='serviceTransitionOverlay';box.className='service-transition-overlay';document.body.appendChild(box)}
   const restarting=mode==='restart';
-  box.innerHTML=`<div class="service-transition-card"><div class="service-transition-mark">N<span>↓</span></div><h2>${restarting?'Restarting NewzDeck Service…':'NewzDeck Background Service stopped'}</h2><p>${restarting?'The background engine is restarting. This window will reconnect automatically.':'The background engine has been stopped intentionally. The tray icon remains available so you can start it again without reopening this window.'}</p><button id="serviceReconnectBtn" type="button">${restarting?'Reconnect now':'Check for service'}</button></div>`;
+  box.innerHTML=`<div class="service-transition-card"><div class="service-transition-mark">N<span><i class="ui-icon download" aria-hidden="true"></i></span></div><h2>${restarting?'Restarting NewzDeck Service…':'NewzDeck Background Service stopped'}</h2><p>${restarting?'The background engine is restarting. This window will reconnect automatically.':'The background engine has been stopped intentionally. The tray icon remains available so you can start it again without reopening this window.'}</p><button id="serviceReconnectBtn" type="button">${restarting?'Reconnect now':'Check for service'}</button></div>`;
   const check=async()=>{try{const r=await fetch('/api/health',{cache:'no-store'});if(r.ok){location.reload();return true}}catch(_e){}return false};
   $('serviceReconnectBtn').onclick=check;
   if(restarting){const timer=setInterval(async()=>{if(await check())clearInterval(timer)},700)}
@@ -397,13 +867,31 @@ async function serviceSettingsControl(action){
   }catch(e){if(disruptive&&/Failed to fetch|NetworkError|fetch/i.test(String(e.message||''))){showServiceTransitionOverlay(action);return}state.serviceTransition='';toast(e.message,'error')}
 }
 async function openSettingsModal(tab='general'){
+  settingsFormBaseline=null;
   els.settingsModal.classList.remove('hidden');switchSettingsTab(tab);
-  try{const [settings,health,service]=await Promise.all([api('/api/settings'),api('/api/health'),api('/api/service/status')]);populateSettingsForm(settings,health);renderServiceSettings(service)}catch(e){toast(e.message,'error')}
+  const browsers=api('/api/app/browser-options').catch(()=>({browsers:[]}));
+  try{
+    const [settings,health,service]=await Promise.all([api('/api/settings'),api('/api/health'),api('/api/service/status')]);
+    populateSettingsForm(settings,health);renderServiceSettings(service);
+    const result=await browsers;state.browserOptions=Array.isArray(result.browsers)?result.browsers:[];renderBrowserAvailability();
+    settingsFormBaseline=settingsFormSnapshot();
+  }catch(e){toast(e.message,'error')}
 }
-function closeSettingsModal(){applyTheme(savedTheme());els.settingsModal.classList.add('hidden')}
-async function saveSettingsModal(){
+function settingsFormSnapshot(){
+  const skip=new Set(['settingsTrayAutostart','settingsRestoreInput','settingsBackupPassword','settingsBackupPasswordConfirm','settingsRestorePassword','settingsSectionSelect','settingsFilter']);
+  return JSON.stringify([...els.settingsModal.querySelectorAll('input[id],select[id],textarea[id]')].filter(x=>!skip.has(x.id)&&x.type!=='file'&&!x.closest('#themeChoices')).map(x=>[x.id,x.type==='checkbox'?x.checked:x.value]));
+}
+let settingsFormBaseline=null;
+async function requestCloseSettings(){
+  if(settingsFormBaseline&&settingsFormBaseline!==settingsFormSnapshot()&&!await confirmAction({title:'Discard your changes?',message:'You changed settings but have not saved them.',confirmLabel:'Discard changes',cancelLabel:'Keep editing',danger:true}))return false;
+  closeSettingsModal();return true;
+}
+function closeSettingsModal(){settingsFormBaseline=null;applyTheme(savedTheme());$('themePicker').open=false;els.settingsModal.classList.add('hidden')}
+async function saveSettingsModal({keepOpen=false}={}){
   const done=beginButtonActivity(els.settingsSaveBtn,'Saving settings…');
   const payload={
+    desktop_browser:$('settingsBrowser').value,desktop_private_browsing:$('settingsPrivateBrowsing').checked,
+    easynews_web_enabled:$('settingsEasynewsWeb').checked,
     view_mode:$('settingsViewMode').value,content_filter:$('settingsContentFilter').value,thumbnail_size:$('settingsThumbnailSize').value,continuous_browse:$('settingsContinuousBrowse').checked,
     article_limit:Number($('settingsArticleLimit').value||300),preview_limit_mb:Number($('settingsPreviewLimit').value||512),group_related_media:$('settingsGroupRelated').checked,
     download_organization:$('settingsDownloadOrganization').value,concurrent_downloads:1,disk_reserve_gb:Number($('settingsDiskReserve').value||1),
@@ -411,14 +899,61 @@ async function saveSettingsModal(){
     smart_categories_enabled:$('settingsSmartCategories').checked,category_movies_keywords:$('settingsMoviesKeywords').value,category_movies_folder:$('settingsMoviesFolder').value,category_tv_keywords:$('settingsTvKeywords').value,category_tv_folder:$('settingsTvFolder').value,category_images_keywords:$('settingsImagesKeywords').value,category_images_folder:$('settingsImagesFolder').value,category_other_folder:$('settingsOtherFolder').value,
     bandwidth_schedule_enabled:$('settingsBandwidthSchedule').checked,bandwidth_schedule_start:$('settingsBandwidthStart').value||'18:00',bandwidth_schedule_end:$('settingsBandwidthEnd').value||'23:00',bandwidth_schedule_limit_mb_s:Number($('settingsBandwidthLimit').value||25),completion_notification:$('settingsCompletionNotification').checked,completion_open_folder:$('settingsCompletionOpenFolder').checked,
     post_processing:$('settingsPostProcessing').checked,auto_repair:$('settingsAutoRepair').checked,auto_fetch_par2:$('settingsAutoFetchPar2').checked,auto_extract:$('settingsAutoExtract').checked,direct_unpack_mode:$('settingsDirectUnpackMode').value,extract_subfolder:$('settingsExtractSubfolder').checked,cleanup_archives:$('settingsCleanupArchives').checked,automation_media_cleanup:$('settingsAutomationMediaCleanup').checked,
-    thumbnail_cache_gb:Number($('settingsThumbCache').value||2)
+    thumbnail_cache_gb:Number($('settingsThumbCache').value||2),
+    header_index_enabled:Boolean($('settingsHeaderIndexEnabled')?.checked),
+    header_index_limit_mb:Math.max(32,Math.min(4096,Number($('settingsHeaderIndexLimitMb')?.value||256)||256))
   };
-  if(PORTABLE_EDITION)payload.ui_theme=$('settingsTheme').value;
+  payload.settings_revision=state.settingsData?.settings_revision||groupSettingsRevision;
+  payload.ui_theme=$('settingsTheme').value;
   try{
-    const saved=await api('/api/settings/save',payload);applyTheme($('settingsTheme')?.value||savedTheme(),{persist:true});state.settingsData=saved;state.thumbnailSize=saved.thumbnail_size;state.continuousMode=saved.continuous_browse!==false;state.viewMode=saved.view_mode==='list'?'list':'gallery';state.groupRelatedMedia=!!saved.group_related_media;state.downloadOrganization=saved.download_organization||'flat';
-    if(els.articleLimit)els.articleLimit.value=String(saved.article_limit);if(els.contentFilter)els.contentFilter.value=saved.content_filter;if(els.downloadOrganization)els.downloadOrganization.value=state.downloadOrganization;
-    applyThumbnailSize();updateContinuousButton();updateGroupRelatedButton();renderArticles();closeSettingsModal();toast('Settings saved.','success');
-  }catch(e){toast(e.message,'error')}finally{done()}
+    const saved=await api('/api/settings/save',payload);
+    setThemeDraft(applyTheme(saved.ui_theme||payload.ui_theme,{persist:true}));
+    state.settingsData=saved;state.groupRelatedMedia=!!saved.group_related_media;state.downloadOrganization=saved.download_organization||'flat';
+    updateEasynewsSearchControl();
+    void refreshHeaderIndexStatus({group:state.selectedGroup});
+    if(els.downloadOrganization)els.downloadOrganization.value=state.downloadOrganization;
+    const previousLimit=els.articleLimit.value;applyStoredGroupControls(currentGroupPreferences());updateGroupRelatedButton();if(state.selectedGroup&&!state.searchMode&&previousLimit!==els.articleLimit.value)loadArticles({page:1});else renderArticles();
+    settingsFormBaseline=settingsFormSnapshot();
+    if(!keepOpen){closeSettingsModal();toast('Settings saved.','success')}
+    return true;
+  }catch(e){toast(e.message,'error');return false}finally{done()}
+}
+async function relaunchDesktopBrowser(){
+  const button=$('settingsRelaunchBrowser'),status=$('settingsRelaunchStatus');
+  const done=beginButtonActivity(button,'Opening new window…');
+  try{
+    if(!browserTabsRevision)throw new Error('Reload NewzDeck before changing the browser window.');
+    captureBrowserTabView();saveUiSettings();
+    const saved=await flushUiSettings();
+    if(!saved)throw new Error('Could not save the current tabs. This window is still open.');
+    await groupSettingsWrites;
+    if(!await saveSettingsModal({keepOpen:true})){
+      status.textContent='Settings could not be saved. This window is still open.';
+      return;
+    }
+    status.textContent='Waiting for the replacement window…';
+    const {token}=await api('/api/app/browser-window/start',{});
+    const deadline=Date.now()+36000;
+    while(Date.now()<deadline){
+      await new Promise(resolve=>setTimeout(resolve,400));
+      const result=await api('/api/app/browser-window/status',{token},{timeoutMs:3000});
+      if(result.status==='ready'){
+        status.textContent='The replacement is ready. Close this window if it stays open.';
+        window.close();
+        return;
+      }
+      if(result.status==='failed'||result.status==='expired')break;
+    }
+    throw new Error('The replacement could not connect. This window is still open.');
+  }catch(error){status.textContent=error.message}
+  finally{done()}
+}
+
+async function acknowledgeReplacementWindow(){
+  const match=/^#newzdeck-window=([0-9a-f]{64})$/.exec(location.hash);
+  if(!match)return;
+  await api('/api/app/browser-window/ready',{token:match[1]});
+  history.replaceState(history.state,'',location.pathname+location.search);
 }
 async function settingsChooseDownloadFolder(){
   try{const r=await api('/api/settings/choose-download-folder',{});if(!r.cancelled){state.settingsData=r;$('settingsDownloadFolder').textContent=r.download_folder||'—';$('settingsDownloadFolder').title=r.download_folder||'';toast('Download folder updated.','success');await loadDownloads()}}catch(e){toast(e.message,'error')}
@@ -444,12 +979,118 @@ async function applyRestoreBackup(){const pending=state.pendingRestoreBackup;if(
 function clearRestoreBackupSelection(){state.pendingRestoreBackup=null;if($('settingsRestoreInput'))$('settingsRestoreInput').value='';$('settingsRestoreReady')?.classList.add('hidden');if($('settingsRestorePassword'))$('settingsRestorePassword').value='';setBackupStatus('','')}
 function formatNzbGroups(groups=[]){if(!groups.length)return 'No group listed';return groups.length===1?groups[0]:`${groups.length} newsgroups`}
 function updateNzbSelectionSummary(){if(!state.currentNzbPreview)return;const checked=[...els.nzbImportFiles.querySelectorAll('input[type="checkbox"]:checked')];let bytes=0,segs=0;for(const c of checked){bytes+=Number(c.dataset.bytes||0);segs+=Number(c.dataset.segments||0)}els.nzbImportSelectionSummary.textContent=`${checked.length.toLocaleString()} selected • ${formatBytes(bytes)} • ${segs.toLocaleString()} segments`;els.nzbImportQueueBtn.disabled=!checked.length;}
-function renderNzbPreview(d){state.currentNzbPreview=d;els.nzbCollectionName.value=d.name||'Imported NZB';els.nzbImportSummary.textContent=`${Number(d.file_count||0).toLocaleString()} files • ${formatBytes(d.total_bytes||0)} • ${Number(d.total_segments||0).toLocaleString()} segments • ${formatNzbGroups(d.groups||[])}`;els.nzbImportFiles.innerHTML=(d.files||[]).map(f=>{const blocks=Number(f.recovery_blocks||0);const role=f.role==='recovery_par2'?` • Recovery PAR2 (deferred${blocks?` • ${blocks} blocks`:''})`:f.role==='par2'?' • PAR2 index':'';return `<label class="nzb-file-row"><input type="checkbox" data-index="${Number(f.index)}" data-bytes="${Number(f.bytes||0)}" data-segments="${Number(f.segments||0)}" ${f.default_selected?'checked':''}><span class="nzb-file-main"><b title="${escapeHtml(f.filename)}">${escapeHtml(f.filename)}</b><small>${escapeHtml(f.group||'No group')} • ${Number(f.segments||0).toLocaleString()} segments${role}</small></span><span class="nzb-file-size">${formatBytes(f.bytes||0)}</span></label>`}).join('');els.nzbImportFiles.querySelectorAll('input[type="checkbox"]').forEach(c=>c.onchange=updateNzbSelectionSummary);updateNzbSelectionSummary();els.nzbImportModal.classList.remove('hidden');}
-async function inspectNzbFile(file){if(!file)return;if(!state.providerId){toast('Choose a browsing/download provider first.','error');state.pendingNzbFiles=[];return}const button=els.importNzbBtn,old=button.textContent;button.disabled=true;button.textContent='Inspecting…';try{const r=await fetch('/api/nzb/inspect',{method:'POST',headers:{'Content-Type':'application/x-nzb','X-Filename':encodeURIComponent(file.name),'X-Provider-ID':encodeURIComponent(state.providerId)},body:file});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||`NZB inspection failed (${r.status})`);renderNzbPreview(d)}catch(e){toast(`${file.name}: ${e.message}`,'error');state.currentNzbPreview=null;state.pendingNzbFiles.shift();setTimeout(openNextNzbPreview,0)}finally{button.disabled=false;button.textContent=old}}
+function renderNzbPreview(d){
+  state.currentNzbPreview=d;
+  const notice=$('nzbArchiveReview'),alternative=$('nzbReviewReplacement');
+  const recovery=d.archiveReview,originalReview=d.originalArchiveReview||null,matched=new Map((recovery?.matches||[]).map(match=>[match.index,match]));
+  const candidateMap=new Map((recovery?.candidates||[]).map(c=>[c.index,c]));
+  notice?.classList.toggle('hidden',!recovery&&!d.replacement);
+  alternative?.classList.toggle('hidden',!recovery&&!originalReview);
+  if(notice)notice.textContent=recovery
+    ?matched.size
+      ? `${matched.size} matching ${matched.size===1?'volume':'volumes'} for ${recovery.title}. Selected volumes will be queued as a separate recovery job using ${recovery.downloadProvider}. Availability has not been checked for the additional parts.`
+      : `No volume in this NZB matched the known Message-IDs for ${recovery.title}.${candidateMap.size?` ${candidateMap.size} ${candidateMap.size===1?'file has':'files have'} matching filenames (possible repost).`:''} You can review it as a separate download.`
+    :d.replacement?'Review this NZB as a separate download. Select only the files you want to queue.':'';
+  if(alternative){
+    alternative.textContent=recovery?'Review as a separate download':'Back to archive match';
+    alternative.onclick=()=>recovery
+      ?renderNzbPreview({...d,archiveReview:null,originalArchiveReview:recovery,replacement:true})
+      :renderNzbPreview({...d,archiveReview:originalReview,replacement:false});
+  }
+  els.nzbImportQueueBtn.textContent=recovery?'Queue matching volumes':'Add selected to queue';
+  els.nzbCollectionName.value=d.name||'Imported NZB';
+  els.nzbImportSummary.textContent=`${Number(d.file_count||0).toLocaleString()} files • ${formatBytes(d.total_bytes||0)} • ${Number(d.total_segments||0).toLocaleString()} segments • ${formatNzbGroups(d.groups||[])}`;
+  els.nzbImportFiles.innerHTML=(d.files||[]).map(file=>{
+    const blocks=Number(file.recovery_blocks||0);
+    const role=file.role==='recovery_par2'?` • Recovery PAR2 (deferred${blocks?` • ${blocks} blocks`:''})`:file.role==='par2'?' • PAR2 index':'';
+    const match=matched.get(file.index),candidate=candidateMap.get(file.index);
+    const checked=recovery?Boolean(match):!d.replacement&&file.default_selected;
+    const evidence=match?` • ${match.additional} additional parts`:recovery?(candidate?' • Possible repost candidate (different Message-IDs)':' • No verified match'):'';
+    const filename=escapeHtml(file.filename);
+    return `<label class="nzb-file-row">
+      <input type="checkbox" data-index="${Number(file.index)}" data-bytes="${Number(file.bytes||0)}" data-segments="${Number(file.segments||0)}" ${recovery&&!match?'disabled':''} ${checked?'checked':''}>
+      <span class="nzb-file-main"><b title="${filename}">${filename}</b><small>${escapeHtml(file.group||'No group')} • ${Number(file.segments||0).toLocaleString()} segments${role}${evidence}</small></span>
+      <span class="nzb-file-size">${formatBytes(file.bytes||0)}</span>
+    </label>`;
+  }).join('');
+  els.nzbImportFiles.querySelectorAll('input[type="checkbox"]').forEach(box=>box.onchange=updateNzbSelectionSummary);
+  updateNzbSelectionSummary();
+  els.nzbImportModal.classList.remove('hidden');
+}
+async function uploadNzbForInspection(file,provider,signal){
+  const response=await fetch('/api/nzb/inspect',{method:'POST',headers:{'Content-Type':'application/x-nzb',
+    'X-Filename':encodeURIComponent(file.name),'X-Provider-ID':encodeURIComponent(provider)},body:file,signal});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||`NZB inspection failed (${response.status})`);
+  return result;
+}
+async function inspectNzbFile(file){if(!file)return;if(!state.providerId){toast('Choose a browsing/download provider first.','error');state.pendingNzbFiles=[];return}const button=els.importNzbBtn,old=button.textContent;button.disabled=true;button.textContent='Inspecting…';try{renderNzbPreview(await uploadNzbForInspection(file,state.providerId))}catch(e){toast(`${file.name}: ${e.message}`,'error');state.currentNzbPreview=null;state.pendingNzbFiles.shift();setTimeout(openNextNzbPreview,0)}finally{button.disabled=false;button.textContent=old}}
+
+async function browsePhotoNzbs(files){
+  const selected=Array.from(files||[]).filter(file=>file.name.toLowerCase().endsWith('.nzb'));
+  const provider=state.providerId,group=state.selectedGroup;
+  if(!selected.length||!provider||!group)return;
+  const done=beginButtonActivity($('photoNzbBtn'),'Opening photos…');
+  try{
+    const tokens=[];
+    for(const file of selected)tokens.push((await uploadNzbForInspection(file,provider)).token);
+    const {search}=await api('/api/nzb/image-gallery',{provider_id:provider,group,tokens});
+    if(state.providerId!==provider||state.selectedGroup!==group)return;
+    state.groupSearchJob=search;
+    els.contentFilter.value='images';
+    state.viewMode='gallery';
+    await viewEntireGroupSearchResults();
+  }catch(e){toast(e.message,'error')}
+  finally{done()}
+}
 function startNzbImport(files){state.pendingNzbFiles=[...(files||[])].filter(f=>f&&f.name?.toLowerCase().endsWith('.nzb'));els.nzbFileInput.value='';if(!state.pendingNzbFiles.length)return;openNextNzbPreview()}
 function openNextNzbPreview(){if(state.currentNzbPreview||!state.pendingNzbFiles.length)return;inspectNzbFile(state.pendingNzbFiles[0])}
-function closeNzbPreview(skipCurrent=true){els.nzbImportModal.classList.add('hidden');state.currentNzbPreview=null;if(skipCurrent&&state.pendingNzbFiles.length)state.pendingNzbFiles.shift();setTimeout(openNextNzbPreview,0)}
-async function queueCurrentNzb(){const d=state.currentNzbPreview;if(!d)return;const selected=[...els.nzbImportFiles.querySelectorAll('input[type="checkbox"]:checked')].map(c=>Number(c.dataset.index));if(!selected.length)return;els.nzbImportQueueBtn.disabled=true;const old=els.nzbImportQueueBtn.textContent;els.nzbImportQueueBtn.textContent='Queueing…';try{const result=await api('/api/nzb/import-selection',{provider_id:state.providerId,token:d.token,selected,collection_name:els.nzbCollectionName.value.trim()||d.name});await loadDownloads();setMainView('downloads');const skipped=Number(result.skipped?.length||0),dupes=Number(result.duplicates?.length||0);toast(`NZB queued: ${Number(result.added?.length||0)} files${skipped?` • ${skipped} skipped`:''}${dupes?` • ${dupes} duplicates`:''}.`,'success');if(result.warnings?.length)toast(result.warnings[0],'error');closeNzbPreview(true)}catch(e){toast(e.message,'error')}finally{els.nzbImportQueueBtn.disabled=false;els.nzbImportQueueBtn.textContent=old}}
+function closeNzbPreview(skipCurrent=true){
+  const preview=state.currentNzbPreview;
+  els.nzbImportModal.classList.add('hidden');state.currentNzbPreview=null;
+  if(preview?.archiveOrigin){
+    if(preview.archiveOrigin.isConnected)preview.archiveOrigin.focus();
+    return;
+  }
+  if(skipCurrent&&state.pendingNzbFiles.length)state.pendingNzbFiles.shift();
+  setTimeout(openNextNzbPreview,0);
+}
+async function queueCurrentNzb(){
+  const preview=state.currentNzbPreview;
+  if(!preview||els.nzbImportQueueBtn.disabled)return;
+  if(preview.archiveOrigin&&(preview.archiveSession!==activeBrowseSession||preview.archiveProvider!==state.providerId)){
+    toast('Return to the archive and compare the NZB again.','error');
+    return;
+  }
+  const selected=[...els.nzbImportFiles.querySelectorAll('input[type="checkbox"]:checked')].map(box=>Number(box.dataset.index));
+  if(!selected.length)return;
+  const done=beginButtonActivity(els.nzbImportQueueBtn,'Queueing…');
+  try{
+    const selection={selected,collection_name:els.nzbCollectionName.value.trim()||preview.name};
+    const result=preview.archiveReview
+      ?await api('/api/articles/archive-recovery/queue',{...selection,review:preview.archiveReview.token},{timeoutMs:120000})
+      :await api('/api/nzb/import-selection',{...selection,provider_id:preview.archiveProvider||state.providerId,token:preview.token});
+    const skipped=Number(result.skipped_count??result.skipped?.length??0);
+    const duplicates=Number(result.duplicate_count??result.duplicates?.length??0);
+    const added=Number(result.added?.length||0);
+    if(preview.archiveReview&&(result.already_queued||(!added&&duplicates))){
+      toast('This recovery is already in Downloads.','success');
+    }else if(result.pending_engine_handoff){
+      toast('Recovery added to Downloads. Waiting for SABnzbd.','success');
+    }else{
+      toast(`NZB queued: ${added} files${skipped?` • ${skipped} skipped`:''}${duplicates?` • ${duplicates} duplicates`:''}.`,'success');
+    }
+    if(result.warnings?.length)toast(result.warnings[0],'error');
+    else if(result.warning_count)toast('Review the download for warnings.','error');
+    if(state.currentNzbPreview===preview){
+      if(!preview.archiveOrigin)setMainView('downloads');
+      done();
+      closeNzbPreview(true);
+    }
+    void loadDownloads();
+  }catch(error){toast(error.message,'error')}
+  finally{if(state.currentNzbPreview===preview){done();updateNzbSelectionSummary()}}
+}
 
 
 function rebuildDownloadIndexes(){
@@ -468,8 +1109,8 @@ function updateDownloadBadgesInPlace(){
     const key=node.dataset.downloadKey;node.classList.toggle('downloaded',state.downloadedIndex.has(key));node.classList.toggle('queued',state.queuedIndex.has(key));
     const stage=node.querySelector('.thumb-stage');if(!stage)return;
     stage.querySelectorAll('.downloaded-badge,.queued-badge').forEach(x=>x.remove());
-    if(state.downloadedIndex.has(key))stage.insertAdjacentHTML('beforeend','<span class="downloaded-badge">✓ DOWNLOADED</span>');
-    else if(state.queuedIndex.has(key))stage.insertAdjacentHTML('beforeend','<span class="queued-badge">⇣ QUEUED</span>');
+    if(state.downloadedIndex.has(key))stage.insertAdjacentHTML('beforeend','<span class="downloaded-badge">Downloaded</span>');
+    else if(state.queuedIndex.has(key))stage.insertAdjacentHTML('beforeend','<span class="queued-badge">Queued</span>');
   });
 }
 
@@ -484,10 +1125,15 @@ function showWelcomeStep(step){
 }
 function closeWelcome(){const m=$('welcomeModal');if(m)m.classList.add('hidden')}
 async function loadProviders(){
+  const previewsWerePaused=photoGalleryNeedsProviderPassword();
   const data=await api('/api/providers'); state.providers=data.providers; renderProviderSelect(); renderProviderList();
   const browseProviders=state.providers.filter(p=>p.enabled!==false&&p.use_browsing!==false);
-  if(!state.providerId || !browseProviders.some(p=>p.id===state.providerId)){ const remembered=localStorage.getItem('providerId');state.providerId=browseProviders.some(p=>p.id===remembered)?remembered:(browseProviders[0]?.id||''); }
+  if(!state.providerId || !browseProviders.some(p=>p.id===state.providerId)){ const remembered=state.settingsData?.last_browse_provider||readBrowserPreference('providerId');state.providerId=browseProviders.some(p=>p.id===remembered)?remembered:(browseProviders[0]?.id||''); }
   els.providerSelect.value=state.providerId; updateProviderState();
+  if(previewsWerePaused&&!photoGalleryNeedsProviderPassword()&&state.searchMode){
+    renderArticles({reason:'provider-password-restored'});
+    renderSearchModeSummary();
+  }
   if(!state.providers.length&&els.providerModal.classList.contains('hidden')){ showWelcomeStep('intro'); }
 }
 function renderProviderSelect(){ const items=state.providers.filter(p=>p.enabled!==false&&p.use_browsing!==false);els.providerSelect.innerHTML=items.length?items.map(p=>`<option value="${p.id}">${escapeHtml(p.name)}${p.role&&p.role!=='primary'?` (${escapeHtml(p.role)})`:''}</option>`).join(''):'<option value="">No browsing provider</option>'; }
@@ -533,25 +1179,270 @@ function recalculatePreviewConcurrency(){
   pumpThumbQueue();
 }
 function updateProviderState(){
-  const p=state.providers.find(p=>p.id===state.providerId); els.providerDot.classList.toggle('online',!!p); els.groupHint.textContent=p?'Search or refresh to load newsgroups.':(state.providers.length?'Enable “Browsing & headers” on a provider to browse newsgroups.':'Add a provider to start browsing.');
-  if(p){localStorage.setItem('providerId',p.id);recalculatePreviewConcurrency();}
+  const p=state.providers.find(p=>p.id===state.providerId);
+  els.groupHint.textContent=p?'Search or refresh to load newsgroups.':(state.providers.length?'Enable “Browsing & headers” on a provider to browse newsgroups.':'Add a provider to start browsing.');
+  renderProviderConnectionStatus();
+  if(p){try{localStorage.setItem('providerId',p.id)}catch(_error){}recalculatePreviewConcurrency()}
 }
+const providerConnectionStatus=new Map();
+function effectivePreviewProvider(originId=state.providerId){
+  const selected=state.providers.find(provider=>provider.id===originId);
+  if(!selected)return null;
+  if(selected.enabled!==false&&selected.use_previews!==false)return selected;
+  const roleOrder={primary:0,backup:1,recovery:2};
+  const candidates=state.providers
+    .filter(p=>p.id!==originId&&p.enabled!==false&&p.use_previews!==false)
+    .sort((a,b)=>(roleOrder[a.role||'primary']??99)-(roleOrder[b.role||'primary']??99)||(Number(a.priority||10)-Number(b.priority||10)));
+  return candidates[0]||null;
+}
+function recordProviderHealth(providerId,ok,error=null){
+  if(!providerId)return;
+  if(ok){
+    providerConnectionStatus.set(providerId,{kind:'connected',at:Date.now()});
+    if(state.providerId===providerId)renderProviderConnectionStatus();
+    return;
+  }
+  const code=String(error?.code||'');
+  if(code==='browse-cancelled'||code==='browse_cancelled'||code==='article_missing'||code==='group_unavailable')return;
+  const credentials=code==='authentication';
+  providerConnectionStatus.set(providerId,{kind:'error',text:credentials?'Sign in again':(error?.message||'Connection issue')});
+  if(state.providerId===providerId||effectivePreviewProvider()?.id===providerId)renderProviderConnectionStatus();
+}
+function renderProviderConnectionStatus(){
+  const selected=state.providers.find(provider=>provider.id===state.providerId);
+  const previewProvider=effectivePreviewProvider();
+  const distinctPreview=previewProvider&&selected&&previewProvider.id!==selected.id?previewProvider:null;
+  const record=selected&&providerConnectionStatus.get(selected.id);
+  const connected=record?.kind==='connected'&&Date.now()-record.at<60000;
+  const stale=record?.kind==='connected'&&!connected;
+  els.providerDot.classList.toggle('online',connected);
+  const button=$('reconnectProviderBtn'),previewBtn=$('reconnectPreviewProviderBtn'),status=$('providerConnectionStatus');
+  if(button){button.disabled=!selected||record?.kind==='waiting';button.textContent=record?.kind==='waiting'?'Reconnecting…':'Reconnect';button.title=`${button.textContent} to ${selected?.name||'provider'}`;button.classList.toggle('hidden',!selected);button.classList.toggle('is-busy',record?.kind==='waiting')}
+  if(previewBtn){
+    const previewRecord=distinctPreview&&providerConnectionStatus.get(distinctPreview.id);
+    previewBtn.classList.toggle('hidden',!distinctPreview);
+    if(distinctPreview){
+      const label=distinctPreview.name||distinctPreview.host||'Preview';
+      previewBtn.disabled=previewRecord?.kind==='waiting';
+      previewBtn.textContent=previewRecord?.kind==='waiting'?`Reconnecting ${label}…`:`Previews: ${label}`;
+      previewBtn.title=`Reconnect effective preview provider (${label})`;
+    }
+  }
+  if(status){
+    const previewErr=distinctPreview&&providerConnectionStatus.get(distinctPreview.id)?.kind==='error'?providerConnectionStatus.get(distinctPreview.id).text:'';
+    status.className=connected?'connected':(record?.kind==='error'||previewErr)?'error':stale?'stale':'';
+    status.textContent=record?.kind==='error'?(record.text||'Connection error'):previewErr?`Previews: ${previewErr}`:connected?'Connected':stale?'Previously connected':(distinctPreview?`Previews: ${distinctPreview.name||distinctPreview.host}`:record?.text||'');
+    status.title=status.textContent;
+  }
+}
+async function reconnectProvider(targetId=state.providerId,{purpose='browsing'}={}){
+  const provider=targetId,group=state.selectedGroup,tab=state.activeBrowserTabId;
+  if(!provider||providerConnectionStatus.get(provider)?.kind==='waiting')return;
+  providerConnectionStatus.set(provider,{kind:'waiting',text:''});renderProviderConnectionStatus();
+  const isBrowsingTarget=provider===state.providerId&&purpose!=='previews';
+  if(isBrowsingTarget&&group)stopBrowse({render:false});
+  try{
+    await api('/api/providers/reconnect',{provider_id:provider,group,purpose},{timeoutMs:12000});
+    providerConnectionStatus.set(provider,{kind:'connected',at:Date.now()});
+    const effectivePreview=effectivePreviewProvider();
+    if(isBrowsingTarget&&effectivePreview&&effectivePreview.id===provider)providerConnectionStatus.set(effectivePreview.id,{kind:'connected',at:Date.now()});
+    setTimeout(()=>{if(state.providerId===provider||effectivePreviewProvider()?.id===provider)renderProviderConnectionStatus()},60000);
+    if(isBrowsingTarget&&state.providerId===provider&&state.selectedGroup===group&&state.activeBrowserTabId===tab&&group&&!state.searchMode){
+      await loadArticles({refresh:true,retainResults:true});
+    }else if((purpose==='previews'||effectivePreview?.id===provider)&&state.selectedGroup){
+      scheduleThumbnailDemandScan();
+    }
+  }catch(error){
+    const credentials=error.code==='authentication';
+    providerConnectionStatus.set(provider,{kind:'error',text:credentials?'Sign in again':error.message});
+    if(state.providerId===provider||effectivePreviewProvider()?.id===provider){
+      toast(error.message,'error');
+      if(credentials){state.verifyProviderCredentialsOnSave=provider;openProviderModal();editProvider(provider);$('providerPassword')?.focus()}
+    }
+  }finally{renderProviderConnectionStatus()}
+}
+function reconnectBrowsingProvider(){return reconnectProvider(state.providerId,{purpose:'browsing'})}
+$('reconnectProviderBtn')?.addEventListener('click',reconnectBrowsingProvider);
+$('reconnectPreviewProviderBtn')?.addEventListener('click',()=>{
+  const previewProvider=effectivePreviewProvider();
+  if(previewProvider)void reconnectProvider(previewProvider.id,{purpose:'previews'});
+});
 function renderProviderList(){
   els.providerList.innerHTML=state.providers.map(p=>`<button class="provider-list-item ${p.id===$('providerId').value?'active':''}" data-provider-id="${p.id}"><b>${escapeHtml(p.name)} <em class="provider-role ${escapeHtml(p.role||'primary')}">${escapeHtml((p.role||'primary').toUpperCase())}</em></b><span>P${Number(p.priority||10)} • ${escapeHtml(p.host)}:${p.port} • ${p.ssl?'SSL':'Plain'} • ${p.use_recovery!==false?'Recovery on':'Recovery off'}</span></button>`).join('');
   els.providerList.querySelectorAll('[data-provider-id]').forEach(b=>b.onclick=()=>editProvider(b.dataset.providerId));
 }
 function openProviderModal(){ els.providerModal.classList.remove('hidden'); loadProviders().catch(e=>toast(`Could not refresh providers: ${e.message}`,'error')); }
-function closeProviderModal(){ els.providerModal.classList.add('hidden'); }
+function closeProviderModal(){ state.verifyProviderCredentialsOnSave=''; els.providerModal.classList.add('hidden'); }
 function newProvider(){
   $('providerId').value='';$('providerName').value='';$('providerHost').value='';$('providerPort').value='563';$('providerSsl').checked=true;$('providerUsername').value='';$('providerPassword').value='';$('providerConnections').value='20';$('providerPipelineDepth').value='0';$('providerRole').value='primary';$('providerPriority').value='10';$('providerUseBrowsing').checked=true;$('providerUsePreviews').checked=true;$('providerUseDownloads').checked=true;$('providerUseRecovery').checked=true;$('deleteProviderBtn').classList.add('hidden');els.providerTestResult.classList.add('hidden');renderProviderList();
 }
+function newEasynewsRecoveryProvider(){
+  const existing=state.providers.find(provider=>String(provider.host).toLowerCase()==='news.easynews.com');
+  if(existing){editProvider(existing.id);$('providerUsername')?.focus();return}
+  newProvider();
+  $('providerName').value='Easynews';$('providerHost').value='news.easynews.com';
+  $('providerRole').value='recovery';$('providerConnections').value='2';
+  $('providerUseBrowsing').checked=false;$('providerUsePreviews').checked=false;
+  $('providerUseDownloads').checked=false;$('providerUseRecovery').checked=true;
+  $('providerUsername').focus();
+}
+$('easynewsProviderBtn')?.addEventListener('click',newEasynewsRecoveryProvider);
 function editProvider(id){ const p=state.providers.find(x=>x.id===id);if(!p)return;$('providerId').value=p.id;$('providerName').value=p.name;$('providerHost').value=p.host;$('providerPort').value=p.port;$('providerSsl').checked=p.ssl;$('providerUsername').value=p.username;$('providerPassword').value='';$('providerConnections').value=p.connections;$('providerPipelineDepth').value=String(p.pipeline_depth||0);$('providerRole').value=p.role||'primary';$('providerPriority').value=String(p.priority||10);$('providerUseBrowsing').checked=p.use_browsing!==false;$('providerUsePreviews').checked=p.use_previews!==false;$('providerUseDownloads').checked=p.use_downloads!==false;$('providerUseRecovery').checked=p.use_recovery!==false;$('deleteProviderBtn').classList.remove('hidden');els.providerTestResult.classList.add('hidden');renderProviderList(); }
 function providerFormData(){ return {id:$('providerId').value||undefined,name:$('providerName').value,host:$('providerHost').value,port:Number($('providerPort').value),ssl:$('providerSsl').checked,username:$('providerUsername').value,password:$('providerPassword').value||undefined,connections:Number($('providerConnections').value||20),pipeline_depth:Number($('providerPipelineDepth').value||0),role:$('providerRole').value,priority:Number($('providerPriority').value||10),use_browsing:$('providerUseBrowsing').checked,use_previews:$('providerUsePreviews').checked,use_downloads:$('providerUseDownloads').checked,use_recovery:$('providerUseRecovery').checked}; }
 
-function normalizedPoster(v){return String(v||'').trim().toLocaleLowerCase()}
+function browseEditKey(a){
+  return JSON.stringify([state.providerId,articleGroup(a),articleKey(a)]);
+}
+let browseEditWrites=Promise.resolve();
+function refreshBrowseEdits(changes){
+  const revision=groupSettingsRevision;
+  browseEditWrites=browseEditWrites.then(async()=>{
+    let saved=0;
+    try{
+      for(let i=0;i<changes.length;i+=500){
+        const batch=changes.slice(i,i+500);
+        const result=await api('/api/settings/save',{...(revision?{settings_revision:revision}:{}),browse_edit_patch:batch});
+        const stored=new Map(result.browse_edits||[]);
+        if(!batch.every(([key,value])=>stored.get(key)===value))throw Error('The running backend did not confirm the changes. Reopen NewzDeck and retry.');
+        for(const [key,value] of batch)browseEdits.set(key,value);
+        saved+=batch.length;
+      }
+    }catch(error){
+      toast(`Saved ${saved} of ${changes.length} Browse changes. ${error.message}`,'error');
+    }
+    if(!saved)return;
+    for(const [id,a] of state.selectedItems){
+      if(browseEdits.get(browseEditKey(a))==='')state.selectedItems.delete(id);
+    }
+    const focused=state.articles.find(a=>articleKey(a)===state.selectedArticleKey);
+    if(focused&&browseEdits.get(browseEditKey(focused))===''){state.selectedArticleKey='';resetPreview()}
+    state.articleProjection=null;
+    loadedMediaSetEvidence=null;
+    resetMediaSetIndex();
+    state.activeMediaSetKey='';
+    renderArticles();
+    saveUiSettings();
+  });
+  return browseEditWrites;
+}
+function browseTargets(a){
+  const key=articleKey(a);
+  return state.selectedItems.has(key)?[a,...[...state.selectedItems.values()].filter(item=>articleKey(item)!==key)]:[a];
+}
+async function deleteBrowsePosts(posts){
+  if(!posts.length||!await confirmAction({title:`Remove ${posts.length} post${posts.length===1?'':'s'} from Browse?`,message:'This only hides them on this device. Downloaded files are kept.',confirmLabel:'Remove',cancelLabel:'Keep',danger:true}))return;
+  const changes=posts.map(a=>[browseEditKey(a),'']);
+  refreshBrowseEdits(changes);
+}
+function postTooltip(a){
+  const meta=a.media_meta||a.media||{},unknown='Unknown';
+  return [['Filename',a.media?.filename||a.raw_yenc_name],['Subject',a.subject],['Posting date',a.date],
+    ['Poster',a.from],['Group',articleGroup(a)],['Size',a.bytes!=null?formatBytes(a.bytes):null],
+    ['Resolution',meta.width&&meta.height?`${meta.width} × ${meta.height}`:null]]
+    .map(([label,value])=>`${label}: ${value||unknown}`).join('\n');
+}
+function photoPattern(a,field){
+  const raw=field==='subject'?a.subject:(a.media?.filename||'').replace(/\.[^.]+$/,'');
+  const detected=field==='subject'?mediaSetSubjectSequence(raw)?.base:mediaSetSequenceBase({media:a.media})?.base;
+  return String(detected||String(raw||'').split(/\byEnc\b/i)[0].replace(/[\s._#-]*\d+\s*$/,'')).trim();
+}
+function openPhotoGrouping(anchor,selection){
+  const openedIn=seenKey(state.selectedGroup);
+  const dialog=$('photoGroupDialog'),scope=$('photoGroupScope'),field=$('photoGroupField'),prefix=$('photoGroupPrefix');
+  const sender=$('photoGroupSender'),gap=$('photoGroupGap'),apply=$('photoGroupApply');
+  const photos=state.articles.filter(a=>a.media?.kind==='image'&&articleGroup(a)===articleGroup(anchor)&&
+    (!browseEdits.size||browseEdits.get(browseEditKey(a))!=='')&&!isPosterBlocked(a));
+  const patterns=new Map(photos.map(a=>[a,{filename:photoPattern(a,'filename'),subject:photoPattern(a,'subject')}]));
+  const selectedIds=new Set(selection.map(articleKey));
+  const selected=photos.filter(a=>selectedIds.has(articleKey(a)));
+  function suggestedFieldScore(key){
+    const pattern=mediaSetNormalizeBase(photoPattern(anchor,key));
+    return pattern?photos.filter(a=>mediaSetNormalizeBase(patterns.get(a)[key])===pattern).length:0;
+  }
+  const filenameScore=suggestedFieldScore('filename'),subjectScore=suggestedFieldScore('subject');
+  field.value=subjectScore>=2&&(filenameScore<2||subjectScore<filenameScore)?'subject':'filename';
+  prefix.value=photoPattern(anchor,field.value);
+  scope.value=selected.length>1?'selected':'matches';
+  sender.checked=!!anchor.from&&scope.value!=='selected';
+  const pattern=mediaSetNormalizeBase(prefix.value);
+  const times=photos.filter(a=>mediaSetNormalizeBase(patterns.get(a)[field.value])===pattern&&
+    mediaSetPosterKey(a.from)===mediaSetPosterKey(anchor.from)).map(a=>Date.parse(a.date)).filter(Number.isFinite).sort((a,b)=>a-b);
+  const gaps=times.slice(1).map((t,i)=>t-times[i]).filter(n=>n>0).sort((a,b)=>a-b);
+  const typical=gaps[Math.floor((gaps.length-1)/2)];
+  gap.value=scope.value==='matches'&&gaps.length>=2&&gaps.at(-1)>typical*4?String(Math.max(1,Math.ceil(typical*3/60000))):'';
+  function preview(){
+    const explicit=scope.value==='selected',all=scope.value==='all',needle=mediaSetNormalizeBase(prefix.value);
+    prefix.disabled=all;
+    const buckets=new Map();
+    for(const a of explicit?selected:photos){
+      const raw=field.value==='subject'?a.subject:a.media?.filename;
+      if(!explicit&&!all&&(!needle||!mediaSetNormalizeBase(raw).startsWith(needle)&&mediaSetNormalizeBase(patterns.get(a)[field.value])!==needle))continue;
+      const name=all?patterns.get(a)[field.value]:prefix.value.trim()||'Selected photos';
+      if(!name)continue;
+      const key=JSON.stringify([mediaSetNormalizeBase(name),sender.checked?mediaSetPosterKey(a.from):'']);
+      if(!buckets.has(key))buckets.set(key,{name,items:[]});
+      buckets.get(key).items.push(a);
+    }
+    const groups=[],limit=Number(gap.value)*60000;
+    for(const {name,items} of buckets.values()){
+      let batch=[],last;
+      const finish=()=>{if(batch.length>1)groups.push({name,items:batch});batch=[]};
+      if(limit)items.sort((a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0));
+      for(const item of items){
+        const ts=Date.parse(item.date);
+        if(limit&&(!Number.isFinite(ts)||ts-last>limit)){finish();if(!Number.isFinite(ts))continue}
+        batch.push(item);last=ts;
+      }
+      finish();
+    }
+    $('photoGroupCount').textContent=`${groups.reduce((sum,g)=>sum+g.items.length,0)} photos in ${groups.length} groups`;
+    apply.disabled=!groups.length||!gap.validity.valid;
+    return groups;
+  }
+  field.onchange=()=>{prefix.value=photoPattern(anchor,field.value);preview()};
+  const form=$('photoGroupForm');
+  form.oninput=preview;
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(seenKey(state.selectedGroup)!==openedIn){dialog.close();toast('The active newsgroup changed. Reopen Group photos.');return}
+    const changes=[];
+    for(const group of preview()){
+      const id=JSON.stringify(['photos',crypto.randomUUID(),group.name]);
+      for(const a of group.items)changes.push([browseEditKey(a),id]);
+    }
+    state.groupRelatedMedia=true;
+    if(isAllPostsMode())els.contentFilter.value='images';
+    dialog.close();refreshBrowseEdits(changes);
+  };
+  $('photoGroupCancel').onclick=()=>dialog.close();
+  preview();dialog.showModal();
+}
+function browseMenuItems(posts){
+  const first=posts.find(a=>a.media?.kind==='image');
+  return [...(first?[{label:'Group photos…',icon:'images',action:()=>openPhotoGrouping(first,posts)}]:[]),
+    {label:posts.length>1?`Delete ${posts.length} posts from Browse…`:'Delete from Browse…',icon:'trash',danger:true,action:()=>deleteBrowsePosts(posts)}];
+}
+// Right-click menu for one post: open, mark, find, copy, then remove.
+function articleMenuItems(a,open){
+  const seen=isArticleSeen(a),edits=browseMenuItems(browseTargets(a));
+  return [open,{label:'Add to download queue',icon:'download',disabled:!isSelectableMedia(a),action:()=>downloadItems([a])},
+    {label:'Select item',icon:'check-square',action:()=>{state.selectedArticleKey=articleKey(a);updateActiveArticleDomInPlace()}},
+    {label:seen?'Mark post unseen':'Mark post seen',icon:seen?'eye-off':'eye',action:()=>setArticlesSeen([a],!seen,{toastResult:true})},
+    {separator:true},
+    {label:'Filter to this poster',icon:'filter',action:()=>{state.articleSearchTerm=`from:${a.from}`;els.articleSearch.value=state.articleSearchTerm;renderArticles()}},
+    ...edits.filter(item=>!item.danger),
+    {separator:true},
+    {label:'Copy filename',icon:'copy',action:()=>copyText(a.media?.filename||a.subject)},
+    {label:'Copy subject',icon:'copy',action:()=>copyText(a.subject||'')},
+    {label:'Copy Message-ID',icon:'copy',action:()=>copyText(a.message_id||'')},
+    {separator:true},
+    {label:isPosterBlocked(a)?'Unblock sender':'Block sender',icon:'block',action:()=>mutePoster(a.from)},
+    ...edits.filter(item=>item.danger)];
+}
+function normalizedPoster(v){return mediaSetPosterKey(v)}
 function isPosterBlocked(a){return state.blockedPosters.has(normalizedPoster(a?.from))}
-function updateMutedPostersButton(){if(!els.mutedPostersBtn)return;const n=state.blockedPosters.size;els.mutedPostersBtn.textContent=`⊘ Muted ${n}`;els.mutedPostersBtn.classList.toggle('active',state.showBlockedPosters);els.mutedPostersBtn.disabled=n===0;els.mutedPostersBtn.title=n?`${n} muted poster${n===1?'':'s'} • ${state.showBlockedPosters?'currently visible':'currently hidden'} • click to ${state.showBlockedPosters?'hide':'show'}`:'No muted posters';}
-function mutePoster(poster,force=null){const raw=String(poster||'').trim();if(!raw)return;const key=normalizedPoster(raw),add=force==null?!state.blockedPosters.has(key):!!force;if(add)state.blockedPosters.add(key);else state.blockedPosters.delete(key);updateMutedPostersButton();saveUiSettings();renderArticles();toast(add?`Muted poster: ${raw}`:`Unmuted poster: ${raw}`,'success')}
+function updateMutedPostersButton(){if(!els.mutedPostersBtn)return;const n=state.blockedPosters.size;els.mutedPostersBtn.textContent=`Muted ${n}`;els.mutedPostersBtn.classList.toggle('active',state.showBlockedPosters);els.mutedPostersBtn.disabled=n===0;els.mutedPostersBtn.title=n?`${n} muted poster${n===1?'':'s'} • ${state.showBlockedPosters?'currently visible':'currently hidden'} • click to ${state.showBlockedPosters?'hide':'show'}`:'No muted posters';}
+function mutePoster(poster,force=null){const raw=String(poster||'').trim();if(!raw)return;const key=normalizedPoster(raw),add=force==null?!state.blockedPosters.has(key):!!force;if(add){state.blockedPosters.add(key);state.showBlockedPosters=false;for(const [id,a] of state.selectedItems)if(isPosterBlocked(a))state.selectedItems.delete(id);if(isPosterBlocked(state.articles.find(a=>articleKey(a)===state.selectedArticleKey))){state.selectedArticleKey='';resetPreview()}}else state.blockedPosters.delete(key);state.articleProjection=null;resetMediaSetIndex();updateMutedPostersButton();saveUiSettings();renderArticles();toast(add?`Muted poster: ${raw}`:`Unmuted poster: ${raw}`,'success')}
 function seenKey(group,provider=state.providerId){return `${provider||''}::${group||''}`}
 function readStateFor(group=state.selectedGroup,provider=state.providerId){const key=seenKey(group,provider);let rec=state.groupReadStates[key];if(!rec||typeof rec!=='object')rec={seen_through:0,seen_articles:[],unseen_articles:[],acknowledged_high:Number(state.groupSeenHigh[key]||0),updated_ts:Date.now()};rec.seen_through=Math.max(0,Number(rec.seen_through||0));rec.acknowledged_high=Math.max(0,Number(rec.acknowledged_high||state.groupSeenHigh[key]||0));if(!Array.isArray(rec.seen_articles))rec.seen_articles=[];if(!Array.isArray(rec.unseen_articles))rec.unseen_articles=[];state.groupReadStates[key]=rec;return rec}
 function beginGroupVisit(group){const key=seenKey(group);const rec=readStateFor(group);state.groupVisitBaseline[key]=Number(rec.acknowledged_high||0);state.currentReadStateKey=key;state.currentSeenArticles=new Set(rec.seen_articles.map(Number).filter(Number.isFinite));state.currentUnseenArticles=new Set(rec.unseen_articles.map(Number).filter(Number.isFinite));state.articleStatusFilter='all';if(els.articleStatusFilter)els.articleStatusFilter.value='all'}
@@ -565,7 +1456,7 @@ function articleNumber(a){return Math.max(0,Number(a?.article||0))}
 function isArticleSeen(a){const n=articleNumber(a),rec=readStateFor();if(!n)return false;if(state.currentUnseenArticles.has(n))return false;return n<=Number(rec.seen_through||0)||state.currentSeenArticles.has(n)}
 function isArticleNew(a){const n=articleNumber(a),baseline=Number(state.groupVisitBaseline[seenKey(state.selectedGroup)]||0);return !!(n&&baseline>0&&n>baseline)}
 function articleStatusClass(a){return `${isArticleSeen(a)?'seen':'unseen'}${isArticleNew(a)?' is-new':''}`}
-function articleStatusBadge(a){return isArticleNew(a)?'<span class="article-status-badge new">NEW</span>':(!isArticleSeen(a)?'<span class="article-status-badge unseen">UNSEEN</span>':'')}
+function articleStatusBadge(a){return isArticleNew(a)?'<span class="article-status-badge new">NEW</span>':(!isArticleSeen(a)?'<span class="article-status-badge unseen" role="img" aria-label="Unseen" title="Unseen"></span>':'')}
 function updateArticleStatusDomInPlace(a){const index=loadedArticlePosition(articleKey(a));if(index<0)return;els.articlesList.querySelectorAll(`[data-index="${index}"]`).forEach(node=>{node.classList.toggle('seen',isArticleSeen(a));node.classList.toggle('unseen',!isArticleSeen(a));node.classList.toggle('is-new',isArticleNew(a));node.querySelectorAll('.article-status-badge').forEach(x=>x.remove());const stage=node.querySelector('.thumb-stage');if(stage){stage.insertAdjacentHTML('beforeend',articleStatusBadge(a))}else{const top=node.querySelector('.article-top');if(top)top.insertAdjacentHTML('beforeend',articleStatusBadge(a))}})}
 function syncCurrentReadState(){const rec=readStateFor();rec.seen_articles=[...state.currentSeenArticles].filter(n=>n>Number(rec.seen_through||0)).sort((a,b)=>a-b).slice(-1500);rec.unseen_articles=[...state.currentUnseenArticles].filter(n=>n<=Number(rec.seen_through||0)).sort((a,b)=>a-b).slice(-750);rec.updated_ts=Date.now()}
 function setArticlesSeen(items,seen=true,{toastResult=false}={}){if(!state.selectedGroup)return;const rec=readStateFor(),changedItems=[];for(const a of items||[]){const n=articleNumber(a);if(!n)continue;const before=isArticleSeen(a);if(seen){state.currentUnseenArticles.delete(n);if(n>Number(rec.seen_through||0))state.currentSeenArticles.add(n)}else{state.currentSeenArticles.delete(n);if(n<=Number(rec.seen_through||0))state.currentUnseenArticles.add(n)}if(before!==seen)changedItems.push(a)}if(!changedItems.length)return;articleSummaryStats=null;syncCurrentReadState();saveUiSettings();const status=state.articleStatusFilter||'all';if(status==='seen'||status==='unseen')renderArticles({preserveScroll:true});else{for(const a of changedItems)updateArticleStatusDomInPlace(a);updateNewContentBoundaryDom();renderArticleSummary();updateSelectionBar()}renderGroups();if(toastResult)toast(`${changedItems.length} post${changedItems.length===1?'':'s'} marked ${seen?'seen':'unseen'}.`,'success')}
@@ -579,11 +1470,206 @@ function mergeTrackedGroupStatus(groups=[]){for(const g of groups){if(!g?.name)c
 async function refreshTrackedGroupStatus({quiet=true}={}){if(!state.providerId||activeDownloadTraffic())return;const names=[...new Set([...state.favorites,...currentProviderRecentNames(),...(state.selectedGroup?[state.selectedGroup]:[])])].filter(Boolean).slice(0,50);if(!names.length)return;try{const data=await api('/api/groups/status',{provider_id:state.providerId,groups:names});mergeTrackedGroupStatus(data.groups||[])}catch(e){if(!quiet)toast(e.message,'error')}}
 function startTrackedGroupRefresh(){if(state.groupStatusRefreshTimer)clearInterval(state.groupStatusRefreshTimer);state.groupStatusRefreshTimer=setInterval(()=>refreshTrackedGroupStatus({quiet:true}),180000);setTimeout(()=>refreshTrackedGroupStatus({quiet:true}),3500)}
 function newBrowserTab(group,provider=state.providerId){return{id:`tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,7)}`,provider_id:provider,group,title:group}}
-function ensureBrowserTab(group,{newTab=false,tabId=''}={}){if(!group)return null;let tab=tabId?state.browserTabs.find(t=>t.id===tabId):null;if(!tab&&!newTab)tab=state.browserTabs.find(t=>t.provider_id===state.providerId&&t.group===group);if(!tab){tab=newBrowserTab(group);state.browserTabs.push(tab);if(state.browserTabs.length>12)state.browserTabs.splice(0,state.browserTabs.length-12)}state.activeBrowserTabId=tab.id;renderBrowserTabs();saveUiSettings();return tab}
-function renderBrowserTabs(){if(!els.browserTabs)return;const tabs=state.browserTabs.filter(t=>t&&t.group);const add='<button id="newTabHint" class="browser-tab-new" type="button" title="Duplicate current group in a new tab">＋</button>';els.browserTabs.innerHTML=tabs.map(t=>`<div class="browser-tab ${t.id===state.activeBrowserTabId?'active':''}" data-tab-id="${escapeHtml(t.id)}" role="tab" aria-selected="${t.id===state.activeBrowserTabId?'true':'false'}"><button class="browser-tab-main" type="button" title="${escapeHtml(t.group)}"><span class="browser-tab-dot"></span><span>${escapeHtml(t.title||t.group)}</span></button><button class="browser-tab-close" type="button" title="Close tab">×</button></div>`).join('')+add;els.browserTabs.querySelectorAll('.browser-tab').forEach(node=>{node.querySelector('.browser-tab-main').onclick=()=>activateBrowserTab(node.dataset.tabId);node.querySelector('.browser-tab-close').onclick=e=>{e.stopPropagation();closeBrowserTab(node.dataset.tabId)}});$('newTabHint')?.addEventListener('click',()=>{if(state.selectedGroup)openGroupInNewTab(state.selectedGroup)})}
-async function activateBrowserTab(id){const tab=state.browserTabs.find(t=>t.id===id);if(!tab)return;captureCurrentGroupState();state.activeBrowserTabId=id;if(tab.provider_id&&tab.provider_id!==state.providerId&&state.providers.some(p=>p.id===tab.provider_id)){state.providerId=tab.provider_id;els.providerSelect.value=tab.provider_id;updateProviderState();state.groups=[];state.groupsTotal=0;await loadGroups()}renderBrowserTabs();await selectGroup(tab.group,{tabId:id,fromTab:true})}
-async function openGroupInNewTab(group){const tab=ensureBrowserTab(group,{newTab:true});await selectGroup(group,{tabId:tab.id,fromTab:true})}
-async function closeBrowserTab(id){const i=state.browserTabs.findIndex(t=>t.id===id);if(i<0)return;const was=id===state.activeBrowserTabId;state.browserTabs.splice(i,1);if(was){const next=state.browserTabs[Math.min(i,state.browserTabs.length-1)]||null;state.activeBrowserTabId=next?.id||'';renderBrowserTabs();saveUiSettings();if(next){await activateBrowserTab(next.id);return}captureCurrentGroupState();state.selectedGroup='';state.articles=[];state.articlePaging=null;state.selectedArticleKey='';els.articleTitle.textContent='Articles';els.articleEyebrow.textContent='NO GROUP SELECTED';els.entireGroupSearchBtn.disabled=true;renderArticles();resetPreview()}renderBrowserTabs();saveUiSettings()}
+function ensureBrowserTab(group,{newTab=false,tabId=''}={}){
+  if(!group)return null;
+  let tab=tabId?state.browserTabs.find(item=>item.id===tabId):null;
+  if(!tab&&!newTab)tab=state.browserTabs.find(item=>item.provider_id===state.providerId&&item.group===group);
+  if(!tab){
+    if(state.browserTabs.length>=BROWSER_TAB_LIMIT){toast('Close a tab before opening another.');return null}
+    tab=newBrowserTab(group);state.browserTabs.push(tab);
+  }
+  state.activeBrowserTabId=tab.id;renderBrowserTabs();saveUiSettings();return tab;
+}
+let recentlyClosedTabs=[];
+function showBrowserTabMenu(x,y,trigger,id=''){
+  const index=state.browserTabs.findIndex(tab=>tab.id===id);
+  const tabs=state.browserTabs;
+  const items=index<0?[]:[
+    {label:'Close tab',icon:'close',action:()=>closeBrowserTab(id)},
+    {label:'Close other tabs',disabled:tabs.length<2,action:()=>closeBrowserTabs(tabs.filter(tab=>tab.id!==id).map(tab=>tab.id))},
+    {label:'Close tabs to the right',disabled:index===tabs.length-1,action:()=>closeBrowserTabs(tabs.slice(index+1).map(tab=>tab.id))},
+    {label:'Close all tabs',action:()=>closeBrowserTabs(tabs.map(tab=>tab.id))},
+    {separator:true},
+  ];
+  items.push({label:'Reopen closed tab',icon:'undo',disabled:!recentlyClosedTabs.length,action:()=>restoreClosedBrowserTabs(recentlyClosedTabs.at(-1),{single:true})});
+  showContextMenu(x,y,items,trigger);
+}
+const tabArticleCache=new Map();
+const TAB_ARTICLE_CACHE_LIMIT=6, TAB_ARTICLE_CACHE_MAX_ITEMS=4000, TAB_ARTICLE_CACHE_MAX_AGE_MS=5*60*1000;
+function pruneTabArticleCache(){
+  const liveIds=new Set(state.browserTabs.map(t=>t.id));
+  for(const batch of recentlyClosedTabs){for(const entry of batch.entries||[])if(entry?.tab?.id)liveIds.add(entry.tab.id)}
+  for(const id of tabArticleCache.keys())if(!liveIds.has(id))tabArticleCache.delete(id);
+  while(tabArticleCache.size>TAB_ARTICLE_CACHE_LIMIT){
+    const oldest=tabArticleCache.keys().next().value;
+    if(!oldest)break;
+    tabArticleCache.delete(oldest);
+  }
+}
+function cacheActiveTabArticles(tab){
+  if(!tab||state.searchMode||!state.articles.length||state.articles.length>TAB_ARTICLE_CACHE_MAX_ITEMS)return;
+  tabArticleCache.delete(tab.id);
+  tabArticleCache.set(tab.id,{
+    provider_id:tab.provider_id,group:tab.group,
+    direction:state.browseDirection,limit:Number(els.articleLimit?.value||300),
+    articles:[...state.articles],articlePaging:state.articlePaging?{...state.articlePaging}:null,
+    articlePage:state.articlePage,loadedPages:[...state.loadedPages],cachedAt:Date.now(),
+  });
+  pruneTabArticleCache();
+}
+function renderBrowserTabs(){
+  if(!els.browserTabs)return;
+  const tabs=state.browserTabs.filter(tab=>tab?.group);
+  const add='<button id="newTabHint" class="browser-tab-new" type="button" aria-label="New tab" title="Duplicate current group in a new tab"><i class="ui-icon plus" aria-hidden="true"></i></button>';
+  const reopen=!tabs.length&&recentlyClosedTabs.length?'<button id="reopenBrowserTab" class="browser-tab-new icon-only" data-icon="undo" title="Reopen closed tab" type="button">Reopen closed tab</button>':'';
+  els.browserTabs.innerHTML=tabs.map((tab,idx)=>{
+    const active=tab.id===state.activeBrowserTabId||(!tabs.some(t=>t.id===state.activeBrowserTabId)&&idx===0);
+    const title=escapeHtml(tab.title||tab.group);
+    return `<div class="browser-tab ${tab.id===state.activeBrowserTabId?'active':''}" data-tab-id="${escapeHtml(tab.id)}"><button class="browser-tab-main" type="button" role="tab" tabindex="${active?'0':'-1'}" aria-selected="${tab.id===state.activeBrowserTabId}" aria-haspopup="menu" title="${escapeHtml(tab.group)}"><span class="browser-tab-dot"></span><span>${title}</span></button><button class="browser-tab-close" type="button" aria-label="Close ${title}" title="Close tab"><i class="ui-icon close" aria-hidden="true"></i></button></div>`;
+  }).join('')+add+reopen;
+  const tabTriggers=[...els.browserTabs.querySelectorAll('.browser-tab-main')];
+  for(const node of els.browserTabs.querySelectorAll('.browser-tab')){
+    const id=node.dataset.tabId, trigger=node.querySelector('.browser-tab-main');
+    trigger.onclick=()=>activateBrowserTab(id);
+    node.querySelector('.browser-tab-close').onclick=()=>closeBrowserTab(id);
+    node.oncontextmenu=event=>{event.preventDefault();showBrowserTabMenu(event.clientX,event.clientY,trigger,id)};
+    trigger.onkeydown=event=>{
+      if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){
+        event.preventDefault();
+        const rect=trigger.getBoundingClientRect();showBrowserTabMenu(rect.left,rect.bottom,trigger,id);
+        return;
+      }
+      const pos=tabTriggers.indexOf(trigger);
+      if(pos<0||!tabTriggers.length)return;
+      let nextPos=-1;
+      if(event.key==='ArrowRight')nextPos=(pos+1)%tabTriggers.length;
+      else if(event.key==='ArrowLeft')nextPos=(pos-1+tabTriggers.length)%tabTriggers.length;
+      else if(event.key==='Home')nextPos=0;
+      else if(event.key==='End')nextPos=tabTriggers.length-1;
+      if(nextPos>=0){
+        event.preventDefault();
+        tabTriggers.forEach((b,i)=>{b.tabIndex=i===nextPos?0:-1});
+        tabTriggers[nextPos].focus();
+        tabTriggers[nextPos].scrollIntoView({block:'nearest',inline:'nearest'});
+      }
+    };
+  }
+  const activeMain=els.browserTabs.querySelector('.browser-tab.active .browser-tab-main');
+  activeMain?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+  $('newTabHint')?.addEventListener('click',()=>{if(state.selectedGroup)openGroupInNewTab(state.selectedGroup)});
+  const reopenButton=$('reopenBrowserTab');
+  if(reopenButton)reopenButton.onclick=()=>restoreClosedBrowserTabs(recentlyClosedTabs.at(-1),{single:true});
+}
+async function activateBrowserTab(id){
+  const tab=state.browserTabs.find(t=>t.id===id);
+  if(!tab)return;
+  captureBrowserTabView();
+  if(tab.provider_id!==state.providerId){
+    if(!state.providers.some(p=>p.id===tab.provider_id)){
+      const notice=document.createElement('div');notice.className='toast error';notice.setAttribute('role','status');
+      notice.append('This tab’s provider is unavailable. ');
+      const btn=document.createElement('button');btn.type='button';btn.textContent='Manage providers';
+      btn.onclick=()=>{notice.remove();openProviderModal()};
+      notice.append(btn);$('toastStack')?.append(notice);
+      setTimeout(()=>{if(!notice.contains(document.activeElement))notice.remove()},8000);
+      return;
+    }
+    if(state.selectedGroup)endGroupVisit(state.selectedGroup,state.providerId);
+    if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status))api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});
+    state.selectedGroup='';
+    state.providerId=tab.provider_id;
+    els.providerSelect.value=tab.provider_id;
+    updateProviderState();
+    state.groups=[];state.groupsTotal=0;state.trackedGroupStatus={};
+    startTrackedGroupRefresh();
+    loadGroups();
+  }
+  await selectGroup(tab.group,{tabId:id,fromTab:true});
+}
+async function openGroupInNewTab(group){captureBrowserTabView();const tab=ensureBrowserTab(group,{newTab:true});if(tab)await selectGroup(group,{tabId:tab.id,fromTab:true})}
+function focusBrowserTab(){
+  const active=[...els.browserTabs.querySelectorAll('.browser-tab')].find(node=>node.dataset.tabId===state.activeBrowserTabId);
+  (active?.querySelector('.browser-tab-main')||$('reopenBrowserTab')||$('newTabHint'))?.focus();
+}
+function closeBrowserTab(id){return closeBrowserTabs([id])}
+async function closeBrowserTabs(ids){
+  const closing=new Set(ids),active=state.activeBrowserTabId;
+  const entries=state.browserTabs.flatMap((tab,index)=>closing.has(tab.id)?[{tab,index}]:[]);
+  if(!entries.length)return;
+  const activeIndex=state.browserTabs.findIndex(tab=>tab.id===active);
+  captureBrowserTabView(active);
+  const batch={entries,active,order:new Map(state.browserTabs.map((tab,index)=>[tab.id,index]))};
+  recentlyClosedTabs=[...recentlyClosedTabs.slice(-11),batch];
+  pruneTabArticleCache();
+  const survivors=state.browserTabs.filter(tab=>!closing.has(tab.id));
+  const left=state.browserTabs.slice(0,activeIndex).filter(tab=>!closing.has(tab.id)).length;
+  const next=closing.has(active)?survivors[Math.min(left,survivors.length-1)]:survivors.find(tab=>tab.id===active);
+  state.browserTabs=survivors;
+  state.activeBrowserTabId=next?.id||'';
+  if(closing.has(active)){
+    endGroupVisit(state.selectedGroup,state.providerId);
+    stopBrowse({render:false});
+    if(state.groupSearchJob)api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});
+    clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null;
+    closeMediaViewer();
+    state.selectedGroup='';state.articles=[];state.articlePaging=null;state.selectedArticleKey='';
+    state.searchMode=false;state.groupSearchJob=null;state.selectedItems.clear();state.activeMediaSetKey='';
+    state.articleSearchTerm='';els.articleSearch.value='';
+    els.articleTitle.textContent='Articles';els.articleEyebrow.classList?.remove('is-search');els.articleEyebrow.textContent='NO GROUP SELECTED';
+    els.entireGroupSearchBtn.disabled=true;renderArticles();resetPreview();
+  }
+  renderBrowserTabs();saveUiSettings();focusBrowserTab();
+  if(entries.length>1)showBrowserTabsUndo(batch);
+  if(next&&closing.has(active)){
+    await activateBrowserTab(next.id);
+    if(state.activeBrowserTabId===next.id)focusBrowserTab();
+  }
+}
+function showBrowserTabsUndo(batch){
+  const notice=document.createElement('div');notice.className='toast';notice.setAttribute('role','status');
+  notice.append(`Closed ${batch.entries.length} tabs. `);
+  const undo=document.createElement('button');undo.type='button';undo.textContent='Undo';
+  undo.onclick=()=>{notice.remove();void restoreClosedBrowserTabs(batch)};
+  notice.append(undo);$('toastStack').append(notice);
+  setTimeout(()=>{if(!notice.contains(document.activeElement))notice.remove()},8000);
+}
+async function restoreClosedBrowserTabs(batch,{single=false}={}){
+  if(!batch||!recentlyClosedTabs.includes(batch))return;
+  const capacity=BROWSER_TAB_LIMIT-state.browserTabs.length;
+  if(capacity<=0){toast('Close a tab before reopening another.','error');return}
+  const entries=single?batch.entries.splice(-1):batch.entries.splice(0,capacity);
+  for(const {tab,index} of entries){
+    const before=state.browserTabs.findIndex(open=>(batch.order.get(open.id)??-1)>index);
+    state.browserTabs.splice(before<0?Math.min(index,state.browserTabs.length):before,0,tab);
+  }
+  if(!batch.entries.length)recentlyClosedTabs=recentlyClosedTabs.filter(item=>item!==batch);
+  const next=single||!state.browserTabs.some(tab=>tab.id===state.activeBrowserTabId)
+    ?entries.find(({tab})=>tab.id===batch.active)?.tab||entries[0]?.tab:null;
+  renderBrowserTabs();saveUiSettings();
+  if(next)await activateBrowserTab(next.id);
+  focusBrowserTab();
+  if(!single&&batch.entries.length)toast('Some tabs remain closed. Close a tab to reopen more.');
+}
+function captureBrowserTabView(id=state.activeBrowserTabId){
+  const tab=state.browserTabs.find(item=>item.id===id&&item.group===state.selectedGroup&&item.provider_id===state.providerId);
+  if(!tab||state.searchMode)return;
+  tab.view={
+    ...tab.view,
+    content_filter:els.contentFilter.value,
+    article_sort:els.articleSort.value,
+    article_limit:Number(els.articleLimit?.value||300),
+    thumbnail_size:state.thumbnailSize,
+    view_mode:state.viewMode,
+    continuous_browse:state.continuousMode,
+    status_filter:state.articleStatusFilter,
+    spam_filter_level:state.spamFilterLevel,
+    page: browseWindowStart,
+    direction:state.browseDirection,
+    anchor:captureBrowseAnchor(),
+    scroll_top:els.articlesList.scrollTop,
+  };
+  cacheActiveTabArticles(tab);
+}
 function groupStateKey(group=state.selectedGroup,provider=state.providerId){return `${provider||''}::${group||''}`}
 function currentProviderRecentNames(){const prefix=`${state.providerId}::`;return state.recentGroups.filter(x=>String(x).startsWith(prefix)).map(x=>String(x).slice(prefix.length)).filter(Boolean)}
 function normalizeBookmarkFolders(raw){const out=[],seen=new Set();for(const item of Array.isArray(raw)?raw:[]){if(!item||typeof item!=='object')continue;const name=String(item.name||'').trim().slice(0,80);if(!name)continue;let id=String(item.id||'').replace(/[^A-Za-z0-9_-]+/g,'-').slice(0,80);if(!id||seen.has(id))id=`folder-${Date.now().toString(36)}-${out.length+1}`;seen.add(id);const groups=[...new Set((Array.isArray(item.groups)?item.groups:[]).map(x=>String(x||'').trim()).filter(Boolean))].slice(0,500);out.push({id,name,groups,collapsed:!!item.collapsed});if(out.length>=50)break}return out}
@@ -593,33 +1679,117 @@ function updateFavoriteUi(){if(els.favoriteCount)els.favoriteCount.textContent=S
 function toggleFavorite(group,force=null){if(!group)return;const add=force==null?!state.favorites.has(group):!!force;if(add)state.favorites.add(group);else{state.favorites.delete(group);for(const f of state.bookmarkFolders)f.groups=(f.groups||[]).filter(g=>g!==group)}saveUiSettings();updateFavoriteUi();renderGroups();toast(add?`Bookmarked ${group}.`:`Removed bookmark for ${group}.`,'success');}
 function favoriteGroupObjects(){const map=new Map(state.groups.map(g=>[g.name,g]));return [...state.favorites].sort((a,b)=>a.localeCompare(b)).map(name=>map.get(name)||{name,articles:0,favorite_only:true});}
 function removeRecentGroup(group){if(!group||!state.providerId)return;const token=groupStateKey(group);const before=state.recentGroups.length;state.recentGroups=state.recentGroups.filter(x=>x!==token);if(state.recentGroups.length===before)return;saveUiSettings();renderGroups();toast(`Removed ${group} from Recent.`,'success')}
-function clearCurrentProviderRecentGroups(){if(!state.providerId)return;const names=currentProviderRecentNames();if(!names.length)return;if(!confirm(`Clear all ${names.length} recent newsgroup${names.length===1?'':'s'} for this provider?\n\nBookmarks, open tabs, and saved browsing state will not be changed.`))return;const prefix=`${state.providerId}::`;state.recentGroups=state.recentGroups.filter(x=>!String(x).startsWith(prefix));saveUiSettings();renderGroups();toast('Recent newsgroups cleared.','success')}
-function createBookmarkFolder(){const raw=prompt('Folder name:','');if(raw==null)return;const name=String(raw).trim().slice(0,80);if(!name)return;if(state.bookmarkFolders.some(f=>f.name.toLocaleLowerCase()===name.toLocaleLowerCase())){toast('A bookmark folder with that name already exists.','error');return}state.bookmarkFolders.push({id:`folder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`,name,groups:[],collapsed:false});saveUiSettings();renderGroups();toast(`Created bookmark folder “${name}”.`,'success')}
-function renameBookmarkFolder(id){const f=state.bookmarkFolders.find(x=>x.id===id);if(!f)return;const raw=prompt('Rename bookmark folder:',f.name);if(raw==null)return;const name=String(raw).trim().slice(0,80);if(!name)return;if(state.bookmarkFolders.some(x=>x.id!==id&&x.name.toLocaleLowerCase()===name.toLocaleLowerCase())){toast('A bookmark folder with that name already exists.','error');return}f.name=name;saveUiSettings();renderGroups()}
-function deleteBookmarkFolder(id){const f=state.bookmarkFolders.find(x=>x.id===id);if(!f)return;if(!confirm(`Delete the folder “${f.name}”?\n\nIts ${Number((f.groups||[]).length)} bookmark(s) will be kept and moved to Unfiled.`))return;state.bookmarkFolders=state.bookmarkFolders.filter(x=>x.id!==id);saveUiSettings();renderGroups();toast(`Deleted “${f.name}”. Bookmarks were moved to Unfiled.`,'success')}
+async function clearCurrentProviderRecentGroups(){if(!state.providerId)return;const names=currentProviderRecentNames();if(!names.length)return;if(!await confirmAction({title:`Clear ${names.length} recent newsgroup${names.length===1?'':'s'}?`,message:'Bookmarks, open tabs, and saved browsing positions stay as they are.',confirmLabel:'Clear Recent',cancelLabel:'Keep Recent',danger:true}))return;const prefix=`${state.providerId}::`;state.recentGroups=state.recentGroups.filter(x=>!String(x).startsWith(prefix));saveUiSettings();renderGroups();toast('Recent newsgroups cleared.','success')}
+async function createBookmarkFolder(){const raw=await askUser({title:'New bookmark folder',confirmLabel:'Create folder',input:{label:'Folder name',maxLength:80}});if(raw==null)return;const name=String(raw).trim().slice(0,80);if(!name)return;if(state.bookmarkFolders.some(f=>f.name.toLocaleLowerCase()===name.toLocaleLowerCase())){toast('A bookmark folder with that name already exists.','error');return}state.bookmarkFolders.push({id:`folder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`,name,groups:[],collapsed:false});saveUiSettings();renderGroups();toast(`Created bookmark folder “${name}”.`,'success')}
+async function renameBookmarkFolder(id){const f=state.bookmarkFolders.find(x=>x.id===id);if(!f)return;const raw=await askUser({title:'Rename folder',confirmLabel:'Rename folder',input:{label:'Folder name',value:f.name,maxLength:80}});if(raw==null)return;const name=String(raw).trim().slice(0,80);if(!name)return;if(state.bookmarkFolders.some(x=>x.id!==id&&x.name.toLocaleLowerCase()===name.toLocaleLowerCase())){toast('A bookmark folder with that name already exists.','error');return}f.name=name;saveUiSettings();renderGroups()}
+async function deleteBookmarkFolder(id){const f=state.bookmarkFolders.find(x=>x.id===id);if(!f)return;const kept=Number((f.groups||[]).length);if(!await confirmAction({title:`Delete the folder “${f.name}”?`,message:kept?`Its ${kept} bookmark${kept===1?' moves':'s move'} to Unfiled.`:'The folder is empty.',confirmLabel:'Delete folder',cancelLabel:'Keep folder',danger:true}))return;state.bookmarkFolders=state.bookmarkFolders.filter(x=>x.id!==id);saveUiSettings();renderGroups();toast(`Deleted “${f.name}”. Bookmarks were moved to Unfiled.`,'success')}
 function moveBookmarkToFolder(group,folderId=''){if(!group)return;state.favorites.add(group);for(const f of state.bookmarkFolders)f.groups=(f.groups||[]).filter(g=>g!==group);const target=state.bookmarkFolders.find(f=>f.id===folderId);if(target){target.groups=[...(target.groups||[]),group].filter((x,i,a)=>a.indexOf(x)===i);toast(`Moved ${group} to ${target.name}.`,'success')}else toast(`Moved ${group} to Unfiled.`,'success');saveUiSettings();renderGroups()}
-function showBookmarkFolderChooser(x,y,group){const current=bookmarkFolderFor(group);const items=[{label:`${current?'':'✓ '}Unfiled`,action:()=>moveBookmarkToFolder(group,'')}];for(const f of state.bookmarkFolders)items.push({label:`${current?.id===f.id?'✓ ':''}${f.name}`,action:()=>moveBookmarkToFolder(group,f.id)});if(!state.bookmarkFolders.length)items.push({separator:true},{label:'＋ Create folder…',action:()=>{createBookmarkFolder();if(state.bookmarkFolders.length)moveBookmarkToFolder(group,state.bookmarkFolders[state.bookmarkFolders.length-1].id)}});showContextMenu(x,y,items)}
+function showBookmarkFolderChooser(x,y,group){const current=bookmarkFolderFor(group);const items=[{label:'Unfiled',checked:!current,action:()=>moveBookmarkToFolder(group,'')}];for(const f of state.bookmarkFolders)items.push({label:f.name,checked:current?.id===f.id,action:()=>moveBookmarkToFolder(group,f.id)});if(!state.bookmarkFolders.length)items.push({separator:true},{label:'Create folder…',icon:'folder-plus',action:async()=>{await createBookmarkFolder();if(state.bookmarkFolders.length)moveBookmarkToFolder(group,state.bookmarkFolders[state.bookmarkFolders.length-1].id)}});showContextMenu(x,y,items)}
 function bookmarkGroupObject(name){const g=state.groups.find(x=>x.name===name)||trackedStatusFor(name);return g||{name,articles:0,favorite_only:true}}
-function groupRowMarkup(g,{bookmarkTree=false,recentHistory=false}={}){const fresh=groupNewCount(g),showUnseen=bookmarkTree||recentHistory,unseen=showUnseen?groupUnseenCount(g):0;return `<div class="group-row-wrap ${g.name===state.selectedGroup?'active':''}" data-group="${escapeHtml(g.name)}" ${bookmarkTree?'draggable="true"':''}><button class="group-row ${g.name===state.selectedGroup?'active':''}" data-group="${escapeHtml(g.name)}"><span class="group-name" title="${escapeHtml(g.name)}">${escapeHtml(g.name)}</span><span class="group-status-counts">${fresh?`<span class="group-new-count">+${formatCount(fresh)} new</span>`:''}${unseen?`<span class="group-unseen-count">${formatCount(unseen)} unseen</span>`:''}</span><span class="group-count">${g.favorite_only||g.recent_only?'':formatCount(g.articles)}</span></button><button class="favorite-star ${state.favorites.has(g.name)?'active':''}" type="button" title="${state.favorites.has(g.name)?'Remove bookmark':'Bookmark newsgroup'}">${state.favorites.has(g.name)?'★':'☆'}</button>${recentHistory?'<button class="recent-remove" type="button" title="Remove from Recent" aria-label="Remove from Recent">×</button>':''}</div>`}
-function bindGroupRows(){els.groupsList.querySelectorAll('.group-row').forEach(row=>row.onclick=()=>selectGroup(row.dataset.group));els.groupsList.querySelectorAll('.favorite-star').forEach(btn=>btn.onclick=e=>{e.stopPropagation();toggleFavorite(btn.closest('.group-row-wrap').dataset.group)});els.groupsList.querySelectorAll('.recent-remove').forEach(btn=>btn.onclick=e=>{e.stopPropagation();removeRecentGroup(btn.closest('.group-row-wrap').dataset.group)});els.groupsList.querySelectorAll('.group-row-wrap').forEach(row=>{row.addEventListener('contextmenu',e=>{e.preventDefault();const group=row.dataset.group,bookmarked=state.favorites.has(group);const items=[{label:group===state.selectedGroup?'Refresh group':'Open newsgroup',action:()=>selectGroup(group)},{label:'Open in new tab',action:()=>openGroupInNewTab(group)},{separator:true},{label:bookmarked?'Remove bookmark':'Bookmark newsgroup',action:()=>toggleFavorite(group)}];if(bookmarked)items.push({label:'Move bookmark to folder…',action:()=>showBookmarkFolderChooser(e.clientX,e.clientY,group)});if(state.groupMode==='recent')items.push({separator:true},{label:'Remove from Recent',action:()=>removeRecentGroup(group)});items.push({separator:true},{label:'Mark all current posts seen',action:async()=>{if(state.selectedGroup!==group)await selectGroup(group);markAllCurrentGroupSeen()}},{separator:true},{label:'Search entire newsgroup',action:async()=>{if(state.selectedGroup!==group)await selectGroup(group);openEntireGroupSearch()}},{label:'Copy group name',action:()=>copyText(group)});showContextMenu(e.clientX,e.clientY,items)});if(row.draggable){row.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/newzdeck-bookmark',row.dataset.group);e.dataTransfer.effectAllowed='move';row.classList.add('dragging')});row.addEventListener('dragend',()=>row.classList.remove('dragging'))}})}
-function renderBookmarkTree(){const folders=state.bookmarkFolders,unfiled=bookmarkUnfiledNames();if(!folders.length&&!state.favorites.size){els.groupsList.innerHTML='<div class="empty-state"><h3>No bookmarks yet</h3><p>Click the ☆ beside a newsgroup to bookmark it, then create folders to organize your bookmarks.</p></div>';return}const sections=[];for(const f of folders){const names=(f.groups||[]).filter(g=>state.favorites.has(g)).sort((a,b)=>a.localeCompare(b));sections.push(`<section class="bookmark-folder-section ${f.collapsed?'collapsed':''}" data-folder-id="${escapeHtml(f.id)}"><div class="bookmark-folder-head" data-folder-id="${escapeHtml(f.id)}"><button class="bookmark-folder-toggle" type="button" title="${f.collapsed?'Expand folder':'Collapse folder'}">${f.collapsed?'▸':'▾'}</button><span class="bookmark-folder-icon">▰</span><b>${escapeHtml(f.name)}</b><span class="bookmark-folder-count">${names.length}</span><button class="bookmark-folder-menu" type="button" title="Folder options">•••</button></div><div class="bookmark-folder-items">${names.length?names.map(n=>groupRowMarkup(bookmarkGroupObject(n),{bookmarkTree:true})).join(''):'<div class="bookmark-folder-empty">Drag bookmarks here</div>'}</div></section>`)}if(unfiled.length||!folders.length)sections.push(`<section class="bookmark-folder-section unfiled" data-folder-id=""><div class="bookmark-folder-head" data-folder-id=""><span class="bookmark-folder-toggle placeholder">•</span><span class="bookmark-folder-icon">☆</span><b>Unfiled</b><span class="bookmark-folder-count">${unfiled.length}</span></div><div class="bookmark-folder-items">${unfiled.length?unfiled.map(n=>groupRowMarkup(bookmarkGroupObject(n),{bookmarkTree:true})).join(''):'<div class="bookmark-folder-empty">Bookmarks not assigned to a folder appear here</div>'}</div></section>`);els.groupsList.innerHTML=sections.join('');bindGroupRows();els.groupsList.querySelectorAll('.bookmark-folder-head').forEach(head=>{head.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('text/newzdeck-bookmark')){e.preventDefault();e.dataTransfer.dropEffect='move';head.classList.add('drop-target')}});head.addEventListener('dragleave',()=>head.classList.remove('drop-target'));head.addEventListener('drop',e=>{e.preventDefault();head.classList.remove('drop-target');const group=e.dataTransfer.getData('text/newzdeck-bookmark');if(group)moveBookmarkToFolder(group,head.dataset.folderId||'')})});els.groupsList.querySelectorAll('.bookmark-folder-toggle:not(.placeholder)').forEach(btn=>btn.onclick=()=>{const sec=btn.closest('.bookmark-folder-section'),f=state.bookmarkFolders.find(x=>x.id===sec.dataset.folderId);if(!f)return;f.collapsed=!f.collapsed;saveUiSettings();renderGroups()});els.groupsList.querySelectorAll('.bookmark-folder-menu').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const id=btn.closest('.bookmark-folder-section').dataset.folderId;showContextMenu(e.clientX,e.clientY,[{label:'Rename folder',action:()=>renameBookmarkFolder(id)},{label:'Delete folder',action:()=>deleteBookmarkFolder(id)}])})}
+function groupRowMarkup(g,{bookmarkTree=false,recentHistory=false}={}){
+  const fresh=groupNewCount(g),showUnseen=bookmarkTree||recentHistory,unseen=showUnseen?groupUnseenCount(g):0;
+  const span=articleNumberSpan(g),count=g.favorite_only||g.recent_only?'':`<span class="group-count" title="${span.toLocaleString()} positions in the provider’s article-number range. This range can include gaps and separate parts of the same file.">${formatCount(span)}</span>`;
+  return `<div class="group-row-wrap ${g.name===state.selectedGroup?'active':''}" data-group="${escapeHtml(g.name)}" ${bookmarkTree?'draggable="true"':''}><button class="group-row ${g.name===state.selectedGroup?'active':''}" data-group="${escapeHtml(g.name)}"><span class="group-name" title="${escapeHtml(g.name)}">${escapeHtml(g.name)}</span><span class="group-status-counts">${fresh?`<span class="group-new-count">+${formatCount(fresh)} new</span>`:''}${unseen?`<span class="group-unseen-count">${formatCount(unseen)} unseen</span>`:''}</span>${count}</button><button class="favorite-star ${state.favorites.has(g.name)?'active':''}" type="button" aria-label="${state.favorites.has(g.name)?'Remove bookmark':'Bookmark newsgroup'}" aria-pressed="${state.favorites.has(g.name)}" title="${state.favorites.has(g.name)?'Remove bookmark':'Bookmark newsgroup'}"><i class="ui-icon ${state.favorites.has(g.name)?'star-fill':'star'}" aria-hidden="true"></i></button>${recentHistory?'<button class="recent-remove" type="button" title="Remove from Recent" aria-label="Remove from Recent"><i class="ui-icon close" aria-hidden="true"></i></button>':''}</div>`;
+}
+function bindGroupRows(){els.groupsList.querySelectorAll('.group-row').forEach(row=>row.onclick=()=>selectGroup(row.dataset.group));els.groupsList.querySelectorAll('.favorite-star').forEach(btn=>btn.onclick=e=>{e.stopPropagation();toggleFavorite(btn.closest('.group-row-wrap').dataset.group)});els.groupsList.querySelectorAll('.recent-remove').forEach(btn=>btn.onclick=e=>{e.stopPropagation();removeRecentGroup(btn.closest('.group-row-wrap').dataset.group)});els.groupsList.querySelectorAll('.group-row-wrap').forEach(row=>{row.addEventListener('contextmenu',e=>{e.preventDefault();const group=row.dataset.group,bookmarked=state.favorites.has(group);const items=[{label:group===state.selectedGroup?'Refresh group':'Open newsgroup',icon:group===state.selectedGroup?'refresh':'news',action:()=>selectGroup(group)},{label:'Open in new tab',icon:'plus',action:()=>openGroupInNewTab(group)},{label:'Reset saved browse preferences',icon:'undo',action:()=>resetGroupPreferences(group)},{separator:true},{label:bookmarked?'Remove bookmark':'Bookmark newsgroup',icon:'star',action:()=>toggleFavorite(group)}];if(bookmarked)items.push({label:'Move bookmark to folder…',icon:'folder',action:()=>showBookmarkFolderChooser(e.clientX,e.clientY,group)});if(state.groupMode==='recent')items.push({separator:true},{label:'Remove from Recent',action:()=>removeRecentGroup(group)});items.push({separator:true},{label:'Mark all current posts seen',action:async()=>{const key=groupStateKey(group);if(state.selectedGroup!==group)await selectGroup(group);if(key===groupStateKey())markAllCurrentGroupSeen()}},{separator:true},{label:'Search entire newsgroup',action:async()=>{const key=groupStateKey(group);if(state.selectedGroup!==group)await selectGroup(group);if(key===groupStateKey())openEntireGroupSearch()}},{label:'Copy group name',action:()=>copyText(group)});showContextMenu(e.clientX,e.clientY,items)});if(row.draggable){row.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/newzdeck-bookmark',row.dataset.group);e.dataTransfer.effectAllowed='move';row.classList.add('dragging')});row.addEventListener('dragend',()=>row.classList.remove('dragging'))}})}
+function renderBookmarkTree(){const folders=state.bookmarkFolders,unfiled=bookmarkUnfiledNames();if(!folders.length&&!state.favorites.size){els.groupsList.innerHTML='<div class="empty-state"><h3>No bookmarks yet</h3><p>Click the star beside a newsgroup to bookmark it, then create folders to organize your bookmarks.</p></div>';return}const sections=[];for(const f of folders){const names=(f.groups||[]).filter(g=>state.favorites.has(g)).sort((a,b)=>a.localeCompare(b));sections.push(`<section class="bookmark-folder-section ${f.collapsed?'collapsed':''}" data-folder-id="${escapeHtml(f.id)}"><div class="bookmark-folder-head" data-folder-id="${escapeHtml(f.id)}"><button class="bookmark-folder-toggle" type="button" title="${f.collapsed?'Expand folder':'Collapse folder'}"><i class="ui-icon ${f.collapsed?'right':'down'}" aria-hidden="true"></i></button><span class="bookmark-folder-icon"><i class="ui-icon folder" aria-hidden="true"></i></span><b>${escapeHtml(f.name)}</b><span class="bookmark-folder-count">${names.length}</span><button class="bookmark-folder-menu" type="button" title="Folder options" aria-label="Folder options"><i class="ui-icon more" aria-hidden="true"></i></button></div><div class="bookmark-folder-items">${names.length?names.map(n=>groupRowMarkup(bookmarkGroupObject(n),{bookmarkTree:true})).join(''):'<div class="bookmark-folder-empty">Drag bookmarks here</div>'}</div></section>`)}if(unfiled.length||!folders.length)sections.push(`<section class="bookmark-folder-section unfiled" data-folder-id=""><div class="bookmark-folder-head" data-folder-id=""><span class="bookmark-folder-toggle placeholder">•</span><span class="bookmark-folder-icon"><i class="ui-icon star" aria-hidden="true"></i></span><b>Unfiled</b><span class="bookmark-folder-count">${unfiled.length}</span></div><div class="bookmark-folder-items">${unfiled.length?unfiled.map(n=>groupRowMarkup(bookmarkGroupObject(n),{bookmarkTree:true})).join(''):'<div class="bookmark-folder-empty">Bookmarks not assigned to a folder appear here</div>'}</div></section>`);els.groupsList.innerHTML=sections.join('');bindGroupRows();els.groupsList.querySelectorAll('.bookmark-folder-head').forEach(head=>{head.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('text/newzdeck-bookmark')){e.preventDefault();e.dataTransfer.dropEffect='move';head.classList.add('drop-target')}});head.addEventListener('dragleave',()=>head.classList.remove('drop-target'));head.addEventListener('drop',e=>{e.preventDefault();head.classList.remove('drop-target');const group=e.dataTransfer.getData('text/newzdeck-bookmark');if(group)moveBookmarkToFolder(group,head.dataset.folderId||'')})});els.groupsList.querySelectorAll('.bookmark-folder-toggle:not(.placeholder)').forEach(btn=>btn.onclick=()=>{const sec=btn.closest('.bookmark-folder-section'),f=state.bookmarkFolders.find(x=>x.id===sec.dataset.folderId);if(!f)return;f.collapsed=!f.collapsed;saveUiSettings();renderGroups()});els.groupsList.querySelectorAll('.bookmark-folder-menu').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const id=btn.closest('.bookmark-folder-section').dataset.folderId;showContextMenu(e.clientX,e.clientY,[{label:'Rename folder',icon:'pencil',action:()=>renameBookmarkFolder(id)},{label:'Delete folder',icon:'trash',danger:true,action:()=>deleteBookmarkFolder(id)}],e.currentTarget)})}
 function recentGroupObjects(){const map=new Map(state.groups.map(g=>[g.name,g]));return currentProviderRecentNames().map(name=>map.get(name)||trackedStatusFor(name)||{name,articles:0,recent_only:true});}
 function markRecentGroup(group){if(!group||!state.providerId)return;const token=groupStateKey(group);state.recentGroups=[token,...state.recentGroups.filter(x=>x!==token)].slice(0,20);saveUiSettings();}
-function captureCurrentGroupState(){if(!state.selectedGroup)return;const key=groupStateKey();const persisted={content_filter:els.contentFilter?.value||'images',status_filter:state.articleStatusFilter||'all',article_sort:els.articleSort?.value||'newest',binary_package_filter:state.binaryPackageFilter||'downloadable',binary_package_sort:state.binaryPackageSort||'newest',thumbnail_size:state.thumbnailSize,view_mode:state.viewMode,article_limit:Number(els.articleLimit?.value||300),continuous_browse:state.continuousMode,recent_searches:(state.articleSearchHistory||[]).slice(0,8),updated_ts:Date.now()};state.groupStates[key]=persisted;state.groupSessions.delete(key);const entries=Object.entries(state.groupStates).sort((a,b)=>Number(b[1]?.updated_ts||0)-Number(a[1]?.updated_ts||0)).slice(0,100);state.groupStates=Object.fromEntries(entries);saveUiSettings();}
-function applyStoredGroupControls(stored={}){const recentSearches=stored.recent_searches||stored.recentSearches;state.articleSearchHistory=Array.isArray(recentSearches)?recentSearches.map(x=>String(x||'').trim()).filter(Boolean).slice(0,8):[];renderArticleSearchHistory();const filter=stored.content_filter||stored.contentFilter;if(els.contentFilter&&['images','videos','media','all'].includes(filter))els.contentFilter.value=filter;const status=stored.status_filter||stored.statusFilter||'all';state.articleStatusFilter=['all','new','unseen','seen'].includes(status)?status:'all';if(els.articleStatusFilter)els.articleStatusFilter.value=state.articleStatusFilter;const sort=stored.article_sort||stored.articleSort;if(els.articleSort&&sort)els.articleSort.value=sort;const binaryFilter=stored.binary_package_filter||stored.binaryPackageFilter||'downloadable';state.binaryPackageFilter=['downloadable','all','incomplete'].includes(binaryFilter)?binaryFilter:'downloadable';const binarySort=stored.binary_package_sort||stored.binaryPackageSort||'newest';state.binaryPackageSort=['newest','oldest','largest','smallest','name','files','health'].includes(binarySort)?binarySort:'newest';const limit=stored.article_limit||stored.articleLimit;if(els.articleLimit&&limit){const v=String(limit);if([...els.articleLimit.options].some(o=>o.value===v))els.articleLimit.value=v}state.thumbnailSize=['small','medium','large','xlarge'].includes(stored.thumbnail_size||stored.thumbnailSize)?(stored.thumbnail_size||stored.thumbnailSize):state.thumbnailSize;state.viewMode=(stored.view_mode||stored.viewMode)==='list'?'list':'gallery';state.continuousMode=(stored.continuous_browse??stored.continuousMode)===false?false:true;applyThumbnailSize();updateContinuousButton();}
+function currentGroupPreferences(key=groupStateKey()){
+  let stored=state.groupStates[key]||{};
+  for(const edit of pendingGroupPreferences.get(key)||[]){
+    stored=edit.reset?{}:{...stored,...edit.fields};
+  }
+  return stored;
+}
+function saveGroupPreferences(fields, {reset=false, key=groupStateKey()}={}){
+  const revisionAtEdit=groupSettingsRevision;
+  if(!state.providerId||key.endsWith('::')||!revisionAtEdit)return Promise.resolve(false);
+  const epoch=revisionAtEdit.split(':')[0];
+  const edits=pendingGroupPreferences.get(key)||[], edit={fields,reset};
+  edits.push(edit);
+  pendingGroupPreferences.set(key,edits);
+  const names=Object.keys(fields);
+  const fieldKey=names.length===1&&!reset?JSON.stringify([key,names[0]]):'';
+  groupSettingsWrites=groupSettingsWrites.then(async()=>{
+    try{
+      if(groupSettingsRevision.split(':')[0]!==epoch)return false;
+      const ownRevision=ownGroupSettingRevisions.get(fieldKey);
+      const revision=ownRevision?.startsWith(epoch+':')&&Number(ownRevision.split(':')[1])>Number(revisionAtEdit.split(':')[1])
+        ?ownRevision:revisionAtEdit;
+      const saved=await api('/api/settings/save',{
+        settings_revision:revision,group_state_patch:{key,fields,reset},
+      });
+      state.groupStates=saved.group_states||{};
+      groupSettingsRevision=saved.settings_revision||'';
+      if(ownGroupSettingRevisions.size>1000||reset)ownGroupSettingRevisions.clear();
+      if(fieldKey)ownGroupSettingRevisions.set(fieldKey,groupSettingsRevision);
+      return true;
+    }catch(e){
+      toast(e.message,'error');
+      if(e.status===409){
+        if(fieldKey)ownGroupSettingRevisions.delete(fieldKey);
+        try{
+          const saved=await api('/api/settings');
+          groupSettingsRevision=saved.settings_revision||'';
+          state.groupStates=saved.group_states||{};
+        }catch{groupSettingsRevision=''}
+      }
+      return false;
+    }finally{
+      edits.shift();
+      if(!edits.length)pendingGroupPreferences.delete(key);
+    }
+  });
+  return groupSettingsWrites;
+}
+async function resetGroupPreferences(group){
+  const key=groupStateKey(group),reset=await saveGroupPreferences({}, {key,reset:true});
+  if(reset&&key===groupStateKey())await selectGroup(group,{tabId:state.activeBrowserTabId,fromTab:true});
+}
+function applyStoredGroupControls(stored={}){
+  const defaults=state.settingsData||{};
+  const choice=(value,allowed,fallback)=>allowed.includes(value)?value:fallback;
+  const recentSearches=stored.recent_searches||stored.recentSearches;
+  state.articleSearchHistory=Array.isArray(recentSearches)?recentSearches.map(x=>String(x||'').trim()).filter(Boolean).slice(0,8):[];
+  renderArticleSearchHistory();
+  const filters=['images','videos','media','archives','all'];
+  if(els.contentFilter)els.contentFilter.value=choice(stored.content_filter||stored.contentFilter,filters,choice(defaults.content_filter,filters,'images'));
+  state.articleStatusFilter=choice(stored.status_filter||stored.statusFilter,['all','new','unseen','seen'],'all');
+  if(els.articleStatusFilter)els.articleStatusFilter.value=state.articleStatusFilter;
+  const sorts=['newest','oldest','size_desc','size_asc','subject_asc','subject_desc','poster_asc'];
+  if(els.articleSort)els.articleSort.value=choice(stored.article_sort||stored.articleSort,sorts,'newest');
+  state.binaryPackageFilter=choice(stored.binary_package_filter||stored.binaryPackageFilter,['downloadable','all','incomplete'],'downloadable');
+  state.binaryPackageSort=choice(stored.binary_package_sort||stored.binaryPackageSort,['newest','oldest','largest','smallest','name','files','health'],'newest');
+  if(els.articleLimit){
+    const limits=[...els.articleLimit.options].map(o=>o.value);
+    els.articleLimit.value=choice(String(stored.article_limit||stored.articleLimit),limits,choice(String(defaults.article_limit),limits,'300'));
+  }
+  const sizes=['small','medium','large','xlarge'];
+  state.thumbnailSize=choice(stored.thumbnail_size||stored.thumbnailSize,sizes,choice(defaults.thumbnail_size,sizes,'medium'));
+  state.viewMode=choice(stored.view_mode||stored.viewMode,['list','gallery'],defaults.view_mode==='list'?'list':'gallery');
+  state.continuousMode=(stored.continuous_browse??stored.continuousMode??defaults.continuous_browse)!==false;
+  applyThumbnailSize();
+  updateContinuousButton();
+}
 
+let groupListRequest=0;
 async function loadGroups({refresh=false,append=false}={}){
   if(!state.providerId){openProviderModal();return}
+  const provider=state.providerId, request=++groupListRequest;
   const offset=append?state.groups.length:0; setGroupLoading(true,append);
   try{
-    const data=await api('/api/groups',{provider_id:state.providerId,query:els.groupSearch.value.trim(),sort:els.groupSort.value,offset,page_size:state.groupPageSize,refresh});
+    const data=await api('/api/groups',{provider_id:provider,query:els.groupSearch.value.trim(),sort:els.groupSort.value,offset,page_size:state.groupPageSize,refresh});
+    if(provider!==state.providerId||request!==groupListRequest)return;
+    recordProviderHealth(provider,true);
     state.groups=append?[...state.groups,...data.groups]:data.groups;state.groupsTotal=data.total;renderGroups();
     const source=data.cache_source==='disk'?'disk cache':data.cache_source==='memory'?'memory cache':'provider';
     els.groupHint.textContent=`Showing ${state.groups.length.toLocaleString()} of ${data.total.toLocaleString()} groups • ${data.elapsed_ms} ms • ${source}`;
     els.groupsMoreWrap.classList.toggle('hidden',!data.has_more);
     if(data.has_more) els.loadMoreGroupsBtn.textContent=`Load more groups (${(data.total-state.groups.length).toLocaleString()} remaining)`;
-  }catch(e){ toast(e.message,'error');els.groupHint.textContent='Could not load groups.';if(!append){state.groups=[];state.groupsTotal=0;renderGroups();} }
-  finally{setGroupLoading(false,append)}
+  }catch(e){
+    if(provider===state.providerId&&request===groupListRequest){recordProviderHealth(provider,false,e);toast(e.message,'error');els.groupHint.textContent='Could not load groups.';if(!append){state.groups=[];state.groupsTotal=0;renderGroups()}}
+  }finally{if(request===groupListRequest)setGroupLoading(false,append)}
 }
 function setGroupLoading(on,append=false){
   $('refreshGroupsBtn').disabled=on;$('groupSearchBtn').disabled=on;els.groupSort.disabled=on;els.loadMoreGroupsBtn.disabled=on;
@@ -632,10 +1802,22 @@ function renderGroups(){
   const list=state.groupMode==='recent'?recentGroupObjects():state.groups;if(!list.length){els.groupsList.innerHTML=state.groupMode==='recent'?'<div class="empty-state"><h3>No recently viewed groups</h3><p>Groups you open will appear here automatically.</p></div>':'<div class="empty-state"><h3>No groups found</h3><p>Try another search term or refresh the provider.</p></div>';return}
   els.groupsList.innerHTML=list.map(g=>groupRowMarkup(g,{recentHistory:state.groupMode==='recent'})).join('');bindGroupRows();
 }
-async function selectGroup(group,opts={}){if(!group)return;if(state.browseAbortController)state.browseAbortController.abort();const previousGroup=state.selectedGroup,previousProvider=state.providerId;const tab=ensureBrowserTab(group,{newTab:false,tabId:opts.tabId||''});if(tab)state.activeBrowserTabId=tab.id;if(group===state.selectedGroup&&state.articles.length&&!opts.fromTab){state.loadedPages.clear();state.articlePage=1;state.articlePaging=null;state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();state.mediaSetBrokenKeys.clear();state.mediaSetProbePromises.clear();state.mediaSetStreamAnchors.clear();els.articlesList.scrollTop=0;await loadArticles({page:1,append:false,refresh:true});return}captureCurrentGroupState();if(previousGroup&&previousGroup!==group)endGroupVisit(previousGroup,previousProvider);if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status)&&state.groupSearchJob.group!==group){api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});}if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}closeMediaViewer();state.selectedGroup=group;state.nameResolutionAttempted.clear();state.nameResolutionFailures.clear();state.nameResolutionDeferred.clear();state.nameResolutionClassifications.clear();state.nameResolutionBackoffUntil=0;state.nameResolutionAutoRemaining=24;clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;clearNameResolutionResultRenderQueue();beginGroupVisit(group);markRecentGroup(group);renderBrowserTabs();state.selectedItems.clear();state.selectionAnchorKey='';state.articleSearchTerm='';state.activeMediaSetKey='';state.mediaSetBrokenKeys.clear();state.mediaSetProbePromises.clear();state.mediaSetStreamAnchors.clear();state.searchMode=false;state.groupSearchJob=null;state.continuousLoading=false;els.articleSearch.value='';state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();renderGroups();updateSelectionBar();updateArticleSearchUi();els.entireGroupSearchBtn.disabled=false;els.articleTitle.textContent=group;els.articleEyebrow.textContent='VISUAL NEWSGROUP BROWSER';resetPreview();const key=groupStateKey(group),persisted=state.groupStates[key]||{};applyStoredGroupControls(persisted);state.groupSessions.delete(key);state.articles=[];state.selectedArticleKey='';state.articlePage=1;state.articlePaging=null;state.loadedPages.clear();state.browseScrollTop=0;state.browsePageBeforeSearch=1;els.articlesList.scrollTop=0;await loadArticles({page:1,append:false,refresh:true});requestAnimationFrame(()=>{els.articlesList.scrollTop=0;markGroupSeen(group)});}
+async function selectGroup(group,opts={}){if(!group)return;if(!opts.fromTab)captureBrowserTabView();const previousGroup=state.selectedGroup,previousProvider=state.providerId;const tab=ensureBrowserTab(group,{newTab:false,tabId:opts.tabId||''});if(!tab)return;state.activeBrowserTabId=tab.id;if(group===state.selectedGroup&&state.articles.length&&!opts.fromTab&&!state.searchMode){state.loadedPages.clear();state.articlePage=1;state.articlePaging=null;state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();state.mediaSetBrokenKeys.clear();state.mediaSetProbePromises.clear();state.mediaSetStreamAnchors.clear();els.articlesList.scrollTop=0;await loadArticles({page:1,append:false,refresh:true});return}if(previousGroup&&previousGroup!==group)endGroupVisit(previousGroup,previousProvider);if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status)&&state.groupSearchJob.group!==group){api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});}if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}closeMediaViewer();state.selectedGroup=group;state.nameResolutionAttempted.clear();state.nameResolutionFailures.clear();state.nameResolutionDeferred.clear();state.nameResolutionClassifications.clear();state.nameResolutionBackoffUntil=0;state.nameResolutionAutoRemaining=24;clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;clearNameResolutionResultRenderQueue();beginGroupVisit(group);state.browseOfflineIndex=false;state.browseIndexCoverage=null;void refreshHeaderIndexStatus({group});catalogueBeforeSearch=null;markRecentGroup(group);renderBrowserTabs();state.selectedItems.clear();state.selectionAnchorKey='';state.articleSearchTerm='';state.activeMediaSetKey='';state.mediaSetBrokenKeys.clear();state.mediaSetProbePromises.clear();state.mediaSetStreamAnchors.clear();state.searchMode=false;state.groupSearchJob=null;state.continuousLoading=false;els.articleSearch.value='';state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();renderGroups();updateSelectionBar();updateArticleSearchUi();els.entireGroupSearchBtn.disabled=false;els.articleTitle.textContent=group;els.articleEyebrow.classList?.remove('is-search');els.articleEyebrow.textContent='VISUAL NEWSGROUP BROWSER';resetPreview();const key=groupStateKey(group),persisted=currentGroupPreferences(key);applyStoredGroupControls({...persisted,...tab?.view});state.browseDirection=tab?.view?.direction==='oldest'||els.articleSort.value==='oldest'?'oldest':'newest';state.articles=[];state.selectedArticleKey='';state.articlePage=Math.max(1,Number(tab?.view?.page||1));state.articlePaging=null;state.loadedPages.clear();state.browseScrollTop=0;state.browsePageBeforeSearch=1;state.browsePagingBeforeSearch=null;els.articlesList.scrollTop=0;const generation=state.galleryGeneration,cachedTab=opts.fromTab?tabArticleCache.get(tab.id):null;const cacheMatches=cachedTab&&cachedTab.provider_id===state.providerId&&cachedTab.group===group&&cachedTab.direction===state.browseDirection&&cachedTab.limit===Number(els.articleLimit?.value||300)&&(Date.now()-cachedTab.cachedAt)<TAB_ARTICLE_CACHE_MAX_AGE_MS;if(cacheMatches){browseWindowStart=Math.max(1,Number(tab.view?.page||1));resetAutomaticBrowse();try{await beginBrowseSession(group);}catch(_e){}if(generation!==state.galleryGeneration||key!==groupStateKey())return;state.articles=[...cachedTab.articles];state.articlePaging=cachedTab.articlePaging?{...cachedTab.articlePaging}:null;state.articlePage=cachedTab.articlePage||1;state.loadedPages=new Set(cachedTab.loadedPages||[state.articlePage]);sortArticles(false);renderArticles({preserveScroll:false,scrollTop:tab?.view?.scroll_top||0,anchor:tab?.view?.anchor||null,reason:'tab-cache-restore'});updateArticlePaging();renderArticleSummary(0);requestAnimationFrame(()=>{if(generation===state.galleryGeneration&&key===groupStateKey()){restoreBrowsePosition(tab?.view?.anchor,tab?.view?.scroll_top||0);markGroupSeen(group)}});return;}const targetPage=opts.fromTab?Math.max(1,Number(tab?.view?.page||1)):1;const load=loadArticles({page:targetPage,append:false,refresh:true});await load;requestAnimationFrame(()=>{if(generation===state.galleryGeneration&&key===groupStateKey()){restoreBrowsePosition(tab?.view?.anchor,tab?.view?.scroll_top||0);markGroupSeen(group)}});}
 
 function mergeArticlePages(existing,incoming){
-  const map=new Map(existing.map(a=>[articleKey(a),a]));for(const a of incoming||[])map.set(articleKey(a),a);return [...map.values()];
+  const map=new Map(existing.map(a=>[articleKey(a),a]));
+  for(const a of incoming||[]){
+    const key=articleKey(a);
+    map.set(key,mergeArticleDetails(map.get(key),a));
+  }
+  return [...map.values()];
+}
+function mergeArticleDetails(previous,incoming){
+  if(!previous)return incoming;
+  const retained=['archive_inspection','archiveUnavailable','cached_thumbnail_url','cached_thumbnail_token','small_image_suppressed','media_meta'];
+  for(const field of retained)if(previous[field]!=null&&incoming[field]==null)incoming[field]=previous[field];
+  if(previous.name_resolution)incoming.name_resolution={...previous.name_resolution,...incoming.name_resolution};
+  return incoming;
 }
 let articleIndexSource=null, articleIndex=new Map(), articleSummaryStats=null;
 const articleOrders=new WeakMap();
@@ -644,7 +1826,8 @@ function articleSortValue(a){
   let value=articleSortValues.get(a);
   if(!value){
     const article=Number(a.article)||0, date=Date.parse(a.date||'');
-    value={article,date,time:Number.isFinite(date)?date:article};
+    const invalidDate=Number(!Number.isFinite(date));
+    value={article,date,invalidDate,time:invalidDate?article:date};
     articleSortValues.set(a,value);
   }
   return value;
@@ -653,13 +1836,13 @@ function articleComparator(sort){
   return (a,b)=>{
     const x=articleSortValue(a),y=articleSortValue(b),newest=y.article-x.article;
     switch(sort){
-      case 'oldest': return x.time-y.time||-newest;
+      case 'oldest': return x.invalidDate-y.invalidDate||x.time-y.time||-newest;
       case 'size_desc': return (Number(b.bytes)||0)-(Number(a.bytes)||0)||newest;
       case 'size_asc': return (Number(a.bytes)||0)-(Number(b.bytes)||0)||newest;
       case 'subject_asc': return (x.subject??=String(a.subject||'').toLocaleLowerCase()).localeCompare(y.subject??=String(b.subject||'').toLocaleLowerCase())||newest;
       case 'subject_desc': return (y.subject??=String(b.subject||'').toLocaleLowerCase()).localeCompare(x.subject??=String(a.subject||'').toLocaleLowerCase())||newest;
       case 'poster_asc': return (x.poster??=String(a.from||'').toLocaleLowerCase()).localeCompare(y.poster??=String(b.from||'').toLocaleLowerCase())||newest;
-      default: return y.time-x.time||newest;
+      default: return x.invalidDate-y.invalidDate||y.time-x.time||newest;
     }
   };
 }
@@ -677,11 +1860,12 @@ function appendSortedArticles(incoming){
   const additions=new Map(), replacements=[];
   for(const a of incoming) additions.set(articleKey(a),a);
   let reordered=false;
-  for(const [key,a] of additions){
+  for(const [key,incoming] of additions){
     const position=index.get(key);
     if(position===undefined)continue;
     additions.delete(key);
     const previous=state.articles[position];
+    const a=mergeArticleDetails(previous,incoming);
     if(previous===a||JSON.stringify(previous)===JSON.stringify(a))continue;
     replacements.push({a,index:position});
     if(compare(previous,a)!==0)reordered=true;
@@ -701,7 +1885,7 @@ function appendSortedArticles(incoming){
     state.articles.push(a);
     appended.push({a,index:position});
   }
-  if(replacements.length)articleSummaryStats=null;
+  if(replacements.length){articleSummaryStats=null;loadedMediaSetEvidence=null;archiveProjection=null}
   return {appended,replacements};
 }
 function summarizeLoadedArticles(){
@@ -711,9 +1895,10 @@ function summarizeLoadedArticles(){
   const summary=articleSummaryStats;
   for(;summary.count<state.articles.length;summary.count++){
     const a=state.articles[summary.count],kind=a.media?.kind,date=articleSortValue(a).date;
-    summary.images+=Number(kind==='image');
-    summary.videos+=Number(kind==='video');
-    summary.previewable+=Number(!!(kind&&a.complete));
+    const image=kind==='image',video=kind==='video';
+    summary.images+=Number(image);
+    summary.videos+=Number(video);
+    summary.previewable+=Number((image||video)&&Boolean(a.complete));
     summary.unseen+=Number(!isArticleSeen(a));
     summary.fresh+=Number(isArticleNew(a));
     if(a.spam_score)summary.spamScores[a.spam_score]++;
@@ -759,12 +1944,19 @@ function setSpamFilterLevel(level){
 function renderArticleSummary(elapsedMs=0){
   if(state.searchMode){renderSearchModeSummary();return}
   const {images,videos,previewable,unseen,fresh}=summarizeLoadedArticles();
-  const pages=[...state.loadedPages].sort((a,b)=>a-b),smart=!!state.articlePaging?.smart_binary_scan,videoScan=!!state.articlePaging?.video_discovery_scan;const pageText=pages.length>1?`<span><b>Header pages ${pages[0].toLocaleString()}–${pages[pages.length-1].toLocaleString()}</b> ${videoScan?'searched':smart?'scanned':'loaded'}</span>`:(pages.length?`<span><b>Page ${pages[0].toLocaleString()}</b></span>`:'');
+  const paging=state.articlePaging,videoScan=!!paging?.video_discovery_scan;
+  const pages=[...state.loadedPages].sort((a,b)=>a-b),pageCount=Number(paging?.page_count||0);
+  const pageLabel=pages.length>1?`Header pages ${pages[0].toLocaleString()}–${pages.at(-1).toLocaleString()}`:pages.length?`Header page ${pages[0].toLocaleString()}`:'';
+  const pageText=pageLabel&&pageCount?`<span><b>${pageLabel}</b> of ${pageCount.toLocaleString()}</span>`:'';
   const depth=daysBackFromLoaded(),itemWord=isAllPostsMode()?'binary items':'posts';const depthText=state.articles.length?`<span class="browse-depth"><b>${state.articles.length.toLocaleString()}</b> ${itemWord} loaded • ${depth?`${depth.toLocaleString()} day${depth===1?'':'s'} back`:'latest'}</span>`:'';
-  const retained=state.articlePaging?Math.max(0,Number(state.articlePaging.high||0)-Number(state.articlePaging.low||0)+1):0;
-  const videoScanText=videoScan?(state.smartBinaryPending?'<span>Searching older headers for complete videos…</span>':`<span>${Math.max(0,Number(state.articlePaging?.video_header_positions||0)).toLocaleString()} header positions checked for videos</span>`):'';
+  const retained=pageCount?articleNumberSpan(paging):0;
+  const videoScanText=videoScan?(state.smartBinaryPending?'<span>Searching older headers for complete videos…</span>':`<span>${Math.max(0,Number(paging.video_header_positions||0)).toLocaleString()} header positions checked for videos</span>`):'';
+  const scanText=paging?.smart_binary_scan&&paging.header_positions>0&&Number.isFinite(paging.raw_header_count)?`<span>Latest scan returned <b>${paging.raw_header_count.toLocaleString()}</b> headers from ${paging.header_positions.toLocaleString()} positions</span>`:'';
+  const offlineCov=state.browseIndexCoverage;
+  const offlineRange=offlineCov?.ranges?.length?` • coverage ${offlineCov.ranges.map(([a,b])=>`${a.toLocaleString()}–${b.toLocaleString()}`).slice(0,3).join(', ')}${offlineCov.gap_count?` (${offlineCov.gap_count} gap${offlineCov.gap_count===1?'':'s'})`:''}`:'';
+  const offlineBadge=state.browseOfflineIndex?`<span class="offline-index-chip" title="${escapeHtml(state.browseOfflineReason||'Provider unreachable')}">Offline — local header index${offlineRange}</span>`:'';
   els.articleSummary.classList.remove('hidden');els.articlesList.classList.add('has-summary');
-  els.articleSummary.innerHTML=`<span><b>${images.toLocaleString()}</b> images</span><span><b>${videos.toLocaleString()}</b> videos</span><span><b>${unseen.toLocaleString()}</b> unseen</span>${fresh?`<span class="new-summary"><b>${fresh.toLocaleString()}</b> new this visit</span>`:''}<span><b>${previewable.toLocaleString()}</b> previewable</span>${videoScanText}${pageText}${depthText}${retained?`<span><b>${formatCount(retained)}</b> retained range</span>`:''}${elapsedMs?`<span>${elapsedMs} ms</span>`:''}`;
+  els.articleSummary.innerHTML=`${offlineBadge}${pageText}${depthText}<span><b>${images.toLocaleString()}</b> image${images===1?'':'s'} loaded</span><span><b>${videos.toLocaleString()}</b> video${videos===1?'':'s'} loaded</span><span><b>${unseen.toLocaleString()}</b> unseen</span>${fresh?`<span class="new-summary"><b>${fresh.toLocaleString()}</b> new this visit</span>`:''}<span title="Complete image and video posts in the loaded headers"><b>${previewable.toLocaleString()}</b> previewable</span>${videoScanText}${scanText}${retained?`<span title="The provider’s article-number range can include gaps and separate parts of the same file."><b>${formatCount(retained)}</b> retained article positions</span>`:''}${elapsedMs?`<span>${elapsedMs} ms</span>`:''}`;
 }
 function clearPreviewUnavailableForGroup(group){
   const prefix=`${state.providerId}|${group}|`;
@@ -805,41 +1997,194 @@ function appendGalleryPage(changes, anchors, scrollTop){
   scheduleBrowsingMemoryTrim();
   return true;
 }
-function articlePageRequest(page,{refresh=false,progressive=false}={}){const videos=browserPerfMode()==='videos';return browsePayload({provider_id:state.providerId,group:state.selectedGroup,limit:Number(els.articleLimit.value),page,media_only:false,content_filter:browserPerfMode(),smart_binaries:!videos,video_discovery:videos,progressive:progressive||videos,refresh})}
-function headerPrefetchMatches(page){const p=state.headerPrefetch;return !!(p&&p.page===page&&p.group===state.selectedGroup&&p.provider===state.providerId&&p.session===state.browseSessionToken)}
-async function warmPrefetchedPageThumbnails(data,page,group,provider,session){
-  if(!data?.articles?.length||group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken||activeDownloadTraffic())return;
-  // Lowest-priority speculation: warm only a handful of the next page's first
-  // complete images, sequentially, and stop the instant foreground demand returns.
-  const candidates=data.articles.filter(a=>a?.media?.kind==='image'&&a.complete&&!a.small_image_suppressed&&!a.cached_thumbnail_url&&!isSpamFiltered(a)).slice(0,4);
-  if(!candidates.length)return;
-  await new Promise(r=>setTimeout(r,350));
-  for(const a of candidates){
-    if(group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken||activeDownloadTraffic()||state.thumbActive>0||state.thumbQueue.length){state.speculativeThumbStats.cancelled++;break}
-    if(isSpamFiltered(a))continue;
-    state.speculativeThumbStats.started++;
-    try{
-      const result=await thumbnailImageApiTimed(browsePayload({provider_id:provider,group:articleGroup(a),segments:segmentPayload(a),media:a.media,thumbnail_lanes:1,content_filter:browserPerfMode()}),browseRequestOptions(),'speculative',{priority:2,role:'speculative-page'});
-      if(result?.suppressed_small){a.small_image_suppressed=true;a.media_meta={...(a.media_meta||{}),width:Number(result.width||0),height:Number(result.height||0)}}
-      else if(result?.thumbnail_url){a.cached_thumbnail_token=result.thumbnail_token||'';a.cached_thumbnail_url=result.thumbnail_url}
-      state.speculativeThumbStats.completed++;
-    }catch(e){if(e?.code==='browse-cancelled')break}
+function articlePageRequest(page,{refresh=false,progressive=false,budget=0}={}){
+  const direction=state.browseDirection||'newest';
+  const anchor=!refresh&&page>1?Number(state.articlePaging?.[direction==='oldest'?'low':'high']||0):0;
+  return browsePayload({provider_id:state.providerId,group:state.selectedGroup,limit:Number(els.articleLimit.value),page,direction,anchor,header_budget:budget,media_only:false,content_filter:'all',smart_binaries:true,progressive,refresh});
+}
+function hasNextBrowsePage(p=state.articlePaging){return !!(p?.has_next??p?.has_older)}
+function nextBrowsePage(p=state.articlePaging){return Number(p?.next_page??p?.next_older_page??(state.articlePage+1))}
+function browseResponsePaging(data){
+  return data.paging?{...data.paging,header_positions:data.header_positions,raw_header_count:data.raw_header_count}:null;
+}
+function changeArticleSort(){
+  const sort=els.articleSort.value;
+  saveGroupPreferences({article_sort:sort});
+  if(!state.selectedGroup||state.searchMode||!['oldest','newest'].includes(sort)||sort===(state.browseDirection||'newest')){sortArticles();return}
+  state.browseDirection=sort;
+  state.articlePaging=null;
+  state.loadedPages.clear();
+  loadArticles({page:1});
+}
+const backgroundArchiveRows=new WeakMap();
+let backgroundTimer=null, backgroundRequest=null, backgroundScan=null, archiveForegroundCount=0;
+function cancelBackgroundDetails(kind){
+  clearTimeout(backgroundTimer);backgroundTimer=null;
+  if(backgroundRequest&&(!kind||backgroundRequest.kind===kind))backgroundRequest.controller.abort();
+  updateBrowseStop();
+}
+function scheduleBackgroundDetails(delay=450){
+  if(backgroundTimer||backgroundRequest||!activeBrowseSession||!state.articles.length||
+    document.hidden||state.browseStopped||state.viewerOpen||state.activeView!=='browse'||state.searchMode)return;
+  backgroundTimer=setTimeout(warmBackgroundDetails,delay);
+}
+function backgroundCandidate(a,member=null,group=null){
+  if(!a||backgroundScan.attempted.has(a)||isSpamFiltered(a)||isPosterBlocked(a)||
+     (browseEdits.size&&browseEdits.get(browseEditKey(a))===''))return null;
+  if(a.media?.kind==='image'&&a.complete&&a.bytes>0&&a.bytes<=4*1024*1024&&!a.cached_thumbnail_url&&!a.small_image_suppressed){
+    const key=previewKey(a);
+    if(!state.imageThumbCache.has(key)&&!state.imageThumbPromises.has(key))return {a,kind:'thumbnail',key};
   }
+  if(!a.archive_inspection&&Number(a.segment_total)>1){
+    const descriptor=member?.descriptor||binarySetDescriptor(a);
+    if(descriptor&&['RAR','ZIP','7Z'].includes(descriptor.family)&&
+      (descriptor.order===1||descriptor.pattern==='zip_main')&&a.segments?.some(s=>Number(s.part)===1&&s.article&&s.message_id)){
+      return {a,kind:'archive',group};
+    }
+  }
+  if(!a.archive_inspection&&group&&archiveSidecarCandidate(group.related))return {a,kind:'archive',group};
+  return null;
 }
-function prefetchOlderArticles(){
-  if(continuousJumpHeld()||!state.selectedGroup||state.searchMode||!state.continuousMode||state.continuousLoading||state.smartBinaryPending||!state.articlePaging?.has_older)return;
-  if(spamFilterEmptiedView())return;
-  const page=Number(state.articlePaging?.next_older_page||state.articlePage+1);if(!page||headerPrefetchMatches(page))return;
-  const group=state.selectedGroup,provider=state.providerId,session=state.browseSessionToken;
-  const promise=api('/api/articles',articlePageRequest(page,{progressive:false}),browseRequestOptions()).then(data=>{warmPrefetchedPageThumbnails(data,page,group,provider,session);return data}).catch(e=>{if(e?.code!=='browse-cancelled')console.warn('Header prefetch failed',e);throw e});
-  state.headerPrefetch={page,group,provider,session,promise,started:performance.now()};
+function visibleArchiveCandidate(){
+  if(!isArchiveMode())return null;
+  const viewport=els.articlesList.getBoundingClientRect();
+  const rows=[...els.articlesList.querySelectorAll('.archive-set')].filter(row=>{
+    const rect=row.getBoundingClientRect();
+    return rect.bottom>viewport.top&&rect.top<viewport.bottom;
+  });
+  rows.sort((a,b)=>Number(b.open)-Number(a.open));
+  for(const row of rows){
+    const info=backgroundArchiveRows.get(row);
+    const member=archiveSampleMember(info?.members||[],{sidecar:!!archiveSidecarCandidate(info?.group.related)});
+    const candidate=member&&backgroundCandidate(member.a,member,info.group);
+    if(candidate)return candidate;
+  }
+  return null;
 }
-function schedulePredictiveHeaderPrefetch(){
-  if(continuousJumpHeld()||!els.articlesList||!state.selectedGroup||state.browseScrollDirection<0)return;
-  const el=els.articlesList,remaining=Math.max(0,el.scrollHeight-(el.scrollTop+el.clientHeight)),velocity=Math.abs(Number(state.browseScrollVelocity||0));
-  const lead=Math.max(4200,el.clientHeight*(3.5+Math.min(4,velocity*2.2)));if(remaining<=lead)prefetchOlderArticles();
+async function warmBackgroundDetails(){
+  backgroundTimer=null;
+  const session=activeBrowseSession,provider=state.providers.find(item=>item.id===state.providerId);
+  if(!session||!provider||Number(provider.connections||0)<3||document.hidden||state.browseStopped||state.viewerOpen||
+    state.activeView!=='browse'||state.searchMode||state.browseOfflineIndex||activeDownloadTraffic()||
+    state.thumbActive||state.thumbQueue.length||archiveForegroundCount||
+    Date.now()-Number(state.lastBrowseScrollTs||0)<500||photoGalleryNeedsProviderPassword())return;
+
+  const items=state.articles;
+  if(backgroundScan?.session!==session)backgroundScan={session,items,position:0,attempted:new WeakSet()};
+  if(backgroundScan.items!==items){backgroundScan.items=items;backgroundScan.position=0;}
+  const scan=backgroundScan;
+  let candidate=visibleArchiveCandidate(),fromCatalogue=false;
+  const end=Math.min(items.length,scan.position+128);
+  while(!candidate&&scan.position<end){
+    candidate=backgroundCandidate(items[scan.position++]);
+    fromCatalogue=!!candidate;
+  }
+  if(!candidate){if(scan.position<items.length)scheduleBackgroundDetails();return;}
+
+  const {a,kind,key,group}=candidate,controller=new AbortController(),parent=session.controller.signal;
+  const abort=()=>controller.abort();
+  parent.addEventListener('abort',abort,{once:true});
+  backgroundRequest={controller,kind};
+  const options={signal:controller.signal,timeoutMs:8000};
+  let retry=false;
+  scan.attempted.add(a);
+  updateBrowseStop();
+  try{
+    if(kind==='archive'){
+      const result=await fetchArchiveContents(a,group,options,{background:true});
+      if(!controller.signal.aborted&&session===activeBrowseSession&&result){
+        // Sidecars that arrive later can still improve an inconclusive sampling result.
+        if(result.names?.length||result.title||result.coverage==='password_required')applyArchiveInspection(a,result);
+      }
+    }else{
+      state.speculativeThumbStats.started++;
+      const result=await thumbnailImageApiTimed(browsePayload({provider_id:provider.id,group:articleGroup(a),
+        segments:segmentPayload(a),media:a.media,thumbnail_only:true,thumbnail_lanes:1,content_filter:'all'}),
+      options,'speculative',{priority:2,role:'speculative-page'});
+      retry=result.reason==='preview-busy';
+      if(!controller.signal.aborted&&session===activeBrowseSession){
+        if(!retry)state.speculativeThumbStats.completed++;
+        if(result.suppressed_small){a.small_image_suppressed=true;a.media_meta={...(a.media_meta||{}),width:Number(result.width||0),height:Number(result.height||0)}}
+        if(result.thumbnail_url&&!result.thumbnail_fallback&&!result.full_preview_fallback){
+          boundedCacheSet(state.imageThumbCache,key,{...result,url:result.thumbnail_url},browseCacheLimits().thumb);
+          a.cached_thumbnail_url=result.thumbnail_url;
+          a.cached_thumbnail_token=result.thumbnail_token||'';
+          scheduleThumbnailDemandScan();
+        }
+      }
+    }
+  }catch(error){
+    retry=error.status===429||controller.signal.aborted;
+  }finally{
+    parent.removeEventListener('abort',abort);
+    if(kind==='thumbnail'&&(retry||controller.signal.aborted))state.speculativeThumbStats.cancelled++;
+    if(retry&&session===activeBrowseSession){
+      scan.attempted.delete(a);
+      if(fromCatalogue&&scan.items===state.articles)scan.position--;
+    }
+    backgroundRequest=null;
+    updateBrowseStop();
+  }
+  scheduleBackgroundDetails(retry?1600:450);
 }
-function scheduleProgressiveBinaryCompletion(page,generation,attempt=0){
+let catalogueTimer=null, autoBrowseDemand=null, browseWindowStart=1, browseForegroundLoading=false, browseResumePage=0, browseRequestedPage=1;
+function resetAutomaticBrowse(){
+  autoBrowseDemand={paused:false,failures:0,retryAt:0};
+}
+function pauseAutomaticBrowse(){
+  if(autoBrowseDemand)autoBrowseDemand.paused=true;
+}
+function automaticBrowseAllowed(){
+  return !!(activeBrowseSession&&state.activeView==='browse'&&!document.hidden&&!browseForegroundLoading
+    &&!continuousJumpHeld()&&state.selectedGroup&&!state.searchMode&&state.continuousMode&&!state.browseStopped&&!state.browseOfflineIndex
+    &&!state.continuousLoading&&!state.smartBinaryPending&&!archiveForegroundCount&&hasNextBrowsePage()
+    &&!autoBrowseDemand?.paused);
+}
+function reserveAutomaticBrowse(page){
+  if(!automaticBrowseAllowed())return null;
+  if(!autoBrowseDemand)resetAutomaticBrowse();
+  if(page<=state.articlePage||state.loadedPages.has(page)){
+    pauseAutomaticBrowse();
+    return null;
+  }
+  return {demand:autoBrowseDemand,previous:state.articlePaging};
+}
+function settleAutomaticBrowse(reservation,data){
+  if(!reservation||reservation.demand!==autoBrowseDemand)return;
+  if(!automaticBrowseAdvances(reservation.previous,data?.paging)||data?.smart_binary_background_error){
+    pauseAutomaticBrowse();
+    return;
+  }
+  autoBrowseDemand.failures=0;autoBrowseDemand.retryAt=0;
+}
+function automaticBrowseAdvances(previous,paging){
+  return paging&&Number(paging.page)>Number(previous?.page||0)
+    &&(paging.direction==='oldest'?Number(paging.end)>Number(previous?.end||0):Number(paging.start)<Number(previous?.start||Infinity))
+    &&(!hasNextBrowsePage(paging)||nextBrowsePage(paging)>Number(paging.page));
+}
+function scheduleCatalogue(){
+  if(catalogueTimer||!automaticBrowseAllowed())return;
+  const session=activeBrowseSession;
+  catalogueTimer=setTimeout(()=>{
+    catalogueTimer=null;
+    if(session!==activeBrowseSession||!automaticBrowseAllowed())return;
+    if(activeDownloadTraffic()&&Number(effectivePreviewProvider()?.connections||0)<3){
+      scheduleCatalogue();return;
+    }
+    void loadOlderArticles({automatic:true});
+  },Math.max(activeDownloadTraffic()?1800:700,(autoBrowseDemand?.retryAt||0)-Date.now()));
+  updateBrowseStop();
+}
+async function resumeCatalogue(){
+  resetAutomaticBrowse();
+  if(!activeBrowseSession)await rotateBrowsePreviewSession();
+  updateContinuousSentinelInPlace();
+  scheduleCatalogue();
+}
+function scheduleProgressiveBinaryCompletion(request,generation,attempt=0,reservation=null){
+  const page=request.page;
+  progressivePageRequest=request;
+  updateBrowseStop();
   if(state.progressiveBinaryTimer)clearTimeout(state.progressiveBinaryTimer);const group=state.selectedGroup,provider=state.providerId,session=state.browseSessionToken;
   // Deep multipart reconstruction can legitimately take longer than the first dozen
   // cache polls on groups with large opaque yEnc streams.  Older builds stopped after
@@ -849,69 +2194,125 @@ function scheduleProgressiveBinaryCompletion(page,generation,attempt=0){
   const delay=attempt<12?Math.min(900,220+attempt*70):attempt<45?1200:attempt<120?1800:2500;
   state.progressiveBinaryTimer=setTimeout(async()=>{
     state.progressiveBinaryTimer=null;if(generation!==state.galleryGeneration||group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken)return;
-    try{const data=await api('/api/articles',articlePageRequest(page,{progressive:true}),browseRequestOptions());
+    try{const data=await api('/api/articles',{...request,refresh:false,progressive:true},browseRequestOptions());
       if(generation!==state.galleryGeneration||group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken)return;
-      if(data.smart_binary_pending){state.smartBinaryPending=true;scheduleProgressiveBinaryCompletion(page,generation,attempt+1);return}
-      state.smartBinaryPending=false;
+      if(data.smart_binary_pending){state.smartBinaryPending=true;scheduleProgressiveBinaryCompletion(request,generation,attempt+1,reservation);return}
+      state.smartBinaryPending=false;progressivePageRequest=null;updateBrowseStop();
       if(data.smart_binary_background_error)toast('Video/header discovery stopped early: '+String(data.smart_binary_background_error).slice(0,160),'error');
       if(state.articlePage!==page){updateContinuousSentinelInPlace();return}
       const anchors=captureBrowseAnchors(),scroll=els.articlesList.scrollTop;
       const isAppend=state.loadedPages.size>1&&Math.min(...state.loadedPages)<page;
-      state.articles=mergeArticlePages(isAppend?state.articles:[],data.articles);
+      state.articles=mergeArticlePages(isAppend?state.articles:[],data.articles?.map(a=>
+        mergeArticleDetails(state.articles[loadedArticlePosition(articleKey(a))],a)));
       invalidateGalleryThumbnailIndices();
-      state.articlePaging=data.paging||state.articlePaging;
+      state.articlePaging=browseResponsePaging(data)||state.articlePaging;
       const end=Math.max(page,Number(data.paging?.scanned_page_end||page));for(let p=page;p<=end;p++)state.loadedPages.add(p);
-      state.smartBinaryHeaders=Number(data.smart_binary_headers||state.smartBinaryHeaders||0);sortArticles(false);renderArticles({preserveScroll:true,scrollTop:scroll,anchor:anchors,reason:'progressive-completion'});updateArticlePaging();renderArticleSummary(data.elapsed_ms||0);updateContinuousSentinelInPlace();schedulePredictiveHeaderPrefetch();
+      sortArticles(false);renderArticles({preserveScroll:true,scrollTop:scroll,anchor:anchors,reason:'progressive-completion'});updateArticlePaging();renderArticleSummary(data.elapsed_ms||0);settleAutomaticBrowse(reservation,data);updateContinuousSentinelInPlace();
     }catch(e){
       if(e?.code==='browse-cancelled')return;
       if(generation!==state.galleryGeneration||group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken)return;
-      state.smartBinaryPending=true;scheduleProgressiveBinaryCompletion(page,generation,attempt+1);
+      if(attempt<5){scheduleProgressiveBinaryCompletion(request,generation,attempt+1,reservation);return}
+      state.smartBinaryPending=false;progressivePageRequest=null;pauseAutomaticBrowse();updateBrowseStop();
+      toast(e.message,'error');updateArticlePaging();updateContinuousSentinelInPlace();
     }
   },delay);
 }
-async function loadArticles({page=null,append=false,refresh=false,pageJump=false}={}){
+async function loadArticles({page=null,append=false,refresh=false,pageJump=false,reservation=null,retainResults=false}={}){
   if(!state.selectedGroup)return;
   if(refresh)clearPreviewUnavailableForGroup(state.selectedGroup);
   const targetPage=Math.max(1,Number(page??state.articlePage??1)||1);
-  if(append&&state.continuousLoading)return;
+  if(append&&(state.continuousLoading||browseForegroundLoading))return;
   let generation=state.galleryGeneration;
   if(!append){
-    generation=++state.galleryGeneration;state.thumbQueue=[];state.thumbQueued.clear();resetGalleryVirtualization();resetMediaSetIndex();
-    if(pageJump){state.headerPrefetch=null;armContinuousAfterJump(30000);if(els.articlesList)els.articlesList.scrollTop=0;state.browseScrollTop=0;state.lastBrowseScrollTop=0;state.browseScrollVelocity=0;state.browseScrollDirection=1;}
-    await beginBrowseSession(state.selectedGroup)
+    generation=++state.galleryGeneration;state.thumbQueue=[];state.thumbQueued.clear();
+    if(!retainResults){resetGalleryVirtualization();resetMediaSetIndex();}
+    if(pageJump){armContinuousAfterJump(30000);if(els.articlesList)els.articlesList.scrollTop=0;state.browseScrollTop=0;state.lastBrowseScrollTop=0;state.browseScrollVelocity=0;state.browseScrollDirection=1;}
+    state.continuousLoading=false;
+    resetAutomaticBrowse();
   }
-  if(append)state.continuousLoading=true;
-  setArticleLoading(true,append);
+  if(append)state.continuousLoading=true;else{browseForegroundLoading=true;browseRequestedPage=targetPage}
+  setArticleLoading(true,append,{retainResults});updateBrowseStop();
   if(pageJump&&els.articlesList)els.articlesList.scrollTop=0;
   try{
-    let data;if(append&&headerPrefetchMatches(targetPage)){const prefetched=state.headerPrefetch;state.headerPrefetch=null;data=await prefetched.promise}else data=await api('/api/articles',articlePageRequest(targetPage,{refresh,progressive:!append}),browseRequestOptions());
-    if(generation!==state.galleryGeneration)return;
-    const incoming=data.articles||[];hydrateServerThumbnailHints(incoming);state.smartBinaryHeaders=Number(data.smart_binary_headers||0);state.smartBinaryPending=!!data.smart_binary_pending;
-    const liveAnchors=append?captureBrowseAnchors():null;
-    const liveScroll=append?els.articlesList.scrollTop:0;
+    const session=append&&activeBrowseSession?activeBrowseSession:await beginBrowseSession(state.selectedGroup);
+    if(generation!==state.galleryGeneration||session!==activeBrowseSession)return;
+    const request=articlePageRequest(targetPage,{refresh,progressive:!append});
+    const data=await api('/api/articles',request,browseRequestOptions());
+    if(generation!==state.galleryGeneration||session!==activeBrowseSession)return;
+    recordProviderHealth(state.providerId,true);
+    state.browseOfflineIndex=Boolean(data.offline_index);
+    state.browseOfflineReason=String(data.offline_reason||'');
+    state.browseIndexCoverage=data.index_coverage||null;
+    if(reservation&&!automaticBrowseAdvances(reservation.previous,data.paging)){
+      pauseAutomaticBrowse();return;
+    }
+    const incoming=data.articles||[];hydrateServerThumbnailHints(incoming);state.smartBinaryPending=!!data.smart_binary_pending;
+    const liveAnchors=append||retainResults?captureBrowseAnchors():null;
+    const liveScroll=append||retainResults?els.articlesList.scrollTop:0;
     const changes=append?appendSortedArticles(incoming):null;
-    if(!append){state.articles=mergeArticlePages([],incoming);sortArticles(false);}
-    const loadedStart=Number(data.paging?.page||targetPage),loadedEnd=Math.max(loadedStart,Number(data.paging?.scanned_page_end||loadedStart));if(append){for(let pg=loadedStart;pg<=loadedEnd;pg++)state.loadedPages.add(pg)}else{state.loadedPages=new Set();for(let pg=loadedStart;pg<=loadedEnd;pg++)state.loadedPages.add(pg)};
+    if(!append){state.articles=mergeArticlePages(retainResults?state.articles:[],incoming);sortArticles(false);}
+    const loadedStart=Number(data.paging?.page||targetPage),loadedEnd=Math.max(loadedStart,Number(data.paging?.scanned_page_end||loadedStart));if(!append&&!retainResults)state.loadedPages=new Set();for(let pg=loadedStart;pg<=loadedEnd;pg++)state.loadedPages.add(pg);
 
-    state.articlePaging=data.paging||null;
+    state.articlePaging=browseResponsePaging(data);
     state.articlePage=Number(data.paging?.page||1);
+    if(!append&&!retainResults)browseWindowStart=state.articlePage;
     if(data.group?.name)mergeTrackedGroupStatus([data.group]);
-    if(!append)state.selectedArticleKey='';
+    if(!append&&!retainResults)state.selectedArticleKey='';
     if(!append||!appendGalleryPage(changes,liveAnchors,liveScroll)){
       if(append){generation=++state.galleryGeneration;state.thumbQueue=[];state.thumbQueued.clear();}
-      renderArticles({preserveScroll:append&&!pageJump,scrollTop:pageJump?0:liveScroll,anchor:pageJump?null:liveAnchors,reason:append?'continuous-page':'page-load'});
+      renderArticles({preserveScroll:(append||retainResults)&&!pageJump,scrollTop:pageJump?0:liveScroll,anchor:pageJump?null:liveAnchors,reason:append?'continuous-page':'page-load'});
     }
-    perfRecord('headers',Number(data.elapsed_ms||0));updateArticlePaging();renderArticleSummary(data.elapsed_ms||0);if(data.cache_source&&data.cache_source!=='provider')els.articleSummary.insertAdjacentHTML('beforeend',`<span class="header-cache-chip">⚡ ${escapeHtml(data.cache_source)}${Number(data.cache_age_seconds||0)?` • ${Number(data.cache_age_seconds)}s`:''}</span>`);if(pageJump){armContinuousAfterJump(1350);requestAnimationFrame(()=>{if(generation===state.galleryGeneration){els.articlesList.scrollTop=0;scheduleThumbnailDemandScan()}})}if(state.smartBinaryPending)scheduleProgressiveBinaryCompletion(targetPage,generation);else if(!pageJump)schedulePredictiveHeaderPrefetch();
+    perfRecord('headers',Number(data.elapsed_ms||0));updateArticlePaging();renderArticleSummary(data.elapsed_ms||0);if(data.cache_source&&data.cache_source!=='provider')els.articleSummary.insertAdjacentHTML('beforeend',`<span class="header-cache-chip">⚡ ${escapeHtml(data.cache_source)}${Number(data.cache_age_seconds||0)?` • ${Number(data.cache_age_seconds)}s`:''}</span>`);if(pageJump){armContinuousAfterJump(1350);requestAnimationFrame(()=>{if(generation===state.galleryGeneration){els.articlesList.scrollTop=0;scheduleThumbnailDemandScan()}})}if(state.smartBinaryPending)scheduleProgressiveBinaryCompletion(request,generation,0,reservation);else settleAutomaticBrowse(reservation,data);
   }catch(e){
-    if(generation===state.galleryGeneration&&e?.code!=='browse-cancelled'){if(pageJump)armContinuousAfterJump(350);toast(e.message,'error');if(!append){state.articles=[];state.loadedPages.clear();renderArticles({preserveScroll:false,reason:'load-error'});}}
+    if(generation===state.galleryGeneration&&e?.code!=='browse-cancelled'){
+      recordProviderHealth(state.providerId,false,e);
+      const automatic=reservation?.demand;
+      if(automatic&&automatic===autoBrowseDemand&&automatic.failures<2&&(!e.status||e.status===429||e.status>=500)){
+        automatic.retryAt=Date.now()+1500*2**automatic.failures;
+        automatic.failures++;
+      }else{
+        pauseAutomaticBrowse();
+        if(pageJump)armContinuousAfterJump(350);
+        toast(e.message,'error');
+        if(!append&&!retainResults){state.articles=[];state.loadedPages.clear();renderArticles({preserveScroll:false,reason:'load-error'});}
+        else if(retainResults){renderArticles({preserveScroll:true,reason:'reconnect-load-error'});}
+      }
+    }
   }finally{
-    if(generation===state.galleryGeneration){state.continuousLoading=false;setArticleLoading(false,append);updateContinuousSentinelInPlace();}
+    if(generation===state.galleryGeneration){
+      state.continuousLoading=false;browseForegroundLoading=false;
+      setArticleLoading(false,append);updateBrowseStop();updateContinuousSentinelInPlace();
+      if(!pageJump)scheduleCatalogue();
+      scheduleBackgroundDetails();
+    }
   }
 }
-async function loadOlderArticles(){
+async function loadOlderArticles({automatic=false}={}){
   if(state.searchMode){goToArticlePage(state.articlePage+1);return}
-  if(!state.articlePaging?.has_older||state.continuousLoading||state.smartBinaryPending)return;
-  await loadArticles({page:Number(state.articlePaging?.next_older_page||state.articlePage+1),append:true});
+  if(!hasNextBrowsePage()||state.continuousLoading||state.smartBinaryPending||browseForegroundLoading)return;
+  const page=nextBrowsePage();
+  let reservation=null;
+  if(automatic){
+    if(!automaticBrowseAllowed())return;
+    reservation=reserveAutomaticBrowse(page);if(!reservation){updateContinuousSentinelInPlace();return}
+  }else{
+    resetAutomaticBrowse();
+  }
+  if(page<=state.articlePage)return;
+  await loadArticles({page,append:true,reservation});
+}
+function updateBrowseStop(){
+  const stop=$('stopBrowseBtn');
+  if(stop)stop.classList.toggle('hidden',!browseForegroundLoading&&!state.continuousLoading&&!state.smartBinaryPending&&!catalogueTimer&&!state.browseRequestsInFlight&&!backgroundRequest&&!state.thumbActive&&!state.thumbQueue.length);
+}
+function stopBrowse({render=true}={}){
+  cancelBackgroundDetails();
+  state.galleryGeneration++;
+  browseForegroundLoading=false;state.continuousLoading=false;
+  state.browseStopped=true;state.thumbQueue=[];state.thumbQueued.clear();
+  cancelBrowseSession();pauseAutomaticBrowse();
+  setArticleLoading(false);updateBrowseStop();
+  if(render)renderArticles({preserveScroll:true,reason:'browse-stopped'});
 }
 function updateArticlePaging(){
   const p=state.articlePaging;
@@ -921,37 +2322,53 @@ function updateArticlePaging(){
   const pages=Math.max(0,Number(p.page_count||0));
   const current=Math.max(1,Number(p.page||1));
   const searchPaging=p.mode==='search'||state.searchMode;
-  els.olderArticlesBtn.disabled=!p.has_older||state.continuousLoading||state.smartBinaryPending;
-  els.newerArticlesBtn.disabled=!p.has_newer;
-  els.latestArticlesBtn.disabled=!p.has_newer;
+  const previous=!!(p.has_previous??p.has_prev??p.has_newer),oldest=!searchPaging&&p.direction==='oldest';
+  els.olderArticlesBtn.disabled=!hasNextBrowsePage(p)||state.continuousLoading||state.smartBinaryPending;
+  els.newerArticlesBtn.disabled=!previous;
+  els.latestArticlesBtn.disabled=!previous;
   els.articlePageInput.disabled=pages===0;
   els.articlePageInput.min='1';els.articlePageInput.max=String(Math.max(1,pages));els.articlePageInput.value=String(current);
   els.articlePageTotal.textContent=pages?`of ${pages.toLocaleString()}`:'of 0';
   els.exitGroupSearchBtn.classList.toggle('hidden',!searchPaging);
-  els.latestArticlesBtn.textContent=searchPaging?'First':'Latest';
-  els.latestArticlesBtn.title=searchPaging?'Return to the first page of search matches':'Return to the newest retained headers';
-  els.olderArticlesBtn.textContent=!searchPaging&&state.continuousMode?'← Load older':'← Older';
+  const forward=oldest?'newer':'older',back=oldest?'Older':'Newer';
+  els.latestArticlesBtn.textContent=searchPaging?'First':oldest?'Oldest':'Latest';
+  els.latestArticlesBtn.title=searchPaging?'Return to the first page of search matches':`Return to the ${oldest?'oldest':'newest'} retained headers`;
+  els.olderArticlesBtn.textContent=!searchPaging&&state.continuousMode?`Load ${forward}`:`${forward[0].toUpperCase()+forward.slice(1)}`;
+  els.olderArticlesBtn.title=`Load the next ${forward} range of headers`;
+  els.newerArticlesBtn.textContent=back;
+  els.newerArticlesBtn.title=`Return to the previous ${back.toLowerCase()} range of headers`;
   if(searchPaging){
     const count=Number(p.result_count||0),from=Number(p.start||0),to=Number(p.end||0);const q=state.groupSearchJob?.query||'';
     els.articleRangeLabel.textContent=count?`Matches ${from.toLocaleString()}–${to.toLocaleString()} of ${count.toLocaleString()} • “${q}”`:`No matches yet • “${q}”`;
   }else{
     const loaded=[...state.loadedPages].sort((a,b)=>a-b),scanWord=p.video_discovery_scan?'searched':p.smart_binary_scan?'scanned':'loaded';const loadedText=loaded.length>1?`Header pages ${loaded[0].toLocaleString()}–${loaded[loaded.length-1].toLocaleString()} ${scanWord} • `:'';
-    els.articleRangeLabel.textContent=pages?`${loadedText}headers through ${Number(p.start).toLocaleString()} • retained ${Number(p.low).toLocaleString()}–${Number(p.high).toLocaleString()}`:'No retained headers';
+    els.articleRangeLabel.textContent=pages?`${loadedText}${oldest?'Oldest first':'Newest first'} • ${Number(p.start).toLocaleString()}–${Number(p.end).toLocaleString()} • retained ${Number(p.low).toLocaleString()}–${Number(p.high).toLocaleString()}`:'No retained headers';
   }
 }
 function goToArticlePage(page){
   const max=Math.max(1,Number(state.articlePaging?.page_count||1));
   const target=Math.max(1,Math.min(max,Number(page)||1));
   if(target===state.articlePage&&state.articles.length&&state.loadedPages.size===1)return;
-  if(state.searchMode)loadEntireGroupSearchResults(target);else loadArticles({page:target,append:false,pageJump:true});
+  if(state.groupSearchJob?.source==='local_index'&&state.searchMode)searchLocalHeaderIndex(target);
+  else if(state.searchMode)loadEntireGroupSearchResults(target);
+  else loadArticles({page:target,append:false,pageJump:true});
 }
-function setArticleLoading(on,append=false){
-  if(append){els.olderArticlesBtn.disabled=on||!state.articlePaging?.has_older;updateContinuousSentinelInPlace();return}
-  $('refreshArticlesBtn').disabled=on;els.articleLimit.disabled=on;els.articleSort.disabled=on;els.contentFilter.disabled=on;els.galleryViewBtn.disabled=on;els.listViewBtn.disabled=on;els.articleSearch.disabled=on;els.clearArticleSearchBtn.disabled=on;els.olderArticlesBtn.disabled=on;els.newerArticlesBtn.disabled=on;els.latestArticlesBtn.disabled=on;els.articlePageInput.disabled=on;els.entireGroupSearchBtn.disabled=on||!state.selectedGroup;if(els.thumbnailSize)els.thumbnailSize.disabled=on;if(els.continuousBrowseBtn)els.continuousBrowseBtn.disabled=on;
+function setArticleLoading(on,append=false,{retainResults=false}={}){
+  if(append){els.olderArticlesBtn.disabled=on||!hasNextBrowsePage();updateContinuousSentinelInPlace();return}
+  const keepExisting=Boolean(on&&retainResults&&state.articles.length>0);
+  $('refreshArticlesBtn').disabled=on;els.articleLimit.disabled=on;els.articleSort.disabled=false;els.contentFilter.disabled=false;els.galleryViewBtn.disabled=on;els.listViewBtn.disabled=on;els.articleSearch.disabled=on;els.clearArticleSearchBtn.disabled=on;els.olderArticlesBtn.disabled=on;els.newerArticlesBtn.disabled=on;els.latestArticlesBtn.disabled=on;els.articlePageInput.disabled=on;els.entireGroupSearchBtn.disabled=on||!state.selectedGroup;if(els.thumbnailSize)els.thumbnailSize.disabled=on;if(els.continuousBrowseBtn)els.continuousBrowseBtn.disabled=on;
+  if(els.articlesList)els.articlesList.setAttribute('aria-busy',on?'true':'false');
   if(on){
-    const mode=effectiveViewMode();els.articlesList.className=`articles-list ${mode==='gallery'?'media-gallery':'article-list-mode'}${isAllPostsMode()?' binary-list-mode-active':''}`;applyThumbnailSize();
+    if(keepExisting){
+      if(els.articleSummary&&!els.articleSummary.classList.contains('hidden')&&!els.articleSummary.querySelector('.reconnect-refresh-chip')){
+        els.articleSummary.insertAdjacentHTML('beforeend','<span class="header-cache-chip reconnect-refresh-chip">Refreshing…</span>');
+      }
+      return;
+    }
+    const mode=effectiveViewMode();els.articlesList.classList.remove('empty-state');els.articlesList.className=`articles-list ${mode==='gallery'?'media-gallery':'article-list-mode'}${isAllPostsMode()?' binary-list-mode-active':''}`;applyThumbnailSize();
     els.articlesList.innerHTML=mode==='gallery'?'<div class="gallery-loading">'+('<div class="gallery-skeleton"></div>'.repeat(8))+'</div>':('<div class="loading-line"></div>'.repeat(10));
   }else{
+    els.articleSummary?.querySelectorAll('.reconnect-refresh-chip').forEach(x=>x.remove());
     els.articleLimit.disabled=false;els.articleSort.disabled=false;els.contentFilter.disabled=false;els.articleSearch.disabled=false;els.clearArticleSearchBtn.disabled=false;els.entireGroupSearchBtn.disabled=!state.selectedGroup;if(els.thumbnailSize)els.thumbnailSize.disabled=false;if(els.continuousBrowseBtn)els.continuousBrowseBtn.disabled=false;updateArticlePaging();updateArticleSearchUi();applyThumbnailSize();updateContinuousButton();updateBrowseModeControls();
   }
 }
@@ -981,11 +2398,13 @@ function sortArticles(render=true){
   const anchors=render?captureBrowseAnchors():null;
   const sort=els.articleSort.value,previous=articleOrders.get(state.articles);
   const reverseDateOrder=(previous==='newest'&&sort==='oldest')||(previous==='oldest'&&sort==='newest');
-  if(reverseDateOrder)reverseArticleDateOrder(state.articles);
+  const tail=state.articles.at(-1);
+  if(reverseDateOrder&&(!tail||!articleSortValue(tail).invalidDate))reverseArticleDateOrder(state.articles);
   else state.articles.sort(articleComparator(sort));
   articleOrders.set(state.articles,sort);
   articleIndexSource=null;
   state.articleProjection=null;
+  archiveProjection=null;
   if(render){
     invalidateGalleryThumbnailIndices();
     renderArticles({anchor:anchors});
@@ -1009,10 +2428,10 @@ function parseQuickQuery(raw){
 function articleFilter(filter,query,status,showBlocked,spamLevel){
   const parsed=query?parseQuickQuery(query):null;
   return a=>{
-    const contentMatch=filter==='all'||(filter==='media'&&['image','video'].includes(a.media?.kind))||(filter==='images'&&a.media?.kind==='image')||(filter==='videos'&&a.media?.kind==='video');
-    if(!contentMatch)return false;
+    const contentMatch=(filter==='all'||filter==='archives')||(filter==='media'&&['image','video'].includes(a.media?.kind))||(filter==='images'&&a.media?.kind==='image')||(filter==='videos'&&a.media?.kind==='video');
+    if(!contentMatch||(browseEdits.size&&browseEdits.get(browseEditKey(a))===''))return false;
     if(spamLevel>0&&a.spam_score>=spamLevel)return false;
-    if(filter!=='all'&&(!a.complete||(a.media?.kind!=='video'&&(a.small_image_suppressed||state.unsupportedMediaKeys.has(previewKey(a))||state.unpreviewableMediaKeys.has(previewKey(a))))))return false;
+    if(filter!=='all'&&filter!=='archives'&&(!a.complete||(a.media?.kind!=='video'&&(a.small_image_suppressed||state.unsupportedMediaKeys.has(previewKey(a))||state.unpreviewableMediaKeys.has(previewKey(a))))))return false;
     if(!showBlocked&&isPosterBlocked(a))return false;
     if(status==='new'&&!isArticleNew(a))return false;
     if(status==='unseen'&&isArticleSeen(a))return false;
@@ -1050,14 +2469,14 @@ function filteredArticles({ignoreStatus=false}={}){
 function renderArticleSearchHistory(){
   if(!els.articleSearchHistory)return;const items=(state.articleSearchHistory||[]).slice(0,8);
   if(!items.length){els.articleSearchHistory.classList.add('hidden');els.articleSearchHistory.innerHTML='';return}
-  els.articleSearchHistory.innerHTML=`<div class="local-search-history-head"><span>Recent in this group</span><button type="button" data-search-clear-history>Clear</button></div>${items.map((q,i)=>`<button type="button" class="local-search-history-item" data-search-history-index="${i}"><span>⌕</span><b>${escapeHtml(q)}</b></button>`).join('')}`;
+  els.articleSearchHistory.innerHTML=`<div class="local-search-history-head"><span>Recent in this group</span><button type="button" data-search-clear-history>Clear</button></div>${items.map((q,i)=>`<button type="button" class="local-search-history-item" data-search-history-index="${i}"><span><i class="ui-icon search" aria-hidden="true"></i></span><b>${escapeHtml(q)}</b></button>`).join('')}`;
   els.articleSearchHistory.querySelectorAll('[data-search-history-index]').forEach(btn=>btn.onclick=e=>{e.preventDefault();applyLocalSearch((state.articleSearchHistory||[])[Number(btn.dataset.searchHistoryIndex)]||'',{commit:true});els.articleSearch.focus()});
-  els.articleSearchHistory.querySelector('[data-search-clear-history]')?.addEventListener('click',e=>{e.preventDefault();state.articleSearchHistory=[];renderArticleSearchHistory();captureCurrentGroupState()});
+  els.articleSearchHistory.querySelector('[data-search-clear-history]')?.addEventListener('click',e=>{e.preventDefault();state.articleSearchHistory=[];renderArticleSearchHistory();saveGroupPreferences({recent_searches:[]})});
 }
 function positionArticleSearchHistory(){if(!els.articleSearchHistory||!els.articleSearch)return;const box=els.articleSearch.closest('.article-search-box')||els.articleSearch;const r=box.getBoundingClientRect();const maxW=Math.max(240,Math.min(430,window.innerWidth-32));const width=Math.max(240,Math.min(maxW,r.width));const left=Math.max(16,Math.min(r.left,window.innerWidth-width-16));els.articleSearchHistory.style.left=`${Math.round(left)}px`;els.articleSearchHistory.style.top=`${Math.round(Math.min(window.innerHeight-16,r.bottom+7))}px`;els.articleSearchHistory.style.width=`${Math.round(width)}px`}
 function showArticleSearchHistory(){if(!els.articleSearchHistory||!(state.articleSearchHistory||[]).length)return;renderArticleSearchHistory();positionArticleSearchHistory();els.articleSearchHistory.classList.remove('hidden')}
 function hideArticleSearchHistory(){setTimeout(()=>els.articleSearchHistory?.classList.add('hidden'),120)}
-function rememberLocalSearch(term){const q=String(term||'').trim();if(!q)return;state.articleSearchHistory=[q,...(state.articleSearchHistory||[]).filter(x=>x!==q)].slice(0,8);renderArticleSearchHistory();captureCurrentGroupState()}
+function rememberLocalSearch(term){const q=String(term||'').trim();if(!q)return;state.articleSearchHistory=[q,...(state.articleSearchHistory||[]).filter(x=>x!==q)].slice(0,8);renderArticleSearchHistory();saveGroupPreferences({recent_searches:state.articleSearchHistory})}
 function beginLocalSearchReturn(){if(state.articleSearchReturn||state.articleSearchTerm.trim())return;state.articleSearchReturn={scrollTop:Number(els.articlesList?.scrollTop||0),anchors:captureBrowseAnchors(),selectedKey:state.selectedArticleKey||''}}
 function updateArticleSearchUi(matchCount=null){
   const active=!!state.articleSearchTerm.trim();
@@ -1083,16 +2502,100 @@ function currentEntireSearchCriteria(){const min=Math.max(0,Number(els.entireSea
 function applyEntireSearchCriteria(saved){const f=saved?.filters||{};els.entireGroupSearchInput.value=saved?.query||'';els.entireSearchKind.value=f.kind||'all';els.entireSearchPoster.value=f.poster||'';els.entireSearchMinMb.value=f.min_bytes?String(Math.round(Number(f.min_bytes)/1048576)):'';els.entireSearchMaxMb.value=f.max_bytes?String(Math.round(Number(f.max_bytes)/1048576)):'';els.entireSearchAge.value=String(Number(f.age_days||0));els.entireSearchExtensions.value=(f.extensions||[]).join(', ')}
 function renderSavedSearches(){if(!els.savedSearchSelect)return;els.savedSearchSelect.innerHTML='<option value="">— Choose saved search —</option>'+state.savedSearches.map(x=>`<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)}</option>`).join('');els.savedSearchSelect.value=state.savedSearches.some(x=>x.id===state.activeSavedSearchId)?state.activeSavedSearchId:'';els.deleteSavedSearchBtn.disabled=!els.savedSearchSelect.value}
 async function loadSavedSearches(){try{const data=await api('/api/saved-searches');state.savedSearches=data.items||[];renderSavedSearches()}catch(_e){state.savedSearches=[]}}
-async function saveCurrentSearch(){const criteria=currentEntireSearchCriteria(),existing=state.savedSearches.find(x=>x.id===els.savedSearchSelect.value),name=window.prompt('Name this saved search:',existing?.name||'');if(!name?.trim())return;try{const data=await api('/api/saved-searches/save',{id:existing?.id||'',name:name.trim(),...criteria});state.savedSearches=data.items||[];state.activeSavedSearchId=data.search?.id||'';renderSavedSearches();toast('Saved search stored.','success')}catch(e){toast(e.message,'error')}}
-async function deleteSavedSearch(){const id=els.savedSearchSelect.value;if(!id)return;const item=state.savedSearches.find(x=>x.id===id);if(!window.confirm(`Delete saved search “${item?.name||'this search'}”?`))return;try{const data=await api('/api/saved-searches/delete',{id});state.savedSearches=data.items||[];state.activeSavedSearchId='';renderSavedSearches();toast('Saved search deleted.')}catch(e){toast(e.message,'error')}}
-function searchFilterSummary(f={}){const bits=[];const kind={images:'Images',videos:'Video',media:'Images + video'}[f.kind];if(kind)bits.push(kind);if(f.poster)bits.push(`poster: ${f.poster}`);if(f.min_bytes)bits.push(`≥ ${formatBytes(f.min_bytes)}`);if(f.max_bytes)bits.push(`≤ ${formatBytes(f.max_bytes)}`);if(f.age_days)bits.push(`last ${f.age_days} days`);if(f.extensions?.length)bits.push(f.extensions.map(x=>'.'+x).join(', '));return bits.join(' • ')}
+async function saveCurrentSearch(){const criteria=currentEntireSearchCriteria(),existing=state.savedSearches.find(x=>x.id===els.savedSearchSelect.value),name=await askUser({title:'Save this search',confirmLabel:'Save search',input:{label:'Search name',value:existing?.name||''}});if(!name?.trim())return;try{const data=await api('/api/saved-searches/save',{id:existing?.id||'',name:name.trim(),...criteria});state.savedSearches=data.items||[];state.activeSavedSearchId=data.search?.id||'';renderSavedSearches();toast('Saved search stored.','success')}catch(e){toast(e.message,'error')}}
+async function deleteSavedSearch(){const id=els.savedSearchSelect.value;if(!id)return;const item=state.savedSearches.find(x=>x.id===id);if(!await confirmAction({title:`Delete saved search “${item?.name||'this search'}”?`,confirmLabel:'Delete search',cancelLabel:'Keep search',danger:true}))return;try{const data=await api('/api/saved-searches/delete',{id});state.savedSearches=data.items||[];state.activeSavedSearchId='';renderSavedSearches();toast('Saved search deleted.')}catch(e){toast(e.message,'error')}}
+function searchFilterSummary(f={}){const bits=[];const kind={images:'Images',videos:'Video',media:'Images + video',archives:'Archives'}[f.kind];if(kind)bits.push(kind);if(f.poster)bits.push(`poster: ${f.poster}`);if(f.min_bytes)bits.push(`≥ ${formatBytes(f.min_bytes)}`);if(f.max_bytes)bits.push(`≤ ${formatBytes(f.max_bytes)}`);if(f.age_days)bits.push(`last ${f.age_days} days`);if(f.extensions?.length)bits.push(f.extensions.map(x=>'.'+x).join(', '));return bits.join(' • ')}
 function openEntireGroupSearch(){
   if(!state.selectedGroup){toast('Choose a newsgroup first.','error');return}
   els.groupSearchModal.classList.remove('hidden');
   els.entireGroupSearchGroup.textContent=state.selectedGroup;
   if(!els.entireGroupSearchInput.value)els.entireGroupSearchInput.value=state.articleSearchTerm.trim();
+  const hasLocalIndex=Boolean(state.headerIndexStatus?.total_articles>0&&state.headerIndexStatus?.enabled);
+  $('searchLocalIndexBtn')?.classList.toggle('hidden',!hasLocalIndex);
   renderEntireGroupSearchStatus(state.groupSearchJob);loadSavedSearches();
   setTimeout(()=>els.entireGroupSearchInput.focus(),50);
+}
+async function refreshHeaderIndexStatus({group=''}={}){
+  try{
+    const qs=new URLSearchParams();
+    if(state.providerId)qs.set('provider_id',state.providerId);
+    if(group)qs.set('group',group);
+    const data=await api('/api/header-index/status?'+qs.toString());
+    state.headerIndexStatus=data;
+    const statusBox=$('settingsHeaderIndexStatus');
+    if(statusBox){
+      const enabledGroups=(data.groups||[]).filter(g=>g.enabled).length;
+      const totalHeaders=Number(data.total_articles||0).toLocaleString();
+      const sizeText=formatBytes(Number(data.disk_bytes||0));
+      const ftsText=data.fts5_available?'SQLite FTS5 active':'SQLite fallback';
+      statusBox.textContent=data.enabled
+        ?`${ftsText} • ${enabledGroups} group${enabledGroups===1?'':'s'} opted in • ${totalHeaders} headers indexed • ${sizeText} on disk`
+        :`Local header index is off (${totalHeaders} retained headers • ${sizeText}).`;
+    }
+    const toggleBtn=$('toggleGroupIndexBtn');
+    if(toggleBtn){
+      const show=Boolean(data.enabled&&state.selectedGroup);
+      const grpEnabled=Boolean(data.group?.enabled);
+      toggleBtn.classList.toggle('hidden',!show);
+      toggleBtn.classList.toggle('active',grpEnabled);
+      toggleBtn.setAttribute('aria-pressed',String(grpEnabled));
+      toggleBtn.textContent=grpEnabled?'Indexed':'Index group';
+    }
+    $('searchLocalIndexBtn')?.classList.toggle('hidden',!(data.enabled&&Number(data.total_articles||0)>0));
+    return data;
+  }catch(_e){
+    $('toggleGroupIndexBtn')?.classList.add('hidden');
+    return null;
+  }
+}
+async function toggleCurrentGroupHeaderIndex(){
+  if(!state.selectedGroup||!state.providerId)return;
+  const btn=$('toggleGroupIndexBtn'),currently=btn?.getAttribute('aria-pressed')==='true';
+  const done=beginButtonActivity(btn,currently?'Updating…':'Indexing…');
+  let restored=false;
+  try{
+    const res=await api('/api/header-index/group',{provider_id:state.providerId,group:state.selectedGroup,enabled:!currently});
+    done();restored=true;
+    await refreshHeaderIndexStatus({group:state.selectedGroup});
+    toast(res.group?.enabled?`Local indexing enabled for ${state.selectedGroup}.`:`Paused local indexing for ${state.selectedGroup}.`,'success');
+  }catch(e){toast(e.message,'error')}
+  finally{if(!restored)done()}
+}
+async function searchLocalHeaderIndex(page){
+  if(!state.providerId){toast('Select a provider first.','error');return}
+  const criteria=state.searchMode&&state.groupSearchJob?.source==='local_index'&&page!==undefined
+    ?{query:state.groupSearchJob.query,filters:state.groupSearchJob.filters}:currentEntireSearchCriteria();
+  const generation=state.galleryGeneration,provider=state.providerId,group=state.selectedGroup;
+  const limit=Number(els.articleLimit.value)||300;
+  const done=beginButtonActivity($('searchLocalIndexBtn'),'Searching index…');
+  const resuming=state.searchMode&&state.groupSearchJob?.source==='local_index';
+  if(resuming)setArticleLoading(true,false,{retainResults:true});
+  try{
+    const res=await api('/api/header-index/search',{
+      provider_id:provider,query:criteria.query,kind:criteria.filters?.kind||'all',
+      poster:criteria.filters?.poster||'',min_bytes:criteria.filters?.min_bytes||0,max_bytes:criteria.filters?.max_bytes||0,
+      age_days:criteria.filters?.age_days||0,limit,page:page??1,
+    });
+    if(provider!==state.providerId||group!==state.selectedGroup||(resuming&&generation!==state.galleryGeneration))return;
+    if(!state.searchMode)rememberCatalogueBeforeSearch();
+    if(!resuming)stopBrowse({render:false});
+    state.searchMode=true;
+    state.groupSearchJob={id:'local-index',source:'local_index',status:'completed',query:criteria.query,
+      filters:criteria.filters,scanned_headers:Number(res.total||0),match_posts:Number(res.total||0)};
+    const current=Number(res.page||1),count=Number(res.total||0),offset=(current-1)*Math.min(limit,1000);
+    state.articles=mergeArticlePages([],res.articles||[]);
+    state.articlePaging={mode:'search',page:current,page_count:Number(res.page_count||0),result_count:count,
+      start:count?offset+1:0,end:offset+state.articles.length,has_next:current<res.page_count,has_previous:current>1};
+    state.articlePage=current;state.selectedArticleKey='';
+    sortArticles(false);renderArticles({preserveScroll:false});updateArticlePaging();
+    els.articleEyebrow.classList?.add('is-search');els.articleEyebrow.textContent=`LOCAL HEADER INDEX • ${(res.groups_searched||[]).length} GROUP${(res.groups_searched||[]).length===1?'':'S'}`;
+    renderSearchModeSummary();
+    closeEntireGroupSearch();
+  }catch(e){toast(e.message,'error')}
+  finally{
+    if(resuming&&generation===state.galleryGeneration)setArticleLoading(false);
+    done();
+  }
 }
 function closeEntireGroupSearch(){els.groupSearchModal.classList.add('hidden')}
 function renderEntireGroupSearchStatus(job){
@@ -1116,14 +2619,22 @@ async function startEntireGroupSearch(){
   if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status)){toast('A full-group search is already running.');return}
   els.startEntireGroupSearchBtn.disabled=true;els.startEntireGroupSearchBtn.textContent='Starting…';
   state.groupSearchLiveRefreshAt=0;state.groupSearchLiveRefreshCount=0;state.groupSearchLiveRefreshPending=false;
-  try{const data=await api('/api/group-search/start',{provider_id:state.providerId,group:state.selectedGroup,...criteria});state.groupSearchJob=data.search;renderEntireGroupSearchStatus(data.search);startEntireGroupSearchPolling();}
-  catch(e){toast(e.message,'error');els.startEntireGroupSearchBtn.disabled=false;els.startEntireGroupSearchBtn.textContent='Search entire group'}
+  const key=groupStateKey(),tab=state.activeBrowserTabId;
+  try{
+    const data=await api('/api/group-search/start',{provider_id:state.providerId,group:state.selectedGroup,...criteria});
+    if(key!==groupStateKey()||tab!==state.activeBrowserTabId){api('/api/group-search/cancel',{id:data.search.id}).catch(()=>{});return}
+    state.groupSearchJob=data.search;renderEntireGroupSearchStatus(data.search);startEntireGroupSearchPolling();
+  }
+  catch(e){if(key===groupStateKey()&&tab===state.activeBrowserTabId){toast(e.message,'error');els.startEntireGroupSearchBtn.disabled=false;els.startEntireGroupSearchBtn.textContent='Search entire group'}}
 }
 function startEntireGroupSearchPolling(){
   if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}
-  if(!state.groupSearchJob?.id)return;
+  const id=state.groupSearchJob?.id;
+  if(!id)return;
+  let polling=false;
   const poll=async()=>{
-    const id=state.groupSearchJob?.id;if(!id)return;
+    if(polling||state.groupSearchJob?.id!==id)return;
+    polling=true;
     try{
       const data=await api('/api/group-search/status',{id});if(state.groupSearchJob?.id!==id)return;const old=state.groupSearchJob?.status;state.groupSearchJob=data.search;renderEntireGroupSearchStatus(data.search);
       if(state.searchMode)renderSearchModeSummary();
@@ -1141,22 +2652,70 @@ function startEntireGroupSearchPolling(){
         if(data.search.status==='completed'){toast(`Full-group search complete: ${Number(data.search.match_posts||0).toLocaleString()} matching posts.`,'success');if(state.searchMode)loadEntireGroupSearchResults(state.articlePage);}
         else if(data.search.status==='failed')toast(data.search.error||'Full-group search failed.','error');
       }
-    }catch(e){if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}toast(e.message,'error')}
+    }catch(e){if(state.groupSearchJob?.id===id){if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}toast(e.message,'error')}}
+    finally{polling=false}
   };
   poll();state.groupSearchPollTimer=setInterval(poll,750);
 }
 async function cancelEntireGroupSearch(){
-  if(!state.groupSearchJob?.id)return;try{const data=await api('/api/group-search/cancel',{id:state.groupSearchJob.id});state.groupSearchJob=data.search;renderEntireGroupSearchStatus(data.search)}catch(e){toast(e.message,'error')}
+  const id=state.groupSearchJob?.id;if(!id)return;
+  try{const data=await api('/api/group-search/cancel',{id});if(state.groupSearchJob?.id===id)renderEntireGroupSearchStatus(data.search)}catch(e){if(state.groupSearchJob?.id===id)toast(e.message,'error')}
+}
+function photoGalleryNeedsProviderPassword(){
+  if(!PORTABLE_EDITION||!state.searchMode||state.groupSearchJob?.source!=='nzb')return false;
+  const selected=state.providers.find(provider=>provider.id===state.providerId);
+  return !!selected?.username&&!selected.has_password&&!state.providers.some(provider=>
+    provider.enabled!==false&&provider.use_previews!==false&&(!provider.username||provider.has_password));
 }
 function renderSearchModeSummary(){
   const job=state.groupSearchJob;if(!state.searchMode||!job)return;
   const status=job.status==='completed'?'Complete':job.status==='failed'?'Failed':job.status==='cancelled'?'Cancelled':'Scanning';
   const progress=job.total_headers?`${Number(job.percent||0).toFixed(1)}%`:'…';
   els.articleSummary.classList.remove('hidden');els.articlesList.classList.add('has-summary');
+  if(job.source==='nzb'){
+    const count=Number(state.articlePaging?.result_count||0);
+    els.articleSummary.innerHTML=`<span><b>${count.toLocaleString()}</b> indexed photo${count===1?'':'s'}</span><span>NZB gallery</span>`;
+    if(photoGalleryNeedsProviderPassword())els.articleSummary.insertAdjacentHTML('beforeend',
+      '<span>Re-enter your provider password in Providers to load previews.</span>');
+    return;
+  }
   const criteria=[job.query?`text: ${job.query}`:'',searchFilterSummary(job.filters||{})].filter(Boolean).join(' • ')||'Filtered search';els.articleSummary.innerHTML=`<span><b>${Number(state.articlePaging?.result_count||job.match_posts||0).toLocaleString()}</b> matching posts</span><span><b>${Number(job.scanned_headers||0).toLocaleString()}</b> headers scanned</span><span class="search-live-chip"><b>${status}</b> ${progress}</span><span>${escapeHtml(criteria)}</span>`;
 }
+async function openLinkedGroupSearch(){
+  const hash=location.hash,id=new URLSearchParams(hash.slice(1)).get('group-search');
+  if(!/^[a-f0-9]{20}$/.test(id||'')||(state.searchMode&&state.groupSearchJob?.id===id))return;
+  const {search}=await api('/api/group-search/status',{id});
+  if(location.hash!==hash)return;
+  if(search.provider_id!==state.providerId){
+    const tab=state.browserTabs.find(t=>t.provider_id===search.provider_id&&t.group===search.group);
+    if(!tab)throw new Error('Select the provider for this search, then open the results link again.');
+    await activateBrowserTab(tab.id);
+  }else if(search.group!==state.selectedGroup){
+    await selectGroup(search.group);
+  }
+  if(location.hash!==hash||search.provider_id!==state.providerId||search.group!==state.selectedGroup)return;
+  if(search.filters?.kind==='images'){
+    els.contentFilter.value='images';
+    state.viewMode='gallery';
+  }
+  state.groupSearchJob=search;
+  await viewEntireGroupSearchResults();
+  if(['queued','scanning','cancelling'].includes(search.status))startEntireGroupSearchPolling();
+}
+let catalogueBeforeSearch=null;
+function rememberCatalogueBeforeSearch(){
+  catalogueBeforeSearch={provider:state.providerId,group:state.selectedGroup,tab:state.activeBrowserTabId,
+    direction:state.browseDirection,articles:state.articles,paging:state.articlePaging,page:state.articlePage,
+    loadedPages:state.loadedPages,scroll:els.articlesList.scrollTop,offline:state.browseOfflineIndex,
+    offlineReason:state.browseOfflineReason,coverage:state.browseIndexCoverage};
+}
 async function viewEntireGroupSearchResults(){
-  if(!state.groupSearchJob?.id)return;state.browsePageBeforeSearch=state.searchMode?state.browsePageBeforeSearch:state.articlePage;state.searchMode=true;const tab=state.browserTabs.find(t=>t.id===state.activeBrowserTabId);if(tab){tab.title=`⌕ ${state.groupSearchJob.query||state.selectedGroup}`;renderBrowserTabs()}state.articleSearchTerm='';els.articleSearch.value='';closeEntireGroupSearch();await loadEntireGroupSearchResults(1);
+  if(!state.groupSearchJob?.id)return;
+  if(!state.searchMode){
+    rememberCatalogueBeforeSearch();
+    stopBrowse({render:false});rotateBrowsePreviewSession();
+  }
+  state.searchMode=true;const tab=state.browserTabs.find(t=>t.id===state.activeBrowserTabId);if(tab){tab.title=`Search: ${state.groupSearchJob.query||state.selectedGroup}`;renderBrowserTabs()}state.articleSearchTerm='';els.articleSearch.value='';closeEntireGroupSearch();await loadEntireGroupSearchResults(1);
 }
 async function loadEntireGroupSearchResults(page=1,{silent=false}={}){
   if(!state.groupSearchJob?.id||!state.selectedGroup)return;
@@ -1164,48 +2723,80 @@ async function loadEntireGroupSearchResults(page=1,{silent=false}={}){
   try{
     const data=await api('/api/group-search/results',{id:state.groupSearchJob.id,page:Number(page||1),page_size:Number(els.articleLimit.value)});if(generation!==state.galleryGeneration)return;
     state.groupSearchJob=data.search;state.articles=mergeArticlePages([],data.articles);state.articlePaging=data.paging||null;state.articlePage=Number(data.paging?.page||1);state.selectedArticleKey='';sortArticles(false);renderArticles();updateArticlePaging();
-    els.articleEyebrow.textContent='ENTIRE NEWSGROUP SEARCH';renderSearchModeSummary();
+    els.articleEyebrow.classList?.add('is-search');els.articleEyebrow.textContent=data.search?.source==='nzb'?'PHOTO NZB GALLERY':'ENTIRE NEWSGROUP SEARCH';renderSearchModeSummary();
   }catch(e){if(generation===state.galleryGeneration){toast(e.message,'error');state.articles=[];renderArticles()}}
   finally{if(!silent&&generation===state.galleryGeneration)setArticleLoading(false)}
 }
 async function exitEntireGroupSearch(){
-  state.searchMode=false;state.articleSearchTerm='';els.articleSearch.value='';els.articleEyebrow.textContent='VISUAL NEWSGROUP BROWSER';const tab=state.browserTabs.find(t=>t.id===state.activeBrowserTabId);if(tab){tab.title=tab.group;renderBrowserTabs();saveUiSettings()}await loadArticles({page:state.browsePageBeforeSearch||1});
+  const previous=catalogueBeforeSearch;
+  catalogueBeforeSearch=null;
+  const sort=els.articleSort.value,previousDirection=state.browseDirection||'newest';
+  const direction=['oldest','newest'].includes(sort)?sort:previousDirection;
+  state.browseDirection=direction;
+  state.searchMode=false;state.articleSearchTerm='';els.articleSearch.value='';els.articleEyebrow.classList?.remove('is-search');els.articleEyebrow.textContent='VISUAL NEWSGROUP BROWSER';
+  const tab=state.browserTabs.find(t=>t.id===state.activeBrowserTabId);
+  if(tab){tab.title=tab.group;renderBrowserTabs();saveUiSettings()}
+  if(!previous?.paging||previous.direction!==direction||previous.provider!==state.providerId||
+    previous.group!==state.selectedGroup||previous.tab!==state.activeBrowserTabId){
+    state.articlePaging=null;
+    await loadArticles({page:1});
+    return;
+  }
+  state.articles=previous.articles;state.articlePaging=previous.paging;state.articlePage=previous.page;
+  state.loadedPages=previous.loadedPages;state.browseOfflineIndex=previous.offline;
+  state.browseOfflineReason=previous.offlineReason;state.browseIndexCoverage=previous.coverage;
+  state.selectedArticleKey='';
+  sortArticles(false);resetAutomaticBrowse();
+  renderArticles({preserveScroll:false,scrollTop:previous.scroll,reason:'return-to-catalogue'});
+  updateArticlePaging();renderArticleSummary();
+  if(activeBrowseSession)scheduleCatalogue();else await rotateBrowsePreviewSession();
 }
 function continuousSentinelMarkup(){
   if(!state.selectedGroup||state.searchMode||!state.continuousMode)return '';
-  if(state.continuousLoading)return '<div id="continuousSentinel" class="continuous-sentinel"><span class="mini-spinner"></span><span>Loading older headers…</span></div>';
+  const oldest=state.articlePaging?.direction==='oldest',forward=oldest?'newer':'older';
+  if(state.continuousLoading)return `<div id="continuousSentinel" class="continuous-sentinel"><span class="mini-spinner"></span><span>Loading ${forward} headers…</span></div>`;
   if(state.smartBinaryPending)return '<div id="continuousSentinel" class="continuous-sentinel"><span class="mini-spinner"></span><span>Finishing package reconstruction in the background…</span></div>';
-  if(!state.articlePaging?.has_older)return '<div id="continuousSentinel" class="continuous-sentinel done"><span>✓ Reached the oldest headers retained by this provider</span></div>';
-  if(state.articleSearchTerm.trim())return '<div id="continuousSentinel" class="continuous-sentinel"><span>Loaded-header search is active — automatic loading is paused</span><button id="loadOlderInlineBtn" type="button">Load older manually</button></div>';
-  if(spamFilterEmptiedView())return '<div id="continuousSentinel" class="continuous-sentinel"><button id="loadOlderInlineBtn" type="button">Load older manually</button></div>';
-  return '<div id="continuousSentinel" class="continuous-sentinel"><span>Keep scrolling to load older headers</span><button id="loadOlderInlineBtn" type="button">Load older now</button></div>';
+  if(!state.articlePaging)return '';
+  if(state.browseOfflineIndex)return '<div id="continuousSentinel" class="continuous-sentinel"><span>Showing saved headers. Reconnect to continue cataloguing.</span></div>';
+  if(!hasNextBrowsePage())return `<div id="continuousSentinel" class="continuous-sentinel done"><span>Reached the ${oldest?'newest':'oldest'} headers retained by this provider</span></div>`;
+  const paused=state.browseStopped||autoBrowseDemand?.paused;
+  return `<div id="continuousSentinel" class="continuous-sentinel"><span>${paused?'Catalogue paused':`Cataloguing ${forward} headers in the background`}</span><button id="loadOlderInlineBtn" type="button">${paused?'Resume catalogue':`Load ${forward} now`}</button></div>`;
 }
 function updateContinuousSentinelInPlace(){
-  const old=$('continuousSentinel');if(!old)return;const wrap=document.createElement('div');wrap.innerHTML=continuousSentinelMarkup();const replacement=wrap.firstElementChild;if(replacement)old.replaceWith(replacement);else old.remove();wireContinuousObserver();
+  const old=$('continuousSentinel');if(!old)return;const wrap=document.createElement('div');wrap.innerHTML=continuousSentinelMarkup();const replacement=wrap.firstElementChild;if(replacement)old.replaceWith(replacement);else old.remove();wireCatalogueControls();
 }
 function continuousJumpHeld(){return Number(state.continuousJumpHoldUntil||0)>performance.now()}
 function armContinuousAfterJump(delayMs=1350){
   state.continuousJumpHoldUntil=performance.now()+Math.max(350,Number(delayMs||0));
   if(state.continuousJumpTimer)clearTimeout(state.continuousJumpTimer);
-  state.continuousJumpTimer=setTimeout(()=>{state.continuousJumpTimer=null;if(!continuousJumpHeld()){wireContinuousObserver();schedulePredictiveHeaderPrefetch();}},Math.max(380,Number(delayMs||0)+40));
+  state.continuousJumpTimer=setTimeout(()=>{state.continuousJumpTimer=null;if(!continuousJumpHeld()){wireCatalogueControls();scheduleCatalogue();}},Math.max(380,Number(delayMs||0)+40));
 }
-function wireContinuousObserver(){
-  if(continuousObserver){continuousObserver.disconnect();continuousObserver=null}
-  const sentinel=$('continuousSentinel');if(!sentinel)return;
-  $('loadOlderInlineBtn')?.addEventListener('click',e=>{e.stopPropagation();loadOlderArticles()});
-  if(continuousJumpHeld()||!state.continuousMode||state.searchMode||state.continuousLoading||state.smartBinaryPending||state.articleSearchTerm.trim()||!state.articlePaging?.has_older||spamFilterEmptiedView())return;
-  continuousObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!state.continuousLoading&&!continuousJumpHeld()&&!spamFilterEmptiedView())loadOlderArticles();},{root:els.articlesList,rootMargin:'900px 0px',threshold:.01});
-  continuousObserver.observe(sentinel);
+function wireCatalogueControls(){
+  const load=$('loadOlderInlineBtn');
+  if(load)load.onclick=()=>state.browseStopped||autoBrowseDemand?.paused?resumeCatalogue():loadOlderArticles();
+  scheduleCatalogue();
 }
 function captureBrowseAnchors(limit=12){
   if(!els.articlesList)return[];const listRect=els.articlesList.getBoundingClientRect();const nodes=els.articlesList.querySelectorAll('.media-card[data-index],.article-row[data-index],.media-set-card[data-set-key],.binary-set-row[data-binary-set-key]');const out=[];
-  for(const node of nodes){const r=node.getBoundingClientRect();if(r.bottom<listRect.top-2)continue;if(r.top>listRect.bottom&&out.length)break;if(node.dataset.setKey)out.push({setKey:node.dataset.setKey,offset:r.top-listRect.top});else if(node.dataset.binarySetKey)out.push({binarySetKey:node.dataset.binarySetKey,offset:r.top-listRect.top});else{const key=node.dataset.articleKey||(state.articles[Number(node.dataset.index)]?articleKey(state.articles[Number(node.dataset.index)]):'');if(key)out.push({key,offset:r.top-listRect.top})}if(out.length>=limit)break}
+  for(const node of nodes){const r=node.getBoundingClientRect();if(r.bottom<listRect.top-2)continue;if(r.top>listRect.bottom&&out.length)break;if(node.dataset.setKey)out.push({setKey:node.dataset.setKey,offset:r.top-listRect.top});else if(node.dataset.binarySetKey)out.push({binarySetKey:node.dataset.binarySetKey,offset:r.top-listRect.top});else{const art=state.articles[Number(node.dataset.index)];const key=node.dataset.articleKey||(art?articleKey(art):'');if(key)out.push({key,article:Number(art?.article||0)||0,offset:r.top-listRect.top})}if(out.length>=limit)break}
   return out;
 }
 function captureBrowseAnchor(){return captureBrowseAnchors(1)[0]||null}
 function restoreBrowsePosition(anchor,fallback){
   const anchors=Array.isArray(anchor)?anchor:(anchor?[anchor]:[]);
   for(const candidate of anchors){if(candidate.key&&setMediaWindowPosition(galleryWindow,candidate.key,candidate.offset))return true;let node=null;if(candidate.setKey)node=[...els.articlesList.querySelectorAll('.media-set-card[data-set-key]')].find(x=>x.dataset.setKey===candidate.setKey)||null;else if(candidate.binarySetKey)node=[...els.articlesList.querySelectorAll('.binary-set-row[data-binary-set-key]')].find(x=>x.dataset.binarySetKey===candidate.binarySetKey)||null;else{const index=loadedArticlePosition(candidate.key);node=index>=0?els.articlesList.querySelector(`.media-card[data-index="${index}"],.article-row[data-index="${index}"]`):null}if(node){const listRect=els.articlesList.getBoundingClientRect(),r=node.getBoundingClientRect();els.articlesList.scrollTop+=r.top-listRect.top-candidate.offset;return true}}
+  for(const candidate of anchors){
+    const targetNum=Number(candidate.article||0);
+    if(!targetNum||!state.articles.length)continue;
+    let best=null,bestDist=Infinity;
+    for(const item of state.articles){
+      const num=Number(item?.article||0);
+      if(!num)continue;
+      const dist=Math.abs(num-targetNum);
+      if(dist<bestDist){bestDist=dist;best=item;}
+    }
+    if(best&&setMediaWindowPosition(galleryWindow,articleKey(best),candidate.offset))return true;
+  }
   els.articlesList.scrollTop=fallback||0;paintMediaWindow(galleryWindow);return false;
 }
 function renderArticles({preserveScroll=true,scrollTop=null,anchor=null,reason="unspecified"}={}){
@@ -1215,29 +2806,55 @@ function renderArticles({preserveScroll=true,scrollTop=null,anchor=null,reason="
   if(articleIndexSource!==state.articles){articleIndexSource=null;articleIndex.clear();}
   if(articleSummaryStats?.source!==state.articles)articleSummaryStats=null;
   resetGalleryVirtualization();
-  if(isAllPostsMode())resetRelatedMediaWindow();
-  if(thumbObserver){thumbObserver.disconnect();thumbObserver=null}if(continuousObserver){continuousObserver.disconnect();continuousObserver=null}
+  if(isAllPostsMode()||isArchiveMode())resetRelatedMediaWindow();
+  if(thumbObserver){thumbObserver.disconnect();thumbObserver=null}
+  if(!state.selectedGroup){
+    updateBrowseModeControls();updateSpamFilterControls();updateArticlePaging();
+    els.articleSummary?.classList.add('hidden');
+    els.articlesList.classList.remove('article-list-mode','binary-list-mode-active');
+    els.articlesList.classList.add('media-gallery','empty-state');
+    const reopenHint=recentlyClosedTabs.length?'<div style="margin-top:12px"><button class="secondary-btn" id="emptyReopenTabBtn" type="button">Reopen closed tab</button></div>':'';
+    els.articlesList.innerHTML=`<div class="empty-icon"><i class="ui-icon grid" aria-hidden="true"></i></div><h3>Choose a newsgroup</h3><p>Open a group to see its posts.</p>${reopenHint}`;
+    $('emptyReopenTabBtn')?.addEventListener('click',()=>restoreClosedBrowserTabs(recentlyClosedTabs.at(-1),{single:true}));
+    if(!isAllPostsMode()&&!isArchiveMode())renderRelatedMediaPane(null,{incremental:false});
+    updateSelectionBar();
+    perfRecord('render',performance.now()-renderStarted,true,{reason:'no-group'});
+    return;
+  }
+  if(isArchiveMode()){
+    updateBrowseModeControls();updateSpamFilterControls();
+    els.articlesList.classList.remove('empty-state','media-gallery');
+    els.articlesList.classList.add('article-list-mode','binary-list-mode-active');
+    renderArchiveList();updateSelectionBar();restoreBrowsePosition(anchors,keep);
+    perfRecord('render',performance.now()-renderStarted,true,{reason});
+    requestAnimationFrame(wireCatalogueControls);
+    return;
+  }
   const items=filteredArticles(),mode=effectiveViewMode();updateArticleSearchUi(items.length);updateSpamFilterControls();updateBrowseModeControls();if(isAllPostsMode()&&els.sidePaneTitle?.textContent!=='Preview')resetPreview();els.articlesList.classList.remove('empty-state','media-gallery','article-list-mode','binary-list-mode-active');
   els.articlesList.classList.add(mode==='gallery'?'media-gallery':'article-list-mode');if(isAllPostsMode())els.articlesList.classList.add('binary-list-mode-active');applyThumbnailSize();
   if(!items.length){
     state.binarySetGroups.clear();state.thumbHolderRegistry.clear();els.articlesList.classList.add('empty-state');
     const noun=els.contentFilter.value==='images'?'images':els.contentFilter.value==='videos'?'videos':els.contentFilter.value==='media'?'media':'posts';const hasSearch=!!state.articleSearchTerm.trim();
     els.articlesList.innerHTML=spamFilterEmptiedView()
-      ?`<div class="empty-icon">⌁</div><h3>No ${noun} match the active filters</h3><p>Use Show Filtered Results to include flagged posts.</p>${continuousSentinelMarkup()}`
+      ?`<div class="empty-icon"><i class="ui-icon empty" aria-hidden="true"></i></div><h3>No ${noun} match the active filters</h3><p>Use Show Filtered Results to include flagged posts.</p>${continuousSentinelMarkup()}`
       :hasSearch
-      ?`<div class="empty-icon">⌕</div><h3>No matches in loaded headers</h3><p>Nothing currently loaded matches “${escapeHtml(state.articleSearchTerm.trim())}”. ${state.continuousMode&&state.articlePaging?.has_older?'Scroll/load older headers to keep expanding this search, or ':''}clear the search or change the Show filter.</p>${continuousSentinelMarkup()}`
-      :`<div class="empty-icon">⌁</div><h3>No ${noun} found yet</h3><p>${state.continuousMode&&state.articlePaging?.has_older?'Continuous browsing can keep looking through older headers.':'Try another page, increase Headers/page, or change the Show filter.'}</p>${continuousSentinelMarkup()}`;
-    if(!isAllPostsMode())renderRelatedMediaPane(state.groupRelatedMedia?buildMediaSets(items):null,{incremental:false});scheduleObfuscatedNameResolution();updateSelectionBar();restoreBrowsePosition(anchors,keep);perfRecord('render',performance.now()-renderStarted,true,{reason});requestAnimationFrame(()=>{updateSelectionBar();wireContinuousObserver()});return;
+      ?`<div class="empty-icon"><i class="ui-icon search" aria-hidden="true"></i></div><h3>No matches in loaded headers</h3><p>Nothing currently loaded matches “${escapeHtml(state.articleSearchTerm.trim())}”. ${state.continuousMode&&hasNextBrowsePage()?'Background cataloguing keeps expanding this search. ':''}Clear the search or change the Show filter.</p>${continuousSentinelMarkup()}`
+      :`<div class="empty-icon"><i class="ui-icon empty" aria-hidden="true"></i></div><h3>No ${noun} found yet</h3><p>${state.continuousMode&&hasNextBrowsePage()?'The catalogue keeps loading headers in the background.':'Try another page, increase Headers/page, or change the Show filter.'}</p>${continuousSentinelMarkup()}`;
+    if(!isAllPostsMode())renderRelatedMediaPane(state.groupRelatedMedia?buildMediaSets(items):null,{incremental:false});scheduleObfuscatedNameResolution();updateSelectionBar();restoreBrowsePosition(anchors,keep);perfRecord('render',performance.now()-renderStarted,true,{reason});requestAnimationFrame(()=>{updateSelectionBar();wireCatalogueControls()});return;
   }
   if(mode==='gallery'){renderGallery(items)}else{state.thumbHolderRegistry.clear();const grouped=(!isAllPostsMode()&&state.groupRelatedMedia)?buildMediaSets(items):null;renderList(grouped?grouped.ungrouped:items);if(!isAllPostsMode())renderRelatedMediaPane(grouped,{incremental:false})}
-  scheduleObfuscatedNameResolution();updateSelectionBar();restoreBrowsePosition(anchors,keep);perfRecord('render',performance.now()-renderStarted,true,{reason});requestAnimationFrame(()=>{updateSelectionBar();wireContinuousObserver()});
+  scheduleObfuscatedNameResolution();updateSelectionBar();restoreBrowsePosition(anchors,keep);perfRecord('render',performance.now()-renderStarted,true,{reason});requestAnimationFrame(()=>{updateSelectionBar();wireCatalogueControls()});
 }
 function mediaSetNormalizeBase(value){return String(value||'').normalize('NFKC').replace(/[._\-–—]+/g,' ').replace(/\s+/g,' ').trim().toLocaleLowerCase()}
+// A missing override uses automatic grouping. An empty value removes the post from Browse.
+const browseEdits = new Map();
 function mediaSetPosterKey(value){const raw=String(value||'').normalize('NFKC').trim().toLocaleLowerCase(),angle=raw.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>/),email=angle||raw.match(/(?:^|[\s("'])((?:[^<>()\s,;]+)@(?:[^<>()\s,;]+))(?:$|[\s)"',;])/);return String(angle?.[1]||email?.[1]||raw).replace(/\s+/g,' ').trim()}
 function mediaSetSubjectSequence(value){
   // Header subjects give useful album context when the attachment name is generic.
   // Require an explicit index/total: unrelated subject words alone are never evidence.
   const subject=String(value||'').normalize('NFKC').trim();if(!subject)return null;
+  // A trailing counter after yEnc describes segments of one file, not an album.
+  const header=subject.split(/\byEnc\b/i,1)[0].trim();
   const trimBase=s=>String(s||'').replace(/[\s._\-–—:]+$/g,'').replace(/^[\s._\-–—:]+/g,'').trim();
   const patterns=[
     /^(.{3,120}?)\s*[\[(\{]\s*(?:part|page|image|img|pic|photo)?\s*#?\s*(\d{1,6})\s*(?:\/|of)\s*(\d{1,6})\s*[\])\}]/i,
@@ -1245,10 +2862,10 @@ function mediaSetSubjectSequence(value){
     /^[\[(\{]\s*(\d{1,6})\s*(?:\/|of)\s*(\d{1,6})\s*[\])\}]\s*(.{3,120}?)(?:\s+"|\s+yEnc\b|$)/i
   ];
   for(let i=0;i<patterns.length;i++){
-    const m=subject.match(patterns[i]);if(!m)continue;
+    const m=header.match(patterns[i]);if(!m)continue;
     const index=Number(m[i===2?1:2]),total=Number(m[i===2?2:3]),base=trimBase(m[i===2?3:1]);
     if(!(index>0&&total>=index&&total<=1000000&&base.length>=3))continue;
-    const normalized=mediaSetNormalizeBase(base);if(normalized.length<3||/^(?:image|img|pic|photo|picture|file|post|part|page|yenc)$/.test(normalized))continue;
+    const normalized=mediaSetNormalizeBase(base);if(total<3||normalized.length<3||/["']\s*$|\.[a-z0-9]{2,5}$/i.test(base)||/^(?:image|img|pic|photo|picture|file|post|part|page|yenc)$/.test(normalized))continue;
     return{base,normalized,index,total,fromSubject:true}
   }
   return null
@@ -1258,13 +2875,14 @@ function mediaSetSequenceBase(a){
   // A '/' may be part of [01/25], not a filesystem separator.
   const name=String(a.media.filename),dot=name.lastIndexOf('.'),stem=(dot>0?name.slice(0,dot):name).trim();if(!stem)return null;
   const trimBase=s=>String(s||'').replace(/[\s._\-–—:]+$/g,'').replace(/^[\s._\-–—:]+/g,'').trim();
-  let base=stem,index=0,matched=false;
+  let base=stem,index=0,total=0,matched=false;
   const accept=(m,{yearGuard=false,numberGroup=1,totalGroup=0}={})=>{
     if(!m)return false;const n=Number(m[numberGroup]);if(!(n>0&&n<=999999))return false;
     if(yearGuard&&n>=1900&&n<=2099)return false;
-    if(totalGroup){const total=Number(m[totalGroup]);if(!(total>=n&&total<=1000000))return false}
+    const declaredTotal=totalGroup?Number(m[totalGroup]):0;
+    if(totalGroup&&!(declaredTotal>=n&&declaredTotal<=1000000))return false;
     const candidate=trimBase(base.slice(0,m.index));if(candidate.length<3)return false;
-    base=candidate;index=n;matched=true;return true
+    base=candidate;index=n;total=declaredTotal;matched=true;return true
   };
   // v3.7.20: YYYY-MM-DD is an album/date label, not a trailing image number.
   // Inspect an explicit leading counter FIRST, before the legacy trailing-number
@@ -1298,9 +2916,10 @@ function mediaSetSequenceBase(a){
   const subject=mediaSetSubjectSequence(a.subject),generic=/^(?:image|img|pic|photo|picture|frame|shot|scan|dsc|dscn|dcim|pict|vid|video|file|post|page|part)(?:\s*[a-z])?$/i.test(base);
   // Numeric camera filenames are common across unrelated albums. Prefer a real
   // indexed subject when its album identity is stronger than the filename stem.
-  if(subject&&(!matched||generic)){base=subject.base;index=subject.index;matched=true}
-  if(!matched)return null;
-  const normalized=mediaSetNormalizeBase(base);return normalized.length>=3?{base,normalized,stem,index}:null
+  const useSubject=subject&&(!matched||generic||a.media.kind==='image');
+  if(useSubject){base=subject.base;index=subject.index;total=subject.total;matched=true}
+  if(!matched||(a.media.kind==='image'&&generic&&!useSubject))return null;
+  const normalized=mediaSetNormalizeBase(base);return normalized.length>=3?{base,normalized,stem,index,total}:null
 }
 
 const mediaSetClassifications=new WeakMap();
@@ -1317,13 +2936,47 @@ function classifyMediaSet(a){
   }
   return cached;
 }
-function mediaSetKey(a){return classifyMediaSet(a)?.key||''}
+function mediaSetKey(a){return (browseEdits.size&&browseEdits.get(browseEditKey(a)))||classifyMediaSet(a)?.key||''}
+let loadedMediaSetEvidence=null;
+function mediaSetEvidence(){
+  const source=state.articles;
+  if(loadedMediaSetEvidence?.source!==source||loadedMediaSetEvidence.length>source.length){
+    loadedMediaSetEvidence={source,length:0,slots:new Map(),qualified:new Set()};
+  }
+  const evidence=loadedMediaSetEvidence;
+  for(let index=evidence.length;index<source.length;index++){
+    const article=source[index];
+    const custom=browseEdits.size&&browseEdits.get(browseEditKey(article));
+    if(custom){
+      if(evidence.slots.has(custom))evidence.qualified.add(custom);
+      else evidence.slots.set(custom,{count:1});
+      continue;
+    }
+    if(custom==='')continue;
+    const classification=classifyMediaSet(article),key=classification?.key;
+    if(!key||!article.complete)continue;
+    let bucket=evidence.slots.get(key);
+    if(!bucket){bucket={count:0};evidence.slots.set(key,bucket)}
+    bucket.count++;
+    const qualified=(classification.kind==='image'||classification.kind==='video')?recordMediaSetSequence(bucket,classification.sequence):bucket.count>=3;
+    if(qualified)evidence.qualified.add(key);else evidence.qualified.delete(key);
+  }
+  evidence.length=source.length;
+  return evidence;
+}
 function resetMediaSetIndex(){
   state.mediaSetIndexBuckets.clear();
   state.mediaSetMembership=new Map();
   state.mediaSetIndexStats=new WeakMap();
-  state.mediaSetQualified=new Map();
+  state.visibleMediaSetKeys=new Set();
   state.mediaSetIndexValid=false;
+}
+function recordMediaSetSequence(aggregate,sequence){
+  const {index,total}=sequence, slots=aggregate.slots??=new Set();
+  if(slots.has(index)||(total&&aggregate.total&&total!==aggregate.total))aggregate.conflict=true;
+  slots.add(index);
+  if(total)aggregate.total=total;
+  return !aggregate.conflict&&slots.size>=3;
 }
 function addMediaSetIndexItem(item,changedKeys=null){
   if(!item?.a)return;
@@ -1344,14 +2997,14 @@ function addMediaSetIndexItem(item,changedKeys=null){
   aggregate.newest=Math.max(aggregate.newest,Number(item.a.article)||0);
   aggregate.bytes+=Number(item.a.bytes)||0;
   aggregate.complete+=Number(!!item.a.complete);
-  if(members.length===3)(state.mediaSetQualified??=new Map()).set(key,members);
   changedKeys?.add(key);
-  return members.length===3;
 }
 function mediaSetIndexSnapshot({changedKeys=null}={}){
   const groups=[],groupMap=new Map();
   let ungroupedCount=state.mediaSetMembership?.size||0,suppressedGroups=0;
-  for(const [key,members] of state.mediaSetQualified||[]){
+  for(const key of mediaSetEvidence().qualified){
+    const members=state.mediaSetIndexBuckets.get(key);
+    if(!members?.length)continue;
     ungroupedCount-=members.length;
     const aggregate=state.mediaSetIndexStats.get(members),group={key,members,aggregate};
     groupMap.set(key,group);
@@ -1363,8 +3016,12 @@ function mediaSetIndexSnapshot({changedKeys=null}={}){
 function appendMediaSetIndex(items){
   const started=performance.now(),changedKeys=new Set();
   let promoted=false;
-  for(const item of items)if(addMediaSetIndexItem(item,changedKeys))promoted=true;
+  for(const item of items)addMediaSetIndexItem(item,changedKeys);
   const result=mediaSetIndexSnapshot({changedKeys});
+  const previous=state.visibleMediaSetKeys||new Set();
+  for(const key of result.groupMap.keys())if(!previous.has(key)){changedKeys.add(key);promoted=true}
+  for(const key of previous)if(!result.groupMap.has(key)){changedKeys.add(key);promoted=true}
+  state.visibleMediaSetKeys=new Set(result.groupMap.keys());
   perfRecord('group_index',performance.now()-started);
   return {...result,promoted};
 }
@@ -1383,7 +3040,6 @@ function buildMediaSets(items){
   for(const key of removals){
     const previous=state.mediaSetIndexBuckets.get(key);
     state.mediaSetIndexBuckets.delete(key);
-    state.mediaSetQualified.delete(key);
     for(const item of previous){
       const id=articleKey(item.a);
       if(membership.get(id)?.key!==key)continue;
@@ -1394,13 +3050,27 @@ function buildMediaSets(items){
   for(const item of current.values())addMediaSetIndexItem(item);
   state.mediaSetIndexValid=true;
   const built=mediaSetIndexSnapshot();
+  state.visibleMediaSetKeys=new Set(built.groupMap.keys());
   built.ungrouped=items.filter(item=>!built.groupMap.has(membership.get(articleKey(item.a))?.key));
   perfRecord('group_index',performance.now()-started);
   return built;
 }
 function mediaSetTitle(group){
-  const a=group.members[0]?.a;
-  return classifyMediaSet(a)?.sequence?.base||a?.media?.filename||'Media set';
+  if(group.key?.startsWith('["photos",'))return JSON.parse(group.key)[2];
+  let first=group.members[0]?.a;
+  if(group.members.length>1){
+    let bestSeq=Infinity,bestKey='';
+    for(const item of group.members){
+      const a=item?.a;
+      if(!a)continue;
+      const seq=classifyMediaSet(a)?.sequence?.index??Infinity;
+      const key=articleKey(a);
+      if(seq<bestSeq||(seq===bestSeq&&(!bestKey||key.localeCompare(bestKey)<0))){
+        bestSeq=seq;bestKey=key;first=a;
+      }
+    }
+  }
+  return classifyMediaSet(first)?.sequence?.base||first?.media?.filename||'Media set';
 }
 function liveMediaSetItem(item){
   if(!item?.a)return item;
@@ -1473,16 +3143,27 @@ function mediaSetCard(group){
   const rep=mediaSetRepresentative(group),a=rep.a,index=rep.index,kind=a.media?.kind||'media',title=mediaSetTitle(group),bytes=group.aggregate?.bytes??group.members.reduce((n,x)=>n+Number(x.a.bytes||0),0),cache=kind==='image'?state.imageThumbCache.get(previewKey(a)):state.videoThumbCache.get(previewKey(a));
   const coverFailed=state.mediaSetBrokenKeys.has(group.key);
   const visual=coverFailed?`<div class="thumb-error"><span>!</span><small>Cover unavailable</small><em>Set items remain available; turn Image Sets OFF to browse individually.</em></div>`:cache?.url?`<img class="thumb-img" src="${cache.url}" alt="${escapeHtml(title)}" decoding="async" data-thumb-image-index="${index}" data-thumb-role="set-cover" data-thumb-set-key="${escapeHtml(group.key)}">`:`<div class="thumb-loader ${kind==='video'?'video-thumb-loader':''}" data-thumb-index="${index}" data-thumb-role="set-cover" data-thumb-set-key="${escapeHtml(group.key)}"><span></span><small>Loading cover…</small></div>`;
-  return`<article class="media-set-card related-set-card" data-set-key="${escapeHtml(group.key)}" data-set-newest="${mediaSetNewestArticle(group)}" data-set-cover-index="${index}" data-set-cover-state="${coverFailed?'failed':cache?.url?'loaded':'pending'}"><div class="media-set-cover">${visual}<span class="set-badge">${group.members.length.toLocaleString()} ${kind==='image'?'IMAGES':'VIDEOS'}</span><span class="kind-pill ${kind}">${kind.toUpperCase()} SET</span></div><div class="media-set-info"><strong title="${escapeHtml(title)}">${escapeHtml(title)}</strong><span class="media-set-meta">${formatBytes(bytes)} • ${shortDate(a.date)}</span><div class="media-set-actions"><button class="set-open-btn" type="button">Open set</button><button class="set-queue-btn" type="button">＋ Queue all</button></div></div></article>`
+  return`<article class="media-set-card related-set-card" data-set-key="${escapeHtml(group.key)}" data-set-newest="${mediaSetNewestArticle(group)}" data-set-cover-index="${index}" data-set-cover-state="${coverFailed?'failed':cache?.url?'loaded':'pending'}"><div class="media-set-cover">${visual}<span class="set-badge">${group.members.length.toLocaleString()} ${kind==='image'?'IMAGE':'VIDEO'}${group.members.length===1?'':'S'}</span><span class="kind-pill ${kind}">${kind.toUpperCase()} SET</span></div><div class="media-set-info"><strong title="${escapeHtml(title)}">${escapeHtml(title)}</strong><span class="media-set-meta">${formatBytes(bytes)} • ${shortDate(a.date)}</span><div class="media-set-actions"><button class="set-open-btn" type="button">Open set</button><button class="set-queue-btn icon-only" data-icon="download" title="Queue all" type="button">Queue all</button></div></div></article>`
 }
-function mediaSetGroupByKey(setKey){if(!setKey)return null;const members=state.mediaSetIndexValid?(state.mediaSetIndexBuckets.get(setKey)||[]):filteredArticles().filter(x=>mediaSetKey(x.a)===setKey);return members.length>=3?{key:setKey,members,aggregate:state.mediaSetIndexStats?.get(members)}:null}
+function mediaSetGroupByKey(setKey){
+  if(!setKey||!mediaSetEvidence().qualified.has(setKey))return null;
+  const members=state.mediaSetIndexValid
+    ?state.mediaSetIndexBuckets.get(setKey)||[]
+    :filteredArticles().filter(item=>mediaSetKey(item.a)===setKey);
+  return members.length?{key:setKey,members,aggregate:state.mediaSetIndexStats?.get(members)}:null;
+}
 function wireMediaSetCards(root=els.previewContent){
   const cards=root?.matches?.('.media-set-card')?[root]:[...(root?.querySelectorAll?.('.media-set-card')||[])];
-  cards.forEach(card=>{if(card.dataset.setWired==='1')return;card.dataset.setWired='1';const open=()=>{const group=mediaSetGroupByKey(card.dataset.setKey);if(!group)return;const rep=mediaSetRepresentative(group);if(!rep?.a)return;state.activeMediaSetKey=group.key;openMediaViewer(rep.a)};card.addEventListener('click',e=>{if(!e.target.closest('button'))open()});card.querySelector('.set-open-btn')?.addEventListener('click',e=>{e.stopPropagation();open()});card.querySelector('.set-queue-btn')?.addEventListener('click',e=>{e.stopPropagation();const group=mediaSetGroupByKey(card.dataset.setKey);downloadItems(group?group.members.map(x=>x.a):[],e.currentTarget)})})
+  cards.forEach(card=>{if(card.dataset.setWired==='1')return;card.dataset.setWired='1';card.oncontextmenu=e=>{
+    e.preventDefault();const g=mediaSetGroupByKey(card.dataset.setKey);if(!g)return;
+    const members=g.members.map(x=>x.a);
+    const posts=members.every(a=>state.selectedItems.has(articleKey(a)))?[...state.selectedItems.values()]:members;
+    showContextMenu(e.clientX,e.clientY,[{label:'Select group',icon:'check-square',action:()=>{for(const a of posts)state.selectedItems.set(articleKey(a),a);updateSelectionBar();updateSelectionDomInPlace()}},...browseMenuItems(posts)],card);
+  };const open=()=>{const group=mediaSetGroupByKey(card.dataset.setKey);if(!group)return;const rep=mediaSetRepresentative(group);if(!rep?.a)return;state.activeMediaSetKey=group.key;openMediaViewer(rep.a)};card.addEventListener('click',e=>{if(!e.target.closest('button'))open()});card.querySelector('.set-open-btn')?.addEventListener('click',e=>{e.stopPropagation();open()});card.querySelector('.set-queue-btn')?.addEventListener('click',e=>{e.stopPropagation();const group=mediaSetGroupByKey(card.dataset.setKey);downloadItems(group?group.members.map(x=>x.a):[],e.currentTarget)})})
 }
 function updateMediaSetCardInPlace(card,group){
   if(!card||!group)return false;const rep=mediaSetRepresentative(group),a=rep.a,kind=a.media?.kind||'media',bytes=group.aggregate?.bytes??group.members.reduce((n,x)=>n+Number(x.a.bytes||0),0),title=mediaSetTitle(group);
-  const badge=card.querySelector('.set-badge');if(badge)badge.textContent=`${group.members.length.toLocaleString()} ${kind==='image'?'IMAGES':'VIDEOS'}`;
+  const badge=card.querySelector('.set-badge');if(badge)badge.textContent=`${group.members.length.toLocaleString()} ${kind==='image'?'IMAGE':'VIDEO'}${group.members.length===1?'':'S'}`;
   const titleNode=card.querySelector('.media-set-info > strong');if(titleNode){titleNode.textContent=title;titleNode.title=title}
   const meta=card.querySelector('.media-set-meta')||card.querySelector('.media-set-info > span');if(meta){meta.classList.add('media-set-meta');meta.textContent=`${formatBytes(bytes)} • ${shortDate(a.date)}`}
   const previousCoverIndex=Number(card.dataset.setCoverIndex??-1),hasLoadedCover=!!card.querySelector('.media-set-cover .thumb-img');
@@ -1557,13 +3238,13 @@ function renderRelatedMediaPane(built=null,{incremental=false,changedKeys=null}=
   const root=els.previewContent;
   root.className='preview-content related-sets-content';
   let empty='';
-  if(!state.selectedGroup)empty=relatedSetPaneEmpty('▦','Choose a newsgroup','Related image and video sets discovered while browsing will appear here.');
-  else if(!state.groupRelatedMedia)empty=relatedSetPaneEmpty('▦','Image Sets are off','Every image and video appears individually in the main browser. Turn on Image Sets to group numbered sequences here.');
+  if(!state.selectedGroup)empty=relatedSetPaneEmpty('grid','Choose a newsgroup','Related image and video sets discovered while browsing will appear here.');
+  else if(!state.groupRelatedMedia)empty=relatedSetPaneEmpty('grid','Image Sets are off','Every image and video appears individually in the main browser. Turn on Image Sets to group numbered sequences here.');
   else{
     built??=state.mediaSetIndexValid?mediaSetIndexSnapshot():buildMediaSets(filteredArticles());
     const count=built.groups.length;
     setBrowseSidePaneHeader('GROUPED SETS','Related Media',`${count.toLocaleString()} SET${count===1?'':'S'}`,count>0);
-    if(!count)empty=relatedSetPaneEmpty('◫','No Image Sets yet','Keep browsing. Sets appear here after NewzDeck identifies three related, numbered media posts.');
+    if(!count)empty=relatedSetPaneEmpty('◫','No Image Sets yet','Right-click a photo to group it, or browse for a numbered sequence.');
   }
   if(empty){
     resetRelatedMediaWindow();
@@ -1806,7 +3487,7 @@ function updateGalleryBoundary(){
 function renderGallery(items){
   const built=state.groupRelatedMedia?buildMediaSets(items):null;
   const visible=built?.ungrouped||items;
-  const empty=built?`<div class="grouped-main-empty"${visible.length?' hidden':''}><span>▦</span><strong>Grouped media moved to Related Media</strong><small>Continue scrolling to discover individual posts and more sets.</small></div>`:'';
+  const empty=built?`<div class="grouped-main-empty"${visible.length?' hidden':''}><span><i class="ui-icon grid" aria-hidden="true"></i></span><strong>Grouped media moved to Related Media</strong><small>Continue scrolling to discover individual posts and more sets.</small></div>`:'';
   els.articlesList.innerHTML=`<div class="media-grid media-viewport"><div class="new-content-boundary" hidden><span>NEW SINCE LAST VISIT</span><small>Previously available posts continue below</small></div></div>${empty}${continuousSentinelMarkup()}`;
   const host=els.articlesList.querySelector('.media-viewport');
   galleryWindow=createMediaWindow(els.articlesList,host,visible,{
@@ -1879,7 +3560,7 @@ function scheduleEmptyGalleryImageSweep(){
   if(state.emptyImageSweepTimer)return;
   state.emptyImageSweepTimer=setTimeout(()=>{state.emptyImageSweepTimer=null;sweepEmptyGalleryImageStages();},6500);
 }
-function wireGalleryCards(root=els.articlesList){const cards=root?.matches?.('.media-card')?[root]:[...(root?.querySelectorAll?.('.media-card')||[])];cards.forEach(card=>{if(card.dataset.galleryWired==='1')return;card.dataset.galleryWired='1';card.addEventListener('click',e=>{if(e.target.closest('.card-download-btn,.thumb-retry'))return;{const index=stableGalleryCardIndex(card);if(index>=0)handleMediaSelectionClick(index,e)}});card.addEventListener('dblclick',e=>{if(e.target.closest('.card-download-btn,.thumb-retry'))return;const a=stableGalleryCardArticle(card);if(['image','video'].includes(a?.media?.kind)&&a.complete){e.preventDefault();state.activeMediaSetKey='';openMediaViewer(a)}});card.addEventListener('contextmenu',e=>{e.preventDefault();const a=stableGalleryCardArticle(card);if(!a)return;showContextMenu(e.clientX,e.clientY,[{label:'Open viewer',action:()=>{state.activeMediaSetKey='';openMediaViewer(a)}},{label:'Add to download queue',disabled:!isSelectableMedia(a),action:()=>downloadItems([a])},{separator:true},{label:isArticleSeen(a)?'Mark post unseen':'Mark post seen',action:()=>setArticlesSeen([a],!isArticleSeen(a),{toastResult:true})},{separator:true},{label:'Copy filename',action:()=>copyText(a.media?.filename||a.subject)},{label:'Copy subject',action:()=>copyText(a.subject||'')},{label:'Copy Message-ID',action:()=>copyText(a.message_id||'')},{separator:true},{label:isPosterBlocked(a)?'Unmute this poster':'Mute this poster',action:()=>mutePoster(a.from)},{label:'Filter to this poster',action:()=>{state.articleSearchTerm=`from:${a.from}`;els.articleSearch.value=state.articleSearchTerm;renderArticles()}},{label:'Select item',action:()=>{state.selectedArticleKey=articleKey(a);updateActiveArticleDomInPlace()}}])})});root.querySelectorAll('.card-download-btn').forEach(btn=>btn.onclick=e=>{e.stopPropagation();{const card=btn.closest('.media-card'),a=stableGalleryCardArticle(card);if(a)downloadItems([a],btn)}});root.querySelectorAll('[data-retry-thumb]').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const card=btn.closest('.media-card'),index=stableGalleryCardIndex(card),a=index>=0?state.articles[index]:null;if(a)state.thumbFailureCache.delete(previewKey(a));renderArticles()})}
+function wireGalleryCards(root=els.articlesList){const cards=root?.matches?.('.media-card')?[root]:[...(root?.querySelectorAll?.('.media-card')||[])];cards.forEach(card=>{if(card.dataset.galleryWired==='1')return;card.dataset.galleryWired='1';card.addEventListener('click',e=>{if(e.target.closest('.card-download-btn,.thumb-retry'))return;{const index=stableGalleryCardIndex(card);if(index>=0)handleMediaSelectionClick(index,e)}});card.addEventListener('dblclick',e=>{if(e.target.closest('.card-download-btn,.thumb-retry'))return;const a=stableGalleryCardArticle(card);if(['image','video'].includes(a?.media?.kind)&&a.complete){e.preventDefault();state.activeMediaSetKey='';openMediaViewer(a)}});card.addEventListener('contextmenu',e=>{e.preventDefault();const a=stableGalleryCardArticle(card);if(!a)return;showContextMenu(e.clientX,e.clientY,articleMenuItems(a,{label:'Open viewer',icon:'expand',action:()=>{state.activeMediaSetKey='';openMediaViewer(a)}}))})});root.querySelectorAll('.card-download-btn').forEach(btn=>btn.onclick=e=>{e.stopPropagation();{const card=btn.closest('.media-card'),a=stableGalleryCardArticle(card);if(a)downloadItems([a],btn)}});root.querySelectorAll('[data-retry-thumb]').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const card=btn.closest('.media-card'),index=stableGalleryCardIndex(card),a=index>=0?state.articles[index]:null;if(a)state.thumbFailureCache.delete(previewKey(a));renderArticles()})}
 function activeThumbFailure(a){const key=previewKey(a),f=state.thumbFailureCache.get(key);if(!f)return null;if(Date.now()>Number(f.expires||0)){state.thumbFailureCache.delete(key);return null}return f}
 function thumbFailureMarkup(f,kind,index){const retry=f.info?.retryable===false?'':`<button type="button" class="thumb-retry" data-retry-thumb="${index}">Retry</button>`;return `<div class="thumb-error cached-thumb-error"><span>!</span><small>${kind==='video'?'Video thumbnail unavailable':'Preview unavailable'}</small><em class="error-label">${escapeHtml(f.info?.label||'Preview unavailable')}</em>${retry}</div>`}
 function updateNewContentBoundaryDom(){
@@ -1893,20 +3574,24 @@ function galleryCard(a,index){
   const key=articleKey(a),selected=state.selectedItems.has(key),prepared=state.previewCache.get(previewKey(a));const kind=a.media?.kind||'post';const complete=!!a.complete;const filename=a.media?.filename||a.subject;const dkey=itemDownloadKey(a);const downloaded=!!a.media&&state.downloadedIndex.has(dkey),queued=!!a.media&&state.queuedIndex.has(dkey);
   let visual='';
   if(kind==='image'&&complete){
-    const thumb=state.imageThumbCache.get(previewKey(a)),failure=activeThumbFailure(a);visual=prepared?.url?`<img class="thumb-img" src="${prepared.url}" alt="${escapeHtml(filename)}" decoding="async" data-thumb-image-index="${index}" data-thumb-role="item" data-thumb-fallback="full">`:thumb?.url?`<img class="thumb-img" src="${thumb.url}" alt="${escapeHtml(filename)}" decoding="async" data-thumb-image-index="${index}" data-thumb-role="item">`:failure?thumbFailureMarkup(failure,kind,index):`<div class="thumb-loader" data-thumb-index="${index}" data-thumb-role="item"><span></span><small>Loading preview…</small></div>`;
+    const thumb=state.imageThumbCache.get(previewKey(a)),failure=activeThumbFailure(a);
+    if(prepared?.url)visual=`<img class="thumb-img" src="${prepared.url}" alt="${escapeHtml(filename)}" decoding="async" data-thumb-image-index="${index}" data-thumb-role="item" data-thumb-fallback="full">`;
+    else if(thumb?.url)visual=`<img class="thumb-img" src="${thumb.url}" alt="${escapeHtml(filename)}" decoding="async" data-thumb-image-index="${index}" data-thumb-role="item">`;
+    else if(photoGalleryNeedsProviderPassword())visual='<div class="post-placeholder"><small>Preview paused</small></div>';
+    else visual=failure?thumbFailureMarkup(failure,kind,index):`<div class="thumb-loader" data-thumb-index="${index}" data-thumb-role="item"><span></span><small>Loading preview…</small></div>`;
   }else if(kind==='video'){
     const vthumb=state.videoThumbCache.get(previewKey(a)),failure=activeThumbFailure(a);
-    if(vthumb?.url)visual=`<img class="thumb-img" src="${vthumb.url}" alt="Video thumbnail for ${escapeHtml(filename)}" decoding="async" data-thumb-image-index="${index}" data-thumb-role="item"><div class="video-play-overlay"><span>▶</span></div>`;
+    if(vthumb?.url)visual=`<img class="thumb-img" src="${vthumb.url}" alt="Video thumbnail for ${escapeHtml(filename)}" decoding="async" data-thumb-image-index="${index}" data-thumb-role="item"><div class="video-play-overlay"><span><i class="ui-icon play" aria-hidden="true"></i></span></div>`;
     else if(complete)visual=failure?thumbFailureMarkup(failure,kind,index):`<div class="thumb-loader video-thumb-loader" data-thumb-index="${index}" data-thumb-role="item"><span></span><small>Loading video thumbnail…</small></div>`;
-    else visual=`<div class="video-placeholder"><span>▶</span><small>Incomplete multipart video</small></div>`;
-  }else visual=`<div class="post-placeholder"><span>⌁</span><small>No visual preview</small></div>`;
-  const partTotal=Number(a.segment_total||a.segment_count||0),partCount=Number(a.segment_count||0);const partBadge=a.media&&partTotal>1?`<span class="card-status ${complete?'complete':'warning'}">${complete?'✓':'⚠'} ${partCount}/${partTotal}</span>`:'';const status=downloaded?'<span class="downloaded-badge">✓ DOWNLOADED</span>':queued?'<span class="queued-badge">⇣ QUEUED</span>':'';
-  return `<article class="media-card ${articleStatusClass(a)} ${a.media&&complete?'selectable':''} ${selected?'selected':''} ${state.selectedArticleKey===key?'active keyboard-active':''}" data-index="${index}" data-article-key="${escapeHtml(key)}" data-download-key="${escapeHtml(dkey)}" aria-selected="${selected?'true':'false'}" title="${a.media&&complete?'Click to select • Ctrl-click toggles • Shift-click selects a range • Double-click images to open viewer':'Click to preview'}">
+    else visual=`<div class="video-placeholder"><span><i class="ui-icon play" aria-hidden="true"></i></span><small>Incomplete multipart video</small></div>`;
+  }else visual=`<div class="post-placeholder"><span><i class="ui-icon empty" aria-hidden="true"></i></span><small>No visual preview</small></div>`;
+  const partTotal=Number(a.segment_total||a.segment_count||0),partCount=Number(a.segment_count||0);const partBadge=a.media&&partTotal>1&&!complete?`<span class="card-status warning" title="${partTotal-partCount} of ${partTotal} parts missing">Missing ${Math.max(1,partTotal-partCount)}</span>`:'';const status=downloaded?'<span class="downloaded-badge">Downloaded</span>':queued?'<span class="queued-badge">Queued</span>':'';
+  return `<article class="media-card ${articleStatusClass(a)} ${a.media&&complete?'selectable':''} ${selected?'selected':''} ${state.selectedArticleKey===key?'active keyboard-active':''}" data-index="${index}" data-article-key="${escapeHtml(key)}" data-download-key="${escapeHtml(dkey)}" aria-selected="${selected?'true':'false'}" title="${escapeHtml(postTooltip(a))}">
     <div class="thumb-stage">${visual}<span class="kind-pill ${kind}">${kind.toUpperCase()}</span>${partBadge}${status}${articleStatusBadge(a)}
-      ${a.media&&complete&&selected?'<span class="selection-check" aria-hidden="true">✓</span>':''}
-      ${a.media&&complete?`<button class="card-download-btn" data-index="${index}" title="Add to download queue">＋</button>`:''}
+      ${a.media&&complete&&selected?'<span class="selection-check" aria-hidden="true"><i class="ui-icon check" aria-hidden="true"></i></span>':''}
+      ${a.media&&complete?`<button class="card-download-btn" data-index="${index}" aria-label="Add to download queue" title="Add to download queue"><i class="ui-icon download" aria-hidden="true"></i></button>`:''}
     </div>
-    <div class="media-card-info"><strong title="${escapeHtml(filename)}">${escapeHtml(filename)}</strong><div><span>${formatBytes(a.bytes)}</span><span>${shortDate(a.date)}</span>${a.media_meta?.width&&a.media_meta?.height?`<span class="media-dims">${Number(a.media_meta.width).toLocaleString()}×${Number(a.media_meta.height).toLocaleString()}${a.media_meta.duration?' • '+formatDuration(a.media_meta.duration):''}</span>`:''}${a.media?.extension?`<span>${escapeHtml(String(a.media.extension).toUpperCase())}</span>`:''}</div></div>
+    <div class="media-card-info"><strong title="${escapeHtml(postTooltip(a))}">${escapeHtml(filename)}</strong><div><span>${formatBytes(a.bytes)}</span><span>${shortDate(a.date)}</span>${a.media_meta?.width&&a.media_meta?.height?`<span class="media-dims">${Number(a.media_meta.width).toLocaleString()}×${Number(a.media_meta.height).toLocaleString()}${a.media_meta.duration?' • '+formatDuration(a.media_meta.duration):''}</span>`:''}${a.media?.extension?`<span>${escapeHtml(String(a.media.extension).toUpperCase())}</span>`:''}</div></div>
   </article>`;
 }
 function normalizeBinarySetBase(raw){
@@ -1951,7 +3636,7 @@ async function inspectUnknownArticle(a,button=null){
     if(state.providerId!==provider||state.selectedGroup!==group)return;
     a.unknown_inspection=result;
     if(result.can_queue&&result.media){
-      a.media={...result.media};
+      a.media={...result.media};loadedMediaSetEvidence=null;
       if(!a.name_resolution)a.name_resolution={source:result.media.type_inferred_from_signature?'Content signature (generated filename)':'yEnc header',confidence:result.media.generated_name?'medium':'high'};
     }
     state.selectedArticleKey=articleKey(a);
@@ -1984,7 +3669,7 @@ function isUnresolvedDownloadCandidate(a){
 }
 function applyNameResolutionResultToArticle(a,r){
   if(!a||!r?.resolved||!r.media?.filename)return false;const before=String(a.media?.filename||'');
-  state.articleProjection=null;
+  state.articleProjection=null;archiveProjection=null;loadedMediaSetEvidence=null;
   a.media={...r.media};a.name_resolution={source:r.source||'yEnc header',confidence:r.confidence||'high',original_filename:before,title_hint:r.title_hint||'',metadata_source:r.metadata_source||'',metadata_names:Array.isArray(r.metadata_names)?r.metadata_names:[],archive_source:r.archive_source||'',archive_names:Array.isArray(r.archive_names)?r.archive_names:[],title_source:r.title_source||r.metadata_source||r.archive_source||r.source||'yEnc header',archive_checked:!!r.archive_checked};delete a.raw_yenc_name;delete a.name_resolution_state;
   state.nameResolutionFailures.delete(nameResolutionKey(a));state.nameResolutionClassifications.delete(nameResolutionKey(a));return before!==String(r.media.filename||'');
 }
@@ -2024,7 +3709,7 @@ function applyNameResolutionResults(results){
   recordNameResolutionFailures(results);const byKey=new Map((results||[]).filter(r=>r?.resolved&&r.media?.filename).map(r=>[String(r.client_key||''),r]));let changed=0;if(byKey.size){for(const a of state.articles){const r=byKey.get(articleKey(a));if(r&&applyNameResolutionResultToArticle(a,r))changed++}state.articles=coalesceResolvedMultipartArticles(state.articles);articleSummaryStats=null;sortArticles(false);invalidateGalleryThumbnailIndices()}return changed;
 }
 function scheduleObfuscatedNameResolution(){
-  clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;if(!state.selectedGroup||state.searchMode||state.nameResolutionInFlight||state.smartBinaryPending)return;const now=Date.now(),delay=Math.max(420,state.nameResolutionBackoffUntil>now?state.nameResolutionBackoffUntil-now:0);const next=automaticNameResolutionCandidates(8);if(!next.items.length){if(state.nameResolutionDeferred.size&&state.nameResolutionBackoffUntil>now)state.nameResolutionTimer=setTimeout(()=>scheduleObfuscatedNameResolution(),delay+50);return}state.nameResolutionTimer=setTimeout(()=>resolveObfuscatedNames({manual:false}),delay);
+  clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;if(state.browseStopped||!state.selectedGroup||state.searchMode||state.nameResolutionInFlight||state.smartBinaryPending)return;const now=Date.now(),delay=Math.max(420,state.nameResolutionBackoffUntil>now?state.nameResolutionBackoffUntil-now:0);const next=automaticNameResolutionCandidates(8);if(!next.items.length){if(state.nameResolutionDeferred.size&&state.nameResolutionBackoffUntil>now)state.nameResolutionTimer=setTimeout(()=>scheduleObfuscatedNameResolution(),delay+50);return}state.nameResolutionTimer=setTimeout(()=>resolveObfuscatedNames({manual:false}),delay);
 }
 function nameResolutionPayload(a){return{client_key:articleKey(a),article:a.article,message_id:a.message_id,subject:a.subject,from:a.from,date:a.date,bytes:a.bytes,multipart:a.multipart,raw_yenc_name:a.raw_yenc_name||'',segments:segmentPayload(a)}}
 function updateNameResolutionActivityDomInPlace(){
@@ -2037,17 +3722,18 @@ function flushNameResolutionResultRender(){if(state.nameResolutionResultRenderTi
 function scheduleNameResolutionResultRenderFlush(){if(!state.nameResolutionResultRenderDirty)return false;const policy=nameResolutionResultRenderPolicy(),target=policy.target,age=Math.max(0,Date.now()-Number(state.nameResolutionResultRenderFirstAt||Date.now()));if(state.nameResolutionResultRenderBatches>=target||age>=policy.maxMs)return flushNameResolutionResultRender();if(state.nameResolutionResultRenderTimer)clearTimeout(state.nameResolutionResultRenderTimer);const delay=age<policy.softMs?policy.softMs-age:Math.min(250,policy.maxMs-age);state.nameResolutionResultRenderTimer=setTimeout(()=>{state.nameResolutionResultRenderTimer=null;scheduleNameResolutionResultRenderFlush()},Math.max(50,Math.ceil(delay)));return false}
 function queueNameResolutionResultRender({manual=false}={}){const group=state.selectedGroup,provider=state.providerId;if(!group)return false;if((state.nameResolutionResultRenderGroup&&state.nameResolutionResultRenderGroup!==group)||(state.nameResolutionResultRenderProvider&&state.nameResolutionResultRenderProvider!==provider))clearNameResolutionResultRenderQueue();if(!state.nameResolutionResultRenderDirty){state.nameResolutionResultRenderFirstAt=Date.now();state.nameResolutionResultRenderManual=!!manual}else if(manual)state.nameResolutionResultRenderManual=true;state.nameResolutionResultRenderGroup=group;state.nameResolutionResultRenderProvider=provider;state.nameResolutionResultRenderDirty=true;state.nameResolutionResultRenderBatches=Math.max(0,Number(state.nameResolutionResultRenderBatches||0))+1;return scheduleNameResolutionResultRenderFlush()}
 async function resolveObfuscatedNames({manual=false}={}){
-  if(state.nameResolutionInFlight||!state.selectedGroup)return;if(state.smartBinaryPending){if(manual)toast('NewzDeck is finishing package reconstruction first. Filename resolution will start automatically when that pass completes.');return}const group=state.selectedGroup,providerId=state.providerId;
+  if(state.nameResolutionInFlight||!state.selectedGroup)return;if(state.smartBinaryPending){if(manual)toast('NewzDeck is finishing package reconstruction first. Filename resolution will start automatically when that pass completes.');return}const session=activeBrowseSession,group=state.selectedGroup,providerId=state.providerId;
   if(manual){
     const initial=nameResolutionCandidates({manual:true,limit:Number.MAX_SAFE_INTEGER});if(!initial.length){toast('No unresolved loaded posts need a name probe.','success');return}
     let requested=0,resolved=0,changed=0,failedBatches=0,transientRounds=0;state.nameResolutionInFlight=true;updateNameResolutionActivityDomInPlace();
     try{
-      while(group===state.selectedGroup&&providerId===state.providerId){
+      while(session===activeBrowseSession&&group===state.selectedGroup&&providerId===state.providerId){
         const now=Date.now();if(state.nameResolutionBackoffUntil>now)await new Promise(r=>setTimeout(r,Math.min(9000,state.nameResolutionBackoffUntil-now+75)));
+        if(session!==activeBrowseSession)return;
         const candidates=nameResolutionCandidates({manual:true,limit:12});if(!candidates.length){if(state.nameResolutionDeferred.size&&transientRounds<4){transientRounds++;await new Promise(r=>setTimeout(r,600));continue}break}for(const a of candidates)state.nameResolutionAttempted.add(nameResolutionKey(a));requested+=candidates.length;updateNameResolutionActivityDomInPlace();
         try{
-          const data=await api('/api/articles/resolve-names',{provider_id:providerId,group,items:candidates.map(nameResolutionPayload)},browseRequestOptions({timeoutMs:75000,timeoutMessage:'Name resolution took too long. NewzDeck will retry this batch instead of marking the remaining files unavailable.'}));if(group!==state.selectedGroup||providerId!==state.providerId)return;resolved+=Number(data.resolved||0);const results=data.results||[];changed+=applyNameResolutionResults(results);if(results.length)queueNameResolutionResultRender({manual:true});else updateNameResolutionActivityDomInPlace();const transient=Number(data.retryable||0);if(transient){transientRounds++;const seconds=Math.max(2,Number(data.backoff_seconds||5));state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+seconds*1000);updateNameResolutionActivityDomInPlace();if(transientRounds>=4){toast('The provider is temporarily refusing or timing out on filename probes. NewzDeck paused instead of marking later files unavailable; it will retry automatically.');break}await new Promise(r=>setTimeout(r,seconds*1000+75));continue}transientRounds=0;
-        }catch(e){failedBatches++;for(const a of candidates){const key=nameResolutionKey(a);state.nameResolutionAttempted.delete(key);state.nameResolutionDeferred.set(key,{message:String(e?.message||'Filename probe failed'),until:Date.now()+5000,code:'request_error'})}state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+5000);transientRounds++;queueNameResolutionResultRender({manual:true});if(transientRounds>=4)break}
+          const data=await api('/api/articles/resolve-names',browsePayload({provider_id:providerId,group,items:candidates.map(nameResolutionPayload)}),browseRequestOptions({timeoutMs:75000,timeoutMessage:'Name resolution took too long. NewzDeck will retry this batch instead of marking the remaining files unavailable.'}));if(session!==activeBrowseSession||group!==state.selectedGroup||providerId!==state.providerId)return;resolved+=Number(data.resolved||0);const results=data.results||[];changed+=applyNameResolutionResults(results);if(results.length)queueNameResolutionResultRender({manual:true});else updateNameResolutionActivityDomInPlace();const transient=Number(data.retryable||0);if(transient){transientRounds++;const seconds=Math.max(2,Number(data.backoff_seconds||5));state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+seconds*1000);updateNameResolutionActivityDomInPlace();if(transientRounds>=4){toast('The provider is temporarily refusing or timing out on filename probes. NewzDeck paused instead of marking later files unavailable; it will retry automatically.');break}await new Promise(r=>setTimeout(r,seconds*1000+75));continue}transientRounds=0;
+        }catch(e){if(session!==activeBrowseSession||e.code==='browse-cancelled')return;failedBatches++;for(const a of candidates){const key=nameResolutionKey(a);state.nameResolutionAttempted.delete(key);state.nameResolutionDeferred.set(key,{message:String(e?.message||'Filename probe failed'),until:Date.now()+5000,code:'request_error'})}state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+5000);transientRounds++;queueNameResolutionResultRender({manual:true});if(transientRounds>=4)break}
         await new Promise(r=>setTimeout(r,60));
       }
       if(group===state.selectedGroup&&providerId===state.providerId){const prefix=`${providerId}|${group}|`,unavailable=[...state.nameResolutionFailures.keys()].filter(k=>k.startsWith(prefix)).length,deferred=[...state.nameResolutionDeferred.keys()].filter(k=>k.startsWith(prefix)).length,classifications=[...state.nameResolutionClassifications.entries()].filter(([k])=>k.startsWith(prefix)).map(([,v])=>v),opaque=classifications.filter(v=>v.kind==='opaque').length,noFilename=classifications.filter(v=>v.kind==='not_supplied').length,articleUnavailable=classifications.filter(v=>v.kind==='article_unavailable').length;const message=`Name resolution pass • ${resolved.toLocaleString()} resolved${opaque?` • ${opaque.toLocaleString()} obfuscated yEnc name${opaque===1?'':'s'}`:''}${noFilename?` • ${noFilename.toLocaleString()} with no yEnc filename`:''}${articleUnavailable?` • ${articleUnavailable.toLocaleString()} article-unavailable`:''}${unavailable?` • ${unavailable.toLocaleString()} other unavailable`:''}${deferred?` • ${deferred.toLocaleString()} deferred for retry`:''}${failedBatches?` • ${failedBatches.toLocaleString()} request error${failedBatches===1?'':'s'}`:''}.`;toast(message,resolved||opaque?'success':failedBatches?'error':'');}
@@ -2055,7 +3741,7 @@ async function resolveObfuscatedNames({manual=false}={}){
     return;
   }
   const now=Date.now();if(state.nameResolutionBackoffUntil>now){scheduleObfuscatedNameResolution();return}
-  const next=automaticNameResolutionCandidates(8),candidates=next.items;if(!candidates.length)return;for(const a of candidates)state.nameResolutionAttempted.add(nameResolutionKey(a));if(next.budgeted)state.nameResolutionAutoRemaining=Math.max(0,state.nameResolutionAutoRemaining-candidates.length);state.nameResolutionInFlight=true;updateNameResolutionActivityDomInPlace();try{const data=await api('/api/articles/resolve-names',{provider_id:providerId,group,items:candidates.map(nameResolutionPayload)},browseRequestOptions({timeoutMs:75000,timeoutMessage:'Name resolution took too long. NewzDeck will retry this batch.'}));if(group!==state.selectedGroup||providerId!==state.providerId)return;const results=data.results||[];applyNameResolutionResults(results);if(results.length)queueNameResolutionResultRender();else updateNameResolutionActivityDomInPlace();if(Number(data.retryable||0)){const seconds=Math.max(2,Number(data.backoff_seconds||5));state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+seconds*1000)}}catch(e){for(const a of candidates){const key=nameResolutionKey(a);state.nameResolutionAttempted.delete(key);state.nameResolutionDeferred.set(key,{message:String(e?.message||'Filename probe failed'),until:Date.now()+5000,code:'request_error'})}state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+5000);queueNameResolutionResultRender()}finally{state.nameResolutionInFlight=false;if(group===state.selectedGroup){updateNameResolutionActivityDomInPlace();scheduleObfuscatedNameResolution()}}
+  const next=automaticNameResolutionCandidates(8),candidates=next.items;if(!candidates.length)return;for(const a of candidates)state.nameResolutionAttempted.add(nameResolutionKey(a));if(next.budgeted)state.nameResolutionAutoRemaining=Math.max(0,state.nameResolutionAutoRemaining-candidates.length);state.nameResolutionInFlight=true;updateNameResolutionActivityDomInPlace();try{const data=await api('/api/articles/resolve-names',browsePayload({provider_id:providerId,group,items:candidates.map(nameResolutionPayload)}),browseRequestOptions({timeoutMs:75000,timeoutMessage:'Name resolution took too long. NewzDeck will retry this batch.'}));if(session!==activeBrowseSession||group!==state.selectedGroup||providerId!==state.providerId)return;const results=data.results||[];applyNameResolutionResults(results);if(results.length)queueNameResolutionResultRender();else updateNameResolutionActivityDomInPlace();if(Number(data.retryable||0)){const seconds=Math.max(2,Number(data.backoff_seconds||5));state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+seconds*1000)}}catch(e){if(session!==activeBrowseSession||e.code==='browse-cancelled')return;for(const a of candidates){const key=nameResolutionKey(a);state.nameResolutionAttempted.delete(key);state.nameResolutionDeferred.set(key,{message:String(e?.message||'Filename probe failed'),until:Date.now()+5000,code:'request_error'})}state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+5000);queueNameResolutionResultRender()}finally{state.nameResolutionInFlight=false;if(group===state.selectedGroup){updateNameResolutionActivityDomInPlace();scheduleObfuscatedNameResolution()}}
 }
 
 function binaryNameResolutionInfo(members){
@@ -2086,26 +3772,50 @@ function binarySetFamily(group){
   if(families.has('RAR'))return'RAR archive set';if(families.has('7Z'))return'7-Zip archive set';if(families.has('ZIP'))return'ZIP archive set';if(families.has('PAR2')&&families.size===1)return'PAR2 recovery set';if(families.has('SPLIT'))return'Split binary set';return'Binary package';
 }
 function binaryMemberRole(x){const family=x?.descriptor?.family||'';return family==='PAR2'?'parity':family==='SIDECAR'?'sidecar':'payload'}
-function contiguousMissing(values,start=1){
-  const nums=[...new Set(values.map(Number).filter(n=>Number.isFinite(n)&&n>=start))].sort((a,b)=>a-b);if(!nums.length)return[];const present=new Set(nums),missing=[];for(let n=start;n<=nums[nums.length-1];n++)if(!present.has(n))missing.push(n);return missing;
+function missingOrdinalRanges(values,start=1){
+  const orders=[...new Set(values.filter(Number.isSafeInteger))].sort((a,b)=>a-b);
+  const ranges=[];
+  let expected=start;
+  for(const order of orders){
+    if(order<expected)continue;
+    if(order>expected)ranges.push([expected,order-1]);
+    expected=order+1;
+  }
+  return ranges;
 }
 function binarySequenceHealth(group){
-  const missing=[];const members=group.members||[];
-  const partRar=members.filter(x=>x.descriptor.pattern==='rar_part');if(partRar.length)for(const n of contiguousMissing(partRar.map(x=>x.descriptor.order)))missing.push(`part${String(n).padStart(2,'0')}.rar`);
-  const legacy=members.filter(x=>x.descriptor.pattern==='rar_legacy');if(legacy.length){const nums=legacy.map(x=>x.descriptor.order);if(!members.some(x=>x.descriptor.pattern==='rar_main'))missing.push('.rar');for(const n of contiguousMissing(nums,2))missing.push(`.r${String(n-2).padStart(2,'0')}`)}
-  const zips=members.filter(x=>x.descriptor.pattern==='zip_split');if(zips.length){for(const n of contiguousMissing(zips.map(x=>x.descriptor.order)))missing.push(`.z${String(n).padStart(2,'0')}`);if(!members.some(x=>x.descriptor.pattern==='zip_main'))missing.push('.zip')}
-  const seven=members.filter(x=>x.descriptor.pattern==='7z_split');if(seven.length)for(const n of contiguousMissing(seven.map(x=>x.descriptor.order)))missing.push(`.7z.${String(n).padStart(3,'0')}`);
-  const split=members.filter(x=>x.descriptor.pattern==='numeric_split');if(split.length)for(const n of contiguousMissing(split.map(x=>x.descriptor.order)))missing.push(`.${String(n).padStart(3,'0')}`);
-  return{missing:[...new Set(missing)]};
+  const byPattern=new Map();
+  for(const {descriptor} of group.members||[]){
+    const orders=byPattern.get(descriptor.pattern)||[];
+    if(!orders.length)byPattern.set(descriptor.pattern,orders);
+    orders.push(descriptor.order);
+  }
+  const missing=[];
+  let missingCount=0;
+  const add=(pattern,start,format,required=null)=>{
+    const values=byPattern.get(pattern);
+    if(!values)return;
+    if(required&&!byPattern.has(required[0])){missingCount++;missing.push(required[1]);}
+    for(const [first,last] of missingOrdinalRanges(values,start)){
+      missingCount+=last-first+1;
+      for(let order=first;order<=last&&missing.length<8;order++)missing.push(format(order));
+    }
+  };
+  add('rar_part',1,n=>`part${String(n).padStart(2,'0')}.rar`);
+  add('rar_legacy',2,n=>`.r${String(n-2).padStart(2,'0')}`,['rar_main','.rar']);
+  add('zip_split',1,n=>`.z${String(n).padStart(2,'0')}`,['zip_main','.zip']);
+  add('7z_split',1,n=>`.7z.${String(n).padStart(3,'0')}`);
+  add('numeric_split',1,n=>`.${String(n).padStart(3,'0')}`);
+  return {missing,missingCount};
 }
 function binaryPackageHealth(group){
   const seq=binarySequenceHealth(group),members=group.members||[],incomplete=members.filter(x=>!isSelectableMedia(x.a)),payload=members.filter(x=>binaryMemberRole(x)==='payload'),parity=members.filter(x=>binaryMemberRole(x)==='parity'),sidecars=members.filter(x=>binaryMemberRole(x)==='sidecar'),hasPar2=parity.length>0;
   let level='good',label='Likely complete',detail='All loaded package files are complete and no internal archive-volume gaps were detected.';
-  if(seq.missing.length){level='bad';label=`Missing ${seq.missing.length} volume${seq.missing.length===1?'':'s'}`;detail=`Detected archive gap${seq.missing.length===1?'':'s'}: ${seq.missing.slice(0,6).join(', ')}${seq.missing.length>6?'…':''}`;}
+  if(seq.missingCount){level='bad';label=`Missing ${seq.missingCount} volume${seq.missingCount===1?'':'s'}`;detail=`Detected archive gap${seq.missingCount===1?'':'s'}: ${seq.missing.slice(0,6).join(', ')}${seq.missingCount>6?'…':''}`;}
   else if(incomplete.length){level=hasPar2?'warn':'bad';label=hasPar2?'Incomplete • PAR2 present':'Incomplete articles';detail=`${incomplete.length} loaded file${incomplete.length===1?' is':'s are'} missing one or more Usenet segments${hasPar2?'; PAR2 recovery files are present in the package.':'.'}`;}
   else if(!payload.length){level='neutral';label='Recovery files';detail='This set contains recovery or sidecar files but no archive payload is loaded yet.';}
-  if(group.structural&&group.structuralConfidence==='medium'&&!seq.missing.length&&!incomplete.length&&payload.length){level='warn';label='Probable package';detail=`${group.structuralReason||'Posting structure suggests these files belong together'}. Expand the package to verify before queueing.`;}
-  return{level,label,detail,missing:seq.missing,incomplete,payload,parity,sidecars,hasPar2,queueReady:!seq.missing.length&&!incomplete.length&&payload.length>0&&!(group.structural&&group.structuralConfidence==='medium')};
+  if(group.structural&&group.structuralConfidence==='medium'&&!seq.missingCount&&!incomplete.length&&payload.length){level='warn';label='Probable package';detail=`${group.structuralReason||'Posting structure suggests these files belong together'}. Expand the package to verify before queueing.`;}
+  return{level,label,detail,missing:seq.missing,missingCount:seq.missingCount,incomplete,payload,parity,sidecars,hasPar2,queueReady:!seq.missingCount&&!incomplete.length&&payload.length>0&&!(group.structural&&group.structuralConfidence==='medium')};
 }
 function partitionBinaryBucket(members){
   const ordered=[...members].sort((x,y)=>Number(y.a.article||0)-Number(x.a.article||0)),parts=[];let current=[],seen=new Set(),previousTs=0;
@@ -2149,35 +3859,502 @@ function buildBinarySets(items){
   groups.sort((a,b)=>a.firstPosition-b.firstPosition);return{groups,descriptorByKey};
 }
 
+let archiveProjection=null;
+const ARCHIVE_PAGE_SIZE=80;
+const archivePanelState=new Map();
+function currentArchivePanel(){
+  const key=state.activeBrowserTabId||groupStateKey();
+  if(!archivePanelState.has(key)){
+    if(archivePanelState.size>=BROWSER_TAB_LIMIT)archivePanelState.delete(archivePanelState.keys().next().value);
+    const tab=state.browserTabs.find(item=>item.id===key);
+    const saved=tab?.view?.archive_completeness;
+    const completeness=['hide-confirmed','hide-incomplete','all'].includes(saved)?saved:tab?.view?.show_missing_parts?'all':'hide-confirmed';
+    archivePanelState.set(key,{offset:0,expanded:new Set(),completeness});
+  }
+  return archivePanelState.get(key);
+}
+function setArchiveCompleteness(value){
+  const panel=currentArchivePanel();
+  panel.completeness=value;panel.offset=0;
+  const tab=state.browserTabs.find(item=>item.id===state.activeBrowserTabId);
+  if(tab){tab.view={...tab.view,archive_completeness:value,show_missing_parts:value==='all'};saveUiSettings()}
+  renderArticles({preserveScroll:false,reason:'archive-completeness'});
+}
+function archiveIdentity(members,related){
+  const metadata=binaryNameResolutionInfo(members);
+  if(metadata.hint)return metadata;
+  for(const {a} of [...members,...related]){
+    if(a.collection_name)return {hint:a.collection_name,source:'Collection metadata'};
+    const subject=String(a.subject||'').split(/\byEnc\b/i)[0];
+    const filename=a.media?.filename;
+    const start=filename?subject.toLowerCase().indexOf(filename.toLowerCase()):-1;
+    if(start<0)continue;
+    const prefix=subject.slice(0,start).replace(/\[\s*\d+\s*\/\s*\d+\s*\]/g,'').replace(/[\s"'[\]:-]+$/g,'').trim();
+    if(prefix.length>=5&&/[a-z]{3}/i.test(prefix)&&!/^alt\.binaries\./i.test(prefix))
+      return {hint:prefix.slice(0,200),source:'Posted subject (suggested title)'};
+  }
+  return metadata;
+}
+function archiveGroups(articles){
+  if(archiveProjection?.source===articles&&archiveProjection.length===articles.length)return archiveProjection.groups;
+  const buckets=new Map(),extras=new Map(),groups=[];
+  for(let index=0;index<articles.length;index++){
+    const a=articles[index],descriptor=binarySetDescriptor(a);
+    if(!descriptor)continue;
+    const primary=['RAR','ZIP','7Z'].includes(descriptor.family);
+    if(!primary&&!['PAR2','SIDECAR'].includes(descriptor.family))continue;
+    const key=primary?`${descriptor.key}|${descriptor.family}`:descriptor.key;
+    const target=primary?buckets:extras;
+    if(!target.has(key))target.set(key,[]);
+    target.get(key).push({a,index,descriptor});
+  }
+  const claims=new Map();
+  for(const members of buckets.values()){
+    const baseKey=members[0].descriptor.key;
+    claims.set(baseKey,(claims.get(baseKey)||0)+1);
+  }
+  for(const [key,members] of buckets){
+    const baseKey=members[0].descriptor.key;
+    const parts=partitionBinaryBucket(members);
+    for(const part of parts){
+      part.sort((a,b)=>a.descriptor.order-b.descriptor.order);
+      const first=part[0], context=first.descriptor;
+      const extra=claims.get(baseKey)===1&&parts.length===1?(extras.get(baseKey)||[]):[];
+      const related=extra.filter(item=>Math.abs(Date.parse(item.a.date)-Date.parse(first.a.date))<=36*60*60*1000);
+      groups.push({key:`${state.providerId}|${key}|${articleKey(first.a)}`,first,index:first.index,family:context.family,
+        title:archiveIdentity(part,related).hint||context.base,members:part,related});
+    }
+  }
+  groups.sort((a,b)=>a.index-b.index);
+  archiveProjection={source:articles,length:articles.length,groups};
+  return groups;
+}
+function archiveMissingVolumeSummary(volumes,patterns){
+  const notes=[];
+  if(patterns.has('zip_split')&&!patterns.has('zip_main'))notes.push('missing .zip main volume');
+  if(patterns.has('rar_legacy')&&!patterns.has('rar_main'))notes.push('missing .rar main volume');
+  if(!volumes.length)return notes.join(', ');
+  const ranges=missingOrdinalRanges(volumes.map(({descriptor})=>descriptor.order),patterns.has('rar_legacy')?2:1);
+  if(ranges.length){
+    const preview=ranges.slice(0,3).map(([start,end])=>start===end?String(start):`${start}–${end}`).join(', ');
+    notes.push(`volume gaps ${preview}${ranges.length>3?` (+${ranges.length-3} more)`:''}`);
+  }
+  return notes.join('; ');
+}
+function archiveMissingEvidence(group){
+  const incomplete=group.members.filter(({a})=>Number(a.segment_total)>1&&Number(a.segment_count)<Number(a.segment_total)).length;
+  const volumes=group.members.filter(({descriptor})=>descriptor.volume);
+  const patterns=new Set(group.members.map(({descriptor})=>descriptor.pattern));
+  const missingVolumeRanges=archiveMissingVolumeSummary(volumes,patterns),possibleGap=!!missingVolumeRanges;
+  const now=Date.now();
+  const confirmed=group.members.some(({a})=>{
+    const u=a.archiveUnavailable;
+    return u&&u.expires>now&&(u.session===activeBrowseSession||(u.provider===state.providerId&&u.group===articleGroup(a)));
+  });
+  return {incomplete,possibleGap,missingVolumeRanges,confirmed};
+}
+function archiveStatusLabel(evidence){
+  const base=evidence.confirmed?'Missing parts':evidence.incomplete||evidence.possibleGap?'Possible gaps':'No gaps found in checked headers';
+  return evidence.missingVolumeRanges?`${base} (${evidence.missingVolumeRanges})`:base;
+}
+function renderArchiveList(){
+  const root=els.articlesList,panel=currentArchivePanel();
+  const query=state.articleSearchTerm.trim(),spamLevel=state.showFilteredSpam?0:state.spamFilterLevel;
+  const visibleMember=articleFilter('all','',state.articleStatusFilter||'all',!!state.showBlockedPosters,spamLevel);
+  const queryMatch=articleFilter('all',query,'all',true,0);
+  const results=[];
+  let hidden=0;
+  for(const group of archiveGroups(state.articles)){
+    const members=group.members.filter(({a})=>visibleMember(a));
+    if(!members.length||!members.some(({a})=>queryMatch(a)))continue;
+    const related=group.related.filter(({a})=>visibleMember(a));
+    const visibleGroup={...group,members,related,first:members[0],title:archiveIdentity(members,related).hint||members[0].descriptor.base};
+    const evidence=archiveMissingEvidence(group);
+    if((panel.completeness!=='all'&&evidence.confirmed)||
+      (panel.completeness==='hide-incomplete'&&(evidence.incomplete||evidence.possibleGap))){hidden++;continue}
+    results.push({group:visibleGroup,members,evidence});
+  }
+  updateArticleSearchUi(results.length);
+  panel.offset=Math.min(panel.offset,Math.max(0,Math.ceil(results.length/ARCHIVE_PAGE_SIZE)-1)*ARCHIVE_PAGE_SIZE);
+  const rows=results.slice(panel.offset,panel.offset+ARCHIVE_PAGE_SIZE).map(({group,members,evidence},index)=>{
+    const open=panel.expanded.has(group.key),details=open?archiveDetailsMarkup(group,members,visibleMember):'';
+    const status=archiveStatusLabel(evidence),badgeClass=evidence.confirmed?'missing':evidence.incomplete||evidence.possibleGap?'gaps':'complete';
+    const bytes=members.reduce((sum,{a})=>sum+Number(a.bytes||0),0);
+    const originalBase=group.first?.descriptor?.base||'';
+    const metadata=archiveIdentity(members,group.related);
+    const originalNote=originalBase&&group.title!==originalBase?`<small class="archive-original-name">Posted as ${escapeHtml(originalBase)}${metadata.source?` • ${escapeHtml(metadata.source)}`:''}</small>`:'';
+    return `<details class="binary-set-wrap archive-set" data-archive-row="${index}" ${open?'open':''}><summary class="binary-set-row" data-binary-set-key="${escapeHtml(group.key)}"><div class="archive-summary-main"><strong>${escapeHtml(group.title)}</strong>${originalNote}</div><div class="archive-summary-meta"><span>${group.family} • ${members.length} ${members.length===1?'volume':'volumes'} • ${formatBytes(bytes)}</span><span class="archive-badge ${badgeClass}">${escapeHtml(status)}</span></div></summary><div class="archive-details">${details}</div></details>`;
+  });
+  const emptyReveal=hidden>0?`<div class="archive-empty-actions"><button type="button" class="secondary-btn" id="archiveEmptyShowMissing">Show ${hidden} hidden ${hidden===1?'archive':'archives'}</button></div>`:'';
+  const nav=results.length>ARCHIVE_PAGE_SIZE?`<div class="binary-summary-controls"><button type="button" class="ghost-btn" data-archive-step="-1" ${panel.offset?'':'disabled'} data-icon="left">Previous archives</button><span>${panel.offset+1}–${Math.min(results.length,panel.offset+ARCHIVE_PAGE_SIZE)} of ${results.length}</span><button type="button" class="ghost-btn" data-archive-step="1" ${panel.offset+ARCHIVE_PAGE_SIZE<results.length?'':'disabled'} data-icon="right" data-icon-end>Next archives</button></div>`:'';
+  root.innerHTML=`<div class="binary-list-summary"><div class="binary-summary-copy"><strong>${results.length} ${results.length===1?'archive':'archives'}</strong><span id="archiveHiddenSummary">${hidden?`${hidden} hidden by archive completeness`:'From catalogued newsgroup headers'}</span></div></div>${rows.join('')||`<div class="empty-state"><h3>No archives match this view</h3><p>Adjust the filters or let the catalogue load more headers.</p>${emptyReveal}</div>`}${nav}${continuousSentinelMarkup()}`;
+  const emptyBtn=root.querySelector('#archiveEmptyShowMissing');
+  if(emptyBtn)emptyBtn.onclick=()=>{setArchiveCompleteness('all');$('archiveCompleteness')?.focus()};
+  for(const button of root.querySelectorAll('[data-archive-step]'))button.onclick=()=>{
+    panel.offset+=Number(button.dataset.archiveStep)*ARCHIVE_PAGE_SIZE;
+    renderArticles({preserveScroll:false,reason:'archive-results-page'});
+    root.querySelector('.archive-set summary')?.focus();
+  };
+  for(const element of root.querySelectorAll('[data-archive-row]')){
+    const {group,members}=results[panel.offset+Number(element.dataset.archiveRow)];
+    element.querySelector('summary').oncontextmenu=e=>{e.preventDefault();showContextMenu(e.clientX,e.clientY,browseMenuItems(members.map(x=>x.a)),e.currentTarget)};
+    backgroundArchiveRows.set(element,{group,members,visibleMember});
+    element.addEventListener('toggle',()=>{
+      if(!element.isConnected)return;
+      if(element.open){
+        panel.expanded.add(group.key);
+        if(panel.expanded.size>ARCHIVE_PAGE_SIZE)panel.expanded.delete(panel.expanded.values().next().value);
+        const details=element.querySelector('.archive-details');
+        if(!details.hasChildNodes())details.innerHTML=archiveDetailsMarkup(group,members,visibleMember);
+      }else panel.expanded.delete(group.key);
+    });
+    element.addEventListener('click',event=>{
+      const button=event.target.closest('[data-archive-inspect]');
+      if(button)void inspectArchiveContents(group,members,button);
+      const check=event.target.closest('[data-archive-check]');
+      if(check)void checkArchiveAvailability(members,check);
+      const nearby=event.target.closest('[data-archive-nearby]');
+      if(nearby)void findNearbyArchiveParts(members,nearby);
+      if(event.target.closest('[data-archive-easynews]'))openEasynewsSearch(group,members,element.querySelector('[data-archive-compare]'));
+      const compare=event.target.closest('[data-archive-compare]');
+      if(compare)compare.nextElementSibling.click();
+    });
+    element.addEventListener('change',event=>{
+      const input=event.target.closest('[data-archive-candidate]');
+      if(!input)return;
+      const file=input.files?.[0];
+      input.value='';
+      if(file)void reviewArchiveNzb(group,members,file,input.previousElementSibling);
+    });
+  }
+}
+function archiveDetailsMarkup(group,members,visibleMember){
+  const related=group.related.filter(({a})=>visibleMember(a));
+  const names=[...new Set(members.flatMap(({a})=>a.name_resolution?.archive_names||[]))].slice(0,100);
+  const metadata=binaryNameResolutionInfo(members);
+  const sample=archiveSampleMember(members,{sidecar:!!archiveSidecarCandidate(group.related)}),result=sample?.a?.archive_inspection||members.find(({a})=>a.archive_inspection)?.a?.archive_inspection;
+  const entries=Array.isArray(result?.entries)&&result.entries.length?result.entries:null;
+  const coverage=result?.coverage||(names.length?'partial':'unavailable');
+  const coverageLabel=coverage==='complete'?'Complete file list':coverage==='partial'?'Partial file list':coverage==='password_required'?'Password required':'Contents unavailable from loaded headers';
+  const coverageClass=coverage==='complete'?'complete':coverage==='password_required'?'password':coverage==='partial'?'partial':'';
+  const entryMarkup=entries
+    ?`<div class="archive-entries-list">${entries.slice(0,100).map(entry=>{
+        const metaParts=[];
+        if(typeof entry.size==='number')metaParts.push(formatBytes(entry.size));
+        if(entry.mtime)metaParts.push(escapeHtml(entry.mtime));
+        if(entry.encrypted)metaParts.push('Encrypted');
+        return `<div class="archive-entry-row"><span class="archive-entry-path" title="${escapeHtml(entry.path||entry.name)}">${escapeHtml(entry.path||entry.name)}</span><span class="archive-entry-meta">${metaParts.join(' • ')}</span></div>`;
+      }).join('')}</div>`
+    :(names.length?`<div class="archive-entries-list">${names.map(name=>`<div class="archive-entry-row"><span class="archive-entry-path">${escapeHtml(name)}</span></div>`).join('')}</div>`:'');
+  const inspectButton=sample&&(!result||result.error)?`<button type="button" class="mini-btn" data-archive-inspect>${result?.error?'Retry inspection':'Inspect contents'}</button><div data-archive-inspect-status role="status"></div>`:'';
+  const noSample=!sample&&!result&&!names.length?'<p>A partial archive header and a related metadata file are unavailable in the loaded headers.</p>':'';
+  const canSearchNearby=members.some(({a})=>!a.complete&&a.segments?.some(part=>part.article&&part.message_id));
+  const easynews=state.settingsData?.easynews_web_enabled===true;
+  return `<div class="binary-package-details"><div class="archive-section"><strong>Posted volumes</strong>${members.slice(0,100).map(({a,descriptor})=>`<div>${escapeHtml(descriptor.filename)}${a.complete?'':` • ${Number(a.segment_count)||0} of ${Number(a.segment_total)||'unknown'} Usenet parts loaded`}</div>`).join('')}${members.length>100?'<p>Showing the first 100 volumes.</p>':''}</div>${related.length?`<div class="archive-section"><strong>Recovery and sidecar files</strong>${related.slice(0,40).map(({descriptor})=>`<div>${escapeHtml(descriptor.filename)}</div>`).join('')}</div>`:''}<div class="archive-section"><div class="archive-section-head"><strong>${coverageLabel}</strong>${coverageClass?`<span class="archive-badge ${coverageClass}">${escapeHtml(coverage.replace('_',' '))}</span>`:''}${metadata.source?`<small>${escapeHtml(metadata.source)}</small>`:''}</div>${entryMarkup}${noSample}${result?.reason?`<p>${escapeHtml(result.reason)}</p>`:''}${result?.error?`<p>${escapeHtml(result.error)}</p>`:''}${inspectButton}</div><div class="archive-section"><div class="archive-actions-row"><button type="button" class="mini-btn" data-archive-check>Check availability</button>${canSearchNearby?'<button type="button" class="mini-btn" data-archive-nearby>Search nearby for parts</button>':''}<button type="button" class="mini-btn" data-archive-compare>Compare an NZB…</button><input type="file" accept=".nzb,application/x-nzb" data-archive-candidate hidden>${easynews?'<button type="button" class="mini-btn" data-archive-easynews>Search on Easynews…</button>':''}</div><div data-archive-check-status role="status"></div></div></div>`;
+}
+function updateEasynewsSearchControl(){
+  $('easynewsGlobalSearchBtn')?.classList.toggle('hidden',state.settingsData?.easynews_web_enabled!==true);
+}
+function openEasynewsSearch(group=null,members=[],compareButton=null){
+  const dialog=$('easynewsSearchDialog');
+  if(!dialog||dialog.open)return;
+  state.easynewsContext=group&&members.length?{group,members,compareButton}:null;
+  const query=$('easynewsSearchQuery');
+  const volume=members.find(({a})=>!a.complete);
+  query.value=[group?.title||state.articleSearchTerm.trim(),volume?.descriptor.filename||''].filter(Boolean).join(' ');
+  $('easynewsSearchStatus').textContent='';
+  $('easynewsAlternateLink').classList.add('hidden');
+  $('easynewsResumeRow')?.classList.toggle('hidden',!state.easynewsContext);
+  dialog.showModal();
+  query.focus();
+}
+async function launchEasynewsSearch(){
+  const button=$('easynewsOpenBtn'),done=beginButtonActivity(button,'Opening…');
+  const status=$('easynewsSearchStatus'),alternate=$('easynewsAlternateLink');
+  try{
+    const result=await api('/api/app/open-easynews',{});
+    status.textContent=result.native
+      ?'Opening Easynews with your saved browser settings.'
+      :'The launcher is unavailable. You can explicitly open Easynews in your current browser.';
+    alternate.classList.toggle('hidden',result.native);
+  }catch(error){status.textContent=error.message}
+  finally{done()}
+}
+function archiveActionAbort(statusEl,timeoutMs){
+  archiveForegroundCount++;
+  cancelBackgroundDetails();
+  const controller=new AbortController();
+  const parent=state.browseAbortController?.signal;
+  const onParentAbort=()=>controller.abort();
+  if(parent){
+    if(parent.aborted)controller.abort();
+    else parent.addEventListener('abort',onParentAbort,{once:true});
+  }
+  const container=statusEl?.closest('.archive-section')||statusEl?.parentElement;
+  const row=container?.querySelector('.archive-actions-row')||container;
+  let cancelBtn=null;
+  if(row&&typeof document!=='undefined'){
+    cancelBtn=document.createElement('button');
+    cancelBtn.type='button';
+    cancelBtn.className='mini-btn archive-cancel-btn';
+    cancelBtn.textContent='Cancel';
+    cancelBtn.onclick=()=>controller.abort();
+    row.append(cancelBtn);
+  }
+  return {
+    options:{timeoutMs,signal:controller.signal},
+    signal:controller.signal,
+    cleanup(){
+      archiveForegroundCount--;
+      parent?.removeEventListener?.('abort',onParentAbort);
+      cancelBtn?.remove?.();
+      scheduleBackgroundDetails();
+      scheduleCatalogue();
+    },
+  };
+}
+async function findNearbyArchiveParts(members,button){
+  const section=button.closest('.archive-section')||button.parentElement;
+  const status=section.querySelector('[data-archive-check-status]');
+  if(!activeBrowseSession||state.browseStopped){status.textContent='Refresh the group to search nearby headers.';return}
+  const volume=members.find(({a})=>!a.complete&&a.segments?.some(part=>part.article&&part.message_id))?.a;
+  if(!volume)return;
+  const anchor=volume.segments.find(part=>part.article&&part.message_id),session=activeBrowseSession;
+  const done=beginButtonActivity(button,'Searching nearby…');
+  const action=archiveActionAbort(status,12000);
+  try{
+    const result=await api('/api/articles/archive-nearby',browsePayload({provider_id:state.providerId,group:articleGroup(volume),
+      article:Number(anchor.article),segments:volume.segments.map(part=>({part:Number(part.part),message_id:part.message_id})),
+    }),action.options);
+    if(session!==activeBrowseSession||!status.isConnected)return;
+    const checks=result.checks||[];
+    const found=checks.some(check=>check.matches.length);
+    const inspected=checks.some(check=>typeof check.headers==='number');
+    status.textContent=found?'Possible parts found. Compare a matching NZB before queueing.'
+      :inspected?'No candidates found for this volume in the checked ranges.':'No provider could check this volume.';
+    for(const check of checks){
+      const details=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('ul');
+      const coverage=check.reason||`${check.headers} headers checked${check.range_complete?'':' (partial range)'}`;
+      summary.textContent=`${check.provider} • ${coverage}${check.matches.length?` • ${check.matches.length} possible`:''}`;
+      for(const candidate of check.matches){
+        const item=document.createElement('li');
+        item.textContent=`Part ${candidate.part} ${candidate.message_id}`;
+        list.append(item);
+      }
+      if(check.matches.length){details.append(summary,list);status.append(details)}
+      else if(summary.textContent){const p=document.createElement('p');p.textContent=summary.textContent;status.append(p)}
+    }
+  }catch(error){
+    if(session===activeBrowseSession&&button.isConnected){
+      status.textContent=action.signal.aborted?'Nearby header search cancelled.':error.message;
+    }
+  }finally{action.cleanup();done()}
+}
+async function reviewArchiveNzb(group,members,file,button){
+  const section=button.closest('.archive-section')||button.parentElement;
+  const status=section?.querySelector('[data-archive-check-status]');
+  if(!activeBrowseSession||state.browseStopped){if(status)status.textContent='Refresh the group to compare an NZB.';return}
+  if(state.currentNzbPreview){if(status)status.textContent='Close the current NZB review before opening another.';return}
+  if(file.size>16*1024*1024){if(status)status.textContent='Choose an NZB smaller than 16 MB for archive comparison.';return}
+  const session=activeBrowseSession,provider=state.providerId,signal=state.browseAbortController?.signal;
+  const incomplete=members.filter(({a})=>!a.complete);
+  const volumes=(incomplete.length?incomplete:members).slice(0,100).map(({a,descriptor})=>({
+    filename:descriptor?.filename||a.media?.filename||a.subject||'',
+    total:Number(a.segment_total)||0,
+    segments:segmentPayload(a).map(part=>({part:Number(part.part),message_id:part.message_id})),
+  }));
+  const done=beginButtonActivity(button,'Comparing…');
+  try{
+    const preview=await uploadNzbForInspection(file,provider,signal);
+    if(session!==activeBrowseSession||!button.isConnected)return;
+    const result=await api('/api/articles/archive-recovery/review',browsePayload({
+      provider_id:provider,group:articleGroup(members[0].a),token:preview.token,volumes,
+    }),browseRequestOptions());
+    if(session!==activeBrowseSession||!button.isConnected||state.currentNzbPreview)return;
+    if(result.release_title&&result.matches?.length){
+      const matched=(incomplete.length?incomplete:members)[result.matches[0].volume]?.a;
+      if(matched){
+        matched.name_resolution={...matched.name_resolution,title_hint:result.release_title,title_source:'NZB release metadata'};
+        group.title=result.release_title;
+        archiveProjection=null;
+        const heading=button.closest('.archive-set')?.querySelector('.archive-summary-main strong');
+        if(heading)heading.textContent=group.title;
+      }
+    }
+    renderNzbPreview({...preview,archiveOrigin:button,archiveProvider:provider,archiveSession:session,archiveReview:{
+      token:result.review,matches:result.matches,candidates:result.candidates||[],title:group.title,downloadProvider:result.download_provider,
+    }});
+    els.nzbCollectionName.focus();
+  }catch(error){if(session===activeBrowseSession&&button.isConnected&&status)status.textContent=error.message}
+  finally{done()}
+}
+async function checkArchiveAvailability(members,button){
+  const section=button.closest('.archive-section')||button.parentElement;
+  const status=section.querySelector('[data-archive-check-status]');
+  if(!activeBrowseSession||state.browseStopped){status.textContent='Refresh the group to check availability.';return}
+  const candidates=members.some(({a})=>!a.complete)?members.filter(({a})=>!a.complete):members;
+  const ids=new Set();let limited=false,unseenCount=0,totalExpected=0;
+  for(const {a} of candidates){
+    const loadedSegs=(a.segments||[]).filter(part=>part.message_id);
+    const total=Math.max(Number(a.segment_total||0),loadedSegs.length);
+    totalExpected+=total;
+    unseenCount+=Math.max(0,total-loadedSegs.length);
+    for(const part of loadedSegs){
+      if(ids.size>=32){limited=true;break}
+      ids.add(part.message_id);
+    }
+  }
+  if(!ids.size){status.textContent='The missing parts have no known message IDs. Look for an NZB from the original post.';return}
+  const session=activeBrowseSession,groupName=articleGroup(candidates[0].a);
+  button.disabled=true;status.textContent='Checking known parts…';
+  const action=archiveActionAbort(status,16000);
+  try{
+    const result=await api('/api/articles/archive-availability',browsePayload({provider_id:state.providerId,
+      group:groupName,message_ids:[...ids]}),action.options);
+    if(session!==activeBrowseSession||!button.isConnected)return;
+    const found=new Map(),absentIds=new Set();let unverified=0,unchecked=0;
+    for(const part of result.parts||[]){
+      if(part.provider)found.set(part.provider,(found.get(part.provider)||0)+1);
+      else if(result.providers_considered>0&&part.checks?.length===result.providers_considered&&part.checks.every(check=>check.status==='absent'))absentIds.add(part.message_id);
+      else if(part.checks?.some(check=>check.status==='unchecked'))unchecked++;
+      else unverified++;
+    }
+    const labels=[...found].map(([name,count])=>`${count} found on ${name}`);
+    if(absentIds.size)labels.push(`${absentIds.size} unavailable from checked providers`);
+    if(unchecked)labels.push(`${unchecked} unchecked (timed out)`);
+    if(unverified)labels.push(`${unverified} unverified`);
+    if(unseenCount>0)labels.push(`${unseenCount} of ${totalExpected} segments unseen — search nearby headers or compare an NZB`);
+    if(limited)labels.push('First 32 known parts checked');
+    else if(!unseenCount&&candidates.some(({a})=>!a.complete))labels.push('Unseen parts can be checked after finding their message IDs or a matching NZB');
+    status.textContent=labels.join(' • ')||'No parts could be verified.';
+    for(const {a} of candidates){
+      const missing=(a.segments||[]).some(part=>absentIds.has(`<${String(part.message_id||'').replace(/^<|>$/g,'')}>`));
+      a.archiveUnavailable=missing?{provider:state.providerId,group:groupName,session,expires:Date.now()+60000}:null;
+    }
+    archiveProjection=null;
+    const detailsEl=button.closest('details.archive-set');
+    const summaryBadge=detailsEl?.querySelector('summary .archive-badge');
+    if(summaryBadge&&absentIds.size){
+      summaryBadge.className='archive-badge missing';
+      summaryBadge.textContent='Missing parts';
+      if(isArchiveMode()&&currentArchivePanel().completeness!=='all'){
+        renderArticles({reason:'archive-availability'});
+        $('archiveCompleteness')?.focus({preventScroll:true});
+        toast(`${absentIds.size} unavailable ${absentIds.size===1?'part':'parts'}. Choose Show all archives to see the result.`);
+      }
+    }
+  }catch(error){
+    if(session===activeBrowseSession&&button.isConnected){
+      status.textContent=action.signal.aborted?'Availability check cancelled.':error.message;
+    }
+  }finally{action.cleanup();if(button.isConnected)button.disabled=false}
+}
+function archiveSampleMember(members,{sidecar=false}={}){
+  const multipart=members.find(({a,descriptor})=>Number(a.segment_total)>1&&
+    a.segments?.some(s=>Number(s.part)===1&&s.article&&s.message_id)&&
+    (descriptor.order===1||descriptor.pattern==='zip_main'));
+  return multipart||(sidecar?members.find(({a})=>a.segments?.some(s=>s.article&&s.message_id)):undefined);
+}
+function archiveSidecarCandidate(related=[]){
+  const priority=name=>/\.par2$/i.test(name)?0:/\.nfo$/i.test(name)?1:2;
+  const item=[...related].sort((l,r)=>priority(l.descriptor?.filename)-priority(r.descriptor?.filename)).find(({a,descriptor})=>Number(a.segment_total||1)<=1&&Number(a.bytes||0)>0&&Number(a.bytes||0)<=64*1024
+    &&a.segments?.[0]?.article&&a.segments?.[0]?.message_id&&/\.(?:par2|sfv|nfo|txt)$/i.test(descriptor?.filename||''));
+  if(!item)return null;
+  const seg=item.a.segments[0];
+  return {article:Number(seg.article),message_id:seg.message_id,filename:item.descriptor?.filename||''};
+}
+function fetchArchiveContents(a,group,options,{background=false}={}){
+  const sidecar=archiveSidecarCandidate(group?.related);
+  const first=a.segments.find(s=>Number(s.part)===1)||(sidecar?a.segments[0]:null);
+  if(!first?.article||!first?.message_id)return null;
+  return api('/api/articles/archive-contents',browsePayload({provider_id:state.providerId,
+    group:articleGroup(a),message_id:first.message_id,article:first.article,segment_total:Number(a.segment_total||1),
+    background,...(sidecar?{sidecar}:{}),
+  }),options);
+}
+function applyArchiveInspection(a,result){
+  const index=loadedArticlePosition(articleKey(a));
+  if(index<0)return;
+  const current=state.articles[index];
+  current.archive_inspection=result;
+  if(result.names?.length||result.title){
+    current.name_resolution={...current.name_resolution,archive_names:result.names,archive_source:result.source,
+      title_hint:current.name_resolution?.title_hint||result.title,title_source:current.name_resolution?.title_hint?current.name_resolution.title_source:(result.title_source||result.source)};
+  }
+  archiveProjection=null;
+  if(!isArchiveMode())return;
+  for(const row of els.articlesList.querySelectorAll('.archive-set')){
+    const info=backgroundArchiveRows.get(row);
+    if(!info?.members.some(member=>articleKey(member.a)===articleKey(a)))continue;
+    const metadata=binaryNameResolutionInfo(info.members);
+    if(metadata.hint&&metadata.hint!==info.group.title){
+      info.group.title=metadata.hint;
+      const title=row.querySelector('.archive-summary-main');
+      title.querySelector('strong').textContent=metadata.hint;
+      let original=title.querySelector('.archive-original-name');
+      if(!original){original=document.createElement('small');original.className='archive-original-name';title.append(original)}
+      original.textContent=`Posted as ${info.group.first.descriptor.base}${metadata.source?` • ${metadata.source}`:''}`;
+    }
+    const details=row.querySelector('.archive-details');
+    if(row.open&&!details.contains(document.activeElement)&&!details.querySelector('.archive-cancel-btn')){
+      details.innerHTML=archiveDetailsMarkup(info.group,info.members,info.visibleMember);
+    }
+  }
+}
+async function inspectArchiveContents(group,members,button){
+  const a=archiveSampleMember(members,{sidecar:!!archiveSidecarCandidate(group.related)})?.a,session=activeBrowseSession;
+  const status=button.parentElement.querySelector('[data-archive-inspect-status]');
+  if(!a)return;
+  if(!session||state.browseStopped){status.textContent='Refresh the group to inspect archive contents.';return}
+  button.disabled=true;status.textContent='Reading archive header…';
+  const action=archiveActionAbort(status,18000);
+  try{
+    const result=await fetchArchiveContents(a,group,action.options);
+    if(!result||session!==activeBrowseSession)return;
+    applyArchiveInspection(a,result);
+    if(isArchiveMode()){
+      renderArticles({reason:'archive-inspection'});
+      const summary=[...els.articlesList.querySelectorAll('[data-binary-set-key]')].find(row=>row.dataset.binarySetKey===group.key);
+      summary?.focus();
+    }
+  }catch(error){
+    if(button.isConnected&&session===activeBrowseSession){
+      const msg=action.signal.aborted?'Archive inspection cancelled.':error.message;
+      a.archive_inspection={...(a.archive_inspection||{}),error:msg};
+      status.textContent=msg;
+    }
+  }finally{action.cleanup();if(button.isConnected)button.disabled=false}
+}
+
 function binarySetSelectionState(group){const selectable=group.members.filter(x=>isSelectableMedia(x.a)),selected=selectable.filter(x=>state.selectedItems.has(articleKey(x.a))).length;return{selectable,selected,all:!!selectable.length&&selected===selectable.length,partial:selected>0&&selected<selectable.length};}
 function binaryPackageExpandedMarkup(group){
-  const h=group.health||binaryPackageHealth(group),missing=h.missing.length?`<span class="binary-package-warning"><b>Missing</b> ${escapeHtml(h.missing.slice(0,8).join(', '))}${h.missing.length>8?'…':''}</span>`:'';
+  const h=group.health||binaryPackageHealth(group),missing=h.missing.length?`<span class="binary-package-warning"><b>Missing</b> ${escapeHtml(h.missing.slice(0,8).join(', '))}${h.missingCount>8?'…':''}</span>`:'';
   const resolved=group.nameResolution?.resolved?`<span class="binary-package-name-source"><b>Name source</b> ${escapeHtml(group.nameResolution.source||'yEnc header')}</span>`:'',structural=group.structural?`<span class="binary-package-name-source"><b>Grouping</b> ${escapeHtml(group.structuralReason||'Posting structure')} • ${escapeHtml(group.structuralConfidence||'probable')} confidence</span>`:'';
   return `<div class="binary-package-details"><span><b>Payload</b> ${h.payload.length.toLocaleString()}</span><span><b>PAR2</b> ${h.parity.length.toLocaleString()}</span><span><b>Sidecars</b> ${h.sidecars.length.toLocaleString()}</span><span><b>Header complete</b> ${(group.members.length-h.incomplete.length).toLocaleString()}/${group.members.length.toLocaleString()}</span>${resolved}${structural}${missing}<span class="binary-package-health-note ${h.level}">${escapeHtml(h.detail)}</span></div>`;
 }
 function binarySetRowMarkup(group){
   const sel=binarySetSelectionState(group),expanded=state.expandedBinarySets.has(group.key),health=group.health||binaryPackageHealth(group),poster=group.newest?.a?.from||'',date=group.newest?.a?.date||'',downloaded=group.members.filter(x=>state.downloadedIndex.has(itemDownloadKey(x.a))).length,queued=group.members.filter(x=>state.queuedIndex.has(itemDownloadKey(x.a))).length;
-  const status=downloaded===group.members.length?'<span class="binary-set-state done">✓ Downloaded</span>':queued?`<span class="binary-set-state">⇣ ${queued}/${group.members.length} queued</span>`:'',resolved=group.nameResolution?.resolved?`<span class="binary-name-resolved" title="Recovered from ${escapeHtml(group.nameResolution.source||'yEnc header')}">✓ NAME RESOLVED</span>`:'',structural=group.structural?`<span class="binary-name-resolved" title="${escapeHtml(group.structuralReason||'Connected by posting structure')}">STRUCTURAL MATCH</span>`:'';
+  const status=downloaded===group.members.length?'<span class="binary-set-state done">Downloaded</span>':queued?`<span class="binary-set-state">${queued}/${group.members.length} queued</span>`:'',resolved=group.nameResolution?.resolved?`<span class="binary-name-resolved" title="Recovered from ${escapeHtml(group.nameResolution.source||'yEnc header')}">NAME RESOLVED</span>`:'',structural=group.structural?`<span class="binary-name-resolved" title="${escapeHtml(group.structuralReason||'Connected by posting structure')}">STRUCTURAL MATCH</span>`:'';
   const queueTitle=health.queueReady?'Add every loaded file in this package to the download queue':health.detail;
-  return `<div class="binary-set-wrap ${expanded?'expanded':''}" data-binary-set-wrap="${escapeHtml(group.key)}"><div class="binary-set-row ${sel.all?'selected':''} ${sel.partial?'partial':''}" data-binary-set-key="${escapeHtml(group.key)}" aria-selected="${sel.all?'true':'false'}"><button class="binary-set-expand" type="button" title="${expanded?'Collapse':'Show'} package files">${expanded?'▾':'▸'}</button><span class="binary-set-icon">▰</span><div class="binary-set-main"><div class="binary-set-title"><span class="media-chip archive">PACKAGE</span><strong title="${escapeHtml(group.base)}">${escapeHtml(group.displayTitle)}</strong><span class="binary-set-count">${group.members.length.toLocaleString()} files</span><span class="binary-health ${health.level}" title="${escapeHtml(health.detail)}">${health.level==='good'?'✓':health.level==='bad'?'!':health.level==='warn'?'⚠':'•'} ${escapeHtml(health.label)}</span>${status}</div><div class="binary-set-meta"><span>${escapeHtml(binarySetFamily(group))}</span><span>${formatBytes(group.bytes)}</span><span>${shortDate(date)}</span>${health.hasPar2?'<span class="parity-meta">PAR2</span>':''}${resolved}${structural}<span class="poster">${escapeHtml(poster)}</span></div></div><button class="binary-set-select mini-btn" type="button">${sel.all?'✓ Selected':sel.partial?`${sel.selected}/${sel.selectable.length} selected`:'Select package'}</button><button class="binary-set-queue" type="button" ${health.queueReady?'':'disabled'} title="${escapeHtml(queueTitle)}">＋ Download</button></div>${expanded?`${binaryPackageExpandedMarkup(group)}<div class="binary-set-members">${group.members.map(x=>articleRowMarkup(x.a,x.index,{member:true})).join('')}</div>`:''}</div>`;
+  return `<div class="binary-set-wrap ${expanded?'expanded':''}" data-binary-set-wrap="${escapeHtml(group.key)}"><div class="binary-set-row ${sel.all?'selected':''} ${sel.partial?'partial':''}" data-binary-set-key="${escapeHtml(group.key)}" aria-selected="${sel.all?'true':'false'}"><button class="binary-set-expand" type="button" title="${expanded?'Collapse':'Show'} package files"><i class="ui-icon ${expanded?'down':'right'}" aria-hidden="true"></i></button><span class="binary-set-icon"><i class="ui-icon folder" aria-hidden="true"></i></span><div class="binary-set-main"><div class="binary-set-title"><span class="media-chip archive">PACKAGE</span><strong title="${escapeHtml(group.base)}">${escapeHtml(group.displayTitle)}</strong><span class="binary-set-count">${group.members.length.toLocaleString()} files</span><span class="binary-health ${health.level}" title="${escapeHtml(health.detail)}">${escapeHtml(health.label)}</span>${status}</div><div class="binary-set-meta"><span>${escapeHtml(binarySetFamily(group))}</span><span>${formatBytes(group.bytes)}</span><span>${shortDate(date)}</span>${health.hasPar2?'<span class="parity-meta">PAR2</span>':''}${resolved}${structural}<span class="poster">${escapeHtml(poster)}</span></div></div><button class="binary-set-select mini-btn" type="button">${sel.all?'Selected':sel.partial?`${sel.selected}/${sel.selectable.length} selected`:'Select package'}</button><button class="binary-set-queue icon-only" type="button" ${health.queueReady?'':'disabled'} title="${escapeHtml(queueTitle)}" data-icon="download">Download</button></div>${expanded?`${binaryPackageExpandedMarkup(group)}<div class="binary-set-members">${group.members.map(x=>articleRowMarkup(x.a,x.index,{member:true})).join('')}</div>`:''}</div>`;
 }
 function articleRowMarkup(a,index,{member=false}={}){
   const media=a.media,key=articleKey(a),selected=state.selectedItems.has(key),dkey=itemDownloadKey(a),downloaded=!!media&&state.downloadedIndex.has(dkey),queued=!!media&&state.queuedIndex.has(dkey),binaryMode=isAllPostsMode(),fragment=isUnresolvedMultipartFragment(a),queueable=!fragment&&isSelectableMedia(a),unresolved=!media&&isUnresolvedDownloadCandidate(a),attempted=unresolved&&state.nameResolutionAttempted.has(nameResolutionKey(a));
   const ext=String(media?.extension||'').toUpperCase(),opaque=!!a.opaque_multipart,chip=media?`<span class="media-chip ${media.kind}">${escapeHtml(binaryMode&&ext?ext:media.kind.toUpperCase())}</span>`:opaque?'<span class="media-chip archive">BINARY</span>':'<span class="media-chip file">POST</span>';
-  const comp=Number(a.segment_total||0)>1?`<span class="completion ${a.complete?'':'incomplete'}">${Number(a.segment_count||0).toLocaleString()}/${Number(a.segment_total||0).toLocaleString()} segments</span>`:'';const check=queueable&&selected?'<span class="row-selection-check" aria-hidden="true">✓</span>':'';const dl=downloaded?'<span class="completion">✓ Downloaded</span>':queued?'<span class="completion">⇣ Queued</span>':'';
-  const filename=String(media?.filename||'').trim(),opaqueTitle=opaque?(a.complete?'Obfuscated multipart binary':'Incomplete multipart binary'):'',primary=binaryMode&&filename?filename:(opaqueTitle||a.subject||filename||'Post'),secondary=binaryMode&&String(a.subject||'').trim()&&String(a.subject||'').trim()!==primary?`<small title="${escapeHtml(a.subject||'')}">${escapeHtml(a.subject||'')}</small>`:'',failure=unresolved?state.nameResolutionFailures.get(nameResolutionKey(a)):'',classification=unresolved?nameResolutionClassification(a):null,deferred=unresolved?state.nameResolutionDeferred.get(nameResolutionKey(a)):null,resolving=!!(unresolved&&attempted&&state.nameResolutionInFlight&&!failure&&!classification&&!deferred),classificationChip=classification?.kind==='opaque'?`<span class="name-resolved-chip opaque" title="${escapeHtml(classification.rawName?`yEnc supplied the opaque/extensionless source name: ${classification.rawName}`:classification.message)}">OBFUSCATED NAME</span>`:classification?.kind==='not_supplied'?`<span class="name-resolved-chip unresolved" title="${escapeHtml(classification.message)}">NO FILENAME</span>`:classification?.kind==='article_unavailable'?`<span class="name-resolved-chip unresolved" title="${escapeHtml(classification.message)}">ARTICLE UNAVAILABLE</span>`:'',resolved=a.name_resolution?`<span class="name-resolved-chip" title="Recovered from ${escapeHtml(a.name_resolution.title_source||a.name_resolution.metadata_source||a.name_resolution.archive_source||a.name_resolution.source||'yEnc header')}">✓ Resolved</span>`:classificationChip?classificationChip:failure?`<span class="name-resolved-chip unresolved" title="${escapeHtml(failure)}">NAME UNAVAILABLE</span>`:deferred?`<span class="name-resolved-chip resolving" title="${escapeHtml(deferred.message||'Provider temporarily unavailable')}">RETRYING…</span>`:resolving?'<span class="name-resolved-chip resolving">RESOLVING…</span>':'';
+  const comp=Number(a.segment_total||0)>1?`<span class="completion ${a.complete?'':'incomplete'}">${Number(a.segment_count||0).toLocaleString()}/${Number(a.segment_total||0).toLocaleString()} segments</span>`:'';const check=queueable&&selected?'<span class="row-selection-check" aria-hidden="true"><i class="ui-icon check" aria-hidden="true"></i></span>':'';const dl=downloaded?'<span class="completion">Downloaded</span>':queued?'<span class="completion">Queued</span>':'';
+  const filename=String(media?.filename||'').trim(),opaqueTitle=opaque?(a.complete?'Obfuscated multipart binary':'Incomplete multipart binary'):'',primary=binaryMode&&filename?filename:(opaqueTitle||a.subject||filename||'Post'),secondary=binaryMode&&String(a.subject||'').trim()&&String(a.subject||'').trim()!==primary?`<small title="${escapeHtml(a.subject||'')}">${escapeHtml(a.subject||'')}</small>`:'',failure=unresolved?state.nameResolutionFailures.get(nameResolutionKey(a)):'',classification=unresolved?nameResolutionClassification(a):null,deferred=unresolved?state.nameResolutionDeferred.get(nameResolutionKey(a)):null,resolving=!!(unresolved&&attempted&&state.nameResolutionInFlight&&!failure&&!classification&&!deferred),classificationChip=classification?.kind==='opaque'?`<span class="name-resolved-chip opaque" title="${escapeHtml(classification.rawName?`yEnc supplied the opaque/extensionless source name: ${classification.rawName}`:classification.message)}">OBFUSCATED NAME</span>`:classification?.kind==='not_supplied'?`<span class="name-resolved-chip unresolved" title="${escapeHtml(classification.message)}">NO FILENAME</span>`:classification?.kind==='article_unavailable'?`<span class="name-resolved-chip unresolved" title="${escapeHtml(classification.message)}">ARTICLE UNAVAILABLE</span>`:'',resolved=a.name_resolution?`<span class="name-resolved-chip" title="Recovered from ${escapeHtml(a.name_resolution.title_source||a.name_resolution.metadata_source||a.name_resolution.archive_source||a.name_resolution.source||'yEnc header')}">Resolved</span>`:classificationChip?classificationChip:failure?`<span class="name-resolved-chip unresolved" title="${escapeHtml(failure)}">NAME UNAVAILABLE</span>`:deferred?`<span class="name-resolved-chip resolving" title="${escapeHtml(deferred.message||'Provider temporarily unavailable')}">RETRYING…</span>`:resolving?'<span class="name-resolved-chip resolving">RESOLVING…</span>':'';
   const inspection=a.unknown_inspection||null;
   const inspectionBadge=inspection?.status==='fragment'?`<span class="name-resolved-chip unresolved" title="Decoded yEnc part ${Number(inspection.part)}/${Number(inspection.total)}; not a complete file">FRAGMENT ${Number(inspection.part)}/${Number(inspection.total)}</span>`:inspection?.status==='possible_complete'?'<span class="name-resolved-chip" title="Single yEnc article; download still requires verification">SINGLE ARTICLE</span>':inspection?.status==='unknown_encoding'?'<span class="name-resolved-chip unresolved">TYPE UNKNOWN</span>':'';
   const inspectAction=binaryMode&&!member&&(!media||inspection)?`<button class="article-row-inspect mini-btn" type="button" data-index="${index}" title="Inspect a bounded NNTP BODY prefix for yEnc metadata and file signatures">Identify</button>`:'';
   const fragmentAction=binaryMode&&!member&&inspection?.can_save_fragment&&inspection?.status==='fragment'?`<button class="article-row-save-fragment mini-btn" type="button" data-index="${index}" title="Save only this decoded yEnc article as a .part file (4 MB maximum)">Save .part</button>`:'';
-  const action=binaryMode&&!member?(queueable?`<button class="article-row-download mini-btn" type="button" data-index="${index}" title="${unresolved?(classification?.kind==='opaque'?'Download this binary; NewzDeck will preserve the opaque yEnc token and infer the file type after transfer':'NewzDeck will try the yEnc filename first and fall back safely if necessary'):'Add this binary to the download queue'}">＋ ${unresolved&&(failure||classification?.kind==='not_supplied'||classification?.kind==='article_unavailable')?'Download anyway':'Download'}</button>`:(fragment?'<span class="binary-row-incomplete">Unresolved fragment</span>':!a.complete?'<span class="binary-row-incomplete">Incomplete</span>':'')):'';
-  return `<div class="article-row ${member?'binary-set-member':''} ${articleStatusClass(a)} ${queueable?'selectable':''} ${selected?'selected':''} ${state.selectedArticleKey===key?'active keyboard-active':''}" data-index="${index}" data-download-key="${escapeHtml(dkey)}" aria-selected="${selected?'true':'false'}" title="${queueable?(binaryMode?'Click to add/remove from selection • Shift-click selects a range':'Click to select • Ctrl-click toggles • Shift-click selects a range'):'Click to inspect'}"><div class="article-top">${chip}<div class="article-subject"><span title="${escapeHtml(primary)}">${escapeHtml(primary)}</span>${secondary}</div>${resolved}${inspectionBadge}${articleStatusBadge(a)}${check}${inspectAction}${fragmentAction}${action}</div><div class="article-meta"><span>${shortDate(a.date)}</span><span>${formatBytes(a.bytes)}</span><span class="poster">${escapeHtml(a.from)}</span>${opaque?`<span class="opaque-grouping">Grouped by ${escapeHtml(a.opaque_grouping||'yEnc part counter')}</span>`:''}${comp}${dl}</div></div>`;
+  const action=binaryMode&&!member?(queueable?`<button class="article-row-download mini-btn${unresolved&&(failure||classification?.kind==='not_supplied'||classification?.kind==='article_unavailable')?'':' icon-only'}" data-icon="download" type="button" data-index="${index}" title="${unresolved?(classification?.kind==='opaque'?'Download this binary; NewzDeck will preserve the opaque yEnc token and infer the file type after transfer':'NewzDeck will try the yEnc filename first and fall back safely if necessary'):'Add this binary to the download queue'}">${unresolved&&(failure||classification?.kind==='not_supplied'||classification?.kind==='article_unavailable')?'Download anyway':'Download'}</button>`:(fragment?'<span class="binary-row-incomplete">Unresolved fragment</span>':!a.complete?'<span class="binary-row-incomplete">Incomplete</span>':'')):'';
+  return `<div class="article-row ${member?'binary-set-member':''} ${articleStatusClass(a)} ${queueable?'selectable':''} ${selected?'selected':''} ${state.selectedArticleKey===key?'active keyboard-active':''}" data-index="${index}" data-download-key="${escapeHtml(dkey)}" aria-selected="${selected?'true':'false'}" title="${escapeHtml(postTooltip(a))}"><div class="article-top">${chip}<div class="article-subject"><span title="${escapeHtml(postTooltip(a))}">${escapeHtml(primary)}</span>${secondary}</div>${resolved}${inspectionBadge}${articleStatusBadge(a)}${check}${inspectAction}${fragmentAction}${action}</div><div class="article-meta"><span>${shortDate(a.date)}</span><span>${formatBytes(a.bytes)}</span><span class="poster">${escapeHtml(a.from)}</span>${opaque?`<span class="opaque-grouping">Grouped by ${escapeHtml(a.opaque_grouping||'yEnc part counter')}</span>`:''}${comp}${dl}</div></div>`;
 }
 function renderBinarySetPreview(group){
-  if(!group)return;const sel=binarySetSelectionState(group),health=group.health||binaryPackageHealth(group),names=group.members.slice(0,8).map(x=>x.a.media?.filename||x.a.subject||'File');els.previewBadge.className='preview-badge active';els.previewBadge.textContent='BINARY PACKAGE';els.previewContent.className='preview-content';els.previewContent.innerHTML=`<div class="preview-details binary-set-preview"><h3>${escapeHtml(group.displayTitle||group.base)}</h3><div class="preview-meta-grid"><div class="meta-card"><label>Package</label><b>${escapeHtml(binarySetFamily(group))}</b></div><div class="meta-card"><label>Files</label><b>${group.members.length.toLocaleString()}</b></div><div class="meta-card"><label>Total size</label><b>${formatBytes(group.bytes)}</b></div><div class="meta-card"><label>Health</label><b>${escapeHtml(health.label)}</b></div></div><div class="binary-set-preview-files">${names.map(n=>`<span>${escapeHtml(n)}</span>`).join('')}${group.members.length>names.length?`<em>+ ${(group.members.length-names.length).toLocaleString()} more files</em>`:''}</div><button id="selectPreviewBinarySet" class="preview-action">${sel.all?'Clear package selection':'Select complete package'}</button><button id="downloadPreviewBinarySet" class="preview-download" ${health.queueReady?'':'disabled'}>＋ Add package to queue</button><p class="preview-note">${escapeHtml(health.detail)} Package health is based on headers currently loaded in this newsgroup and can improve as older headers are loaded.</p></div>`;$('selectPreviewBinarySet')?.addEventListener('click',()=>toggleBinarySetSelection(group));$('downloadPreviewBinarySet')?.addEventListener('click',e=>downloadItems(group.members.map(x=>x.a),e.currentTarget));
+  if(!group)return;const sel=binarySetSelectionState(group),health=group.health||binaryPackageHealth(group),names=group.members.slice(0,8).map(x=>x.a.media?.filename||x.a.subject||'File');els.previewBadge.className='preview-badge active';els.previewBadge.textContent='BINARY PACKAGE';els.previewContent.className='preview-content';els.previewContent.innerHTML=`<div class="preview-details binary-set-preview"><h3>${escapeHtml(group.displayTitle||group.base)}</h3><div class="preview-meta-grid"><div class="meta-card"><label>Package</label><b>${escapeHtml(binarySetFamily(group))}</b></div><div class="meta-card"><label>Files</label><b>${group.members.length.toLocaleString()}</b></div><div class="meta-card"><label>Total size</label><b>${formatBytes(group.bytes)}</b></div><div class="meta-card"><label>Health</label><b>${escapeHtml(health.label)}</b></div></div><div class="binary-set-preview-files">${names.map(n=>`<span>${escapeHtml(n)}</span>`).join('')}${group.members.length>names.length?`<em>+ ${(group.members.length-names.length).toLocaleString()} more files</em>`:''}</div><button id="selectPreviewBinarySet" class="preview-action">${sel.all?'Clear package selection':'Select complete package'}</button><button id="downloadPreviewBinarySet" data-icon="download" class="preview-download" ${health.queueReady?'':'disabled'}>Add package to queue</button><p class="preview-note">${escapeHtml(health.detail)} Package health is based on headers currently loaded in this newsgroup and can improve as older headers are loaded.</p></div>`;$('selectPreviewBinarySet')?.addEventListener('click',()=>toggleBinarySetSelection(group));$('downloadPreviewBinarySet')?.addEventListener('click',e=>downloadItems(group.members.map(x=>x.a),e.currentTarget));
 }
 function toggleBinarySetSelection(group){const sel=binarySetSelectionState(group),clear=sel.all;for(const x of sel.selectable){const key=articleKey(x.a);if(clear)state.selectedItems.delete(key);else state.selectedItems.set(key,x.a)}if(!clear&&sel.selectable.length)state.selectionAnchorKey=articleKey(sel.selectable[0].a);updateSelectionBar();updateSelectionDomInPlace();renderBinarySetPreview(group);}
-function wireArticleRows(root=els.articlesList){root.querySelectorAll('.article-row').forEach(r=>{r.onclick=e=>{if(e.target.closest('button'))return;handleMediaSelectionClick(Number(r.dataset.index),e)};r.ondblclick=e=>{const a=state.articles[Number(r.dataset.index)];if(['image','video'].includes(a?.media?.kind)&&a.complete){e.preventDefault();state.activeMediaSetKey='';openMediaViewer(a)}};r.oncontextmenu=e=>{e.preventDefault();const a=state.articles[Number(r.dataset.index)];if(!a)return;showContextMenu(e.clientX,e.clientY,[{label:'Preview / details',action:()=>{handleMediaSelectionClick(Number(r.dataset.index),e);renderPreviewDetails(a,true)}},{label:'Add to download queue',disabled:!isSelectableMedia(a),action:()=>downloadItems([a])},{separator:true},{label:isArticleSeen(a)?'Mark post unseen':'Mark post seen',action:()=>setArticlesSeen([a],!isArticleSeen(a),{toastResult:true})},{separator:true},{label:'Copy filename',action:()=>copyText(a.media?.filename||a.subject)},{label:'Copy subject',action:()=>copyText(a.subject||'')},{label:'Copy Message-ID',action:()=>copyText(a.message_id||'')},{separator:true},{label:isPosterBlocked(a)?'Unmute this poster':'Mute this poster',action:()=>mutePoster(a.from)},{label:'Filter to this poster',action:()=>{state.articleSearchTerm=`from:${a.from}`;els.articleSearch.value=state.articleSearchTerm;renderArticles()}},{label:'Select item',action:()=>{state.selectedArticleKey=articleKey(a);updateActiveArticleDomInPlace()}}])}});root.querySelectorAll('.article-row-download').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const a=state.articles[Number(btn.dataset.index)];if(a)downloadItems([a],btn)});root.querySelectorAll('.article-row-inspect').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const a=state.articles[Number(btn.dataset.index)];if(a)inspectUnknownArticle(a,btn)});root.querySelectorAll('.article-row-save-fragment').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const a=state.articles[Number(btn.dataset.index)];if(a)saveUnknownFragment(a,btn)});}
+function wireArticleRows(root=els.articlesList){root.querySelectorAll('.article-row').forEach(r=>{r.onclick=e=>{if(e.target.closest('button'))return;handleMediaSelectionClick(Number(r.dataset.index),e)};r.ondblclick=e=>{const a=state.articles[Number(r.dataset.index)];if(['image','video'].includes(a?.media?.kind)&&a.complete){e.preventDefault();state.activeMediaSetKey='';openMediaViewer(a)}};r.oncontextmenu=e=>{e.preventDefault();const a=state.articles[Number(r.dataset.index)];if(!a)return;showContextMenu(e.clientX,e.clientY,articleMenuItems(a,{label:'Preview / details',icon:'info',action:()=>{handleMediaSelectionClick(Number(r.dataset.index),e);renderPreviewDetails(a,true)}}))}});root.querySelectorAll('.article-row-download').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const a=state.articles[Number(btn.dataset.index)];if(a)downloadItems([a],btn)});root.querySelectorAll('.article-row-inspect').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const a=state.articles[Number(btn.dataset.index)];if(a)inspectUnknownArticle(a,btn)});root.querySelectorAll('.article-row-save-fragment').forEach(btn=>btn.onclick=e=>{e.stopPropagation();const a=state.articles[Number(btn.dataset.index)];if(a)saveUnknownFragment(a,btn)});}
 function isUnresolvedMultipartFragment(a){
   const mp=a?.multipart||{},total=Math.max(Number(mp.total||0),Number(a?.segment_total||0)),count=Number(a?.segment_count||0);
   if(a?.multipart_fragment)return true;
@@ -2203,16 +4380,30 @@ function binaryBrowserControlsMarkup(){
 function renderList(items){
   state.binarySetGroups.clear();let body='';
   if(isAllPostsMode()&&state.groupBinarySets){
-    const built=buildBinarySets(items),groupMemberKeys=new Set(),units=[];for(const group of built.groups){state.binarySetGroups.set(group.key,group);for(const x of group.members)groupMemberKeys.add(articleKey(x.a));units.push({type:'group',group})}for(const item of items){if(!groupMemberKeys.has(articleKey(item.a)))units.push({type:'article',item})}
-    const sorted=sortBinaryDisplayUnits(units),visible=sorted.filter(binaryDisplayUnitVisible),queueable=units.filter(u=>binaryDisplayUnitInfo(u).queueReady).length,actionable=units.filter(u=>{const i=binaryDisplayUnitInfo(u);return i.actionable??i.queueReady}).length,pending=units.filter(u=>binaryDisplayUnitInfo(u).pending).length,opaqueNames=units.filter(u=>binaryDisplayUnitInfo(u).opaqueName).length,noFilenames=units.filter(u=>binaryDisplayUnitInfo(u).noFilename).length,articleUnavailable=units.filter(u=>binaryDisplayUnitInfo(u).articleUnavailable).length,nameUnavailable=units.filter(u=>{const i=binaryDisplayUnitInfo(u);return i.nameUnavailable&&!i.opaqueName&&!i.noFilename&&!i.articleUnavailable}).length,incomplete=units.filter(u=>binaryDisplayUnitInfo(u).incomplete).length,fragments=units.filter(u=>binaryDisplayUnitInfo(u).fragment).length,statusVisible=units.filter(binaryDisplayUnitPassesStatus),statusHidden=units.length-statusVisible.length,sizeHidden=statusVisible.filter(u=>binaryDisplayUnitInfo(u).size<binaryMinimumBytes()).length,obfuscated=nameResolutionCandidates({manual:true,limit:Number.MAX_SAFE_INTEGER}).length;
-    const resolver=`<button class="binary-resolve-btn mini-btn" type="button" ${state.nameResolutionInFlight||state.smartBinaryPending?'disabled':''}>${state.smartBinaryPending?'Reconstructing packages…':state.nameResolutionInFlight?'Resolving names…':obfuscated?`Resolve names (${obfuscated.toLocaleString()})`:'Resolve more names'}</button>`,scan=state.smartBinaryHeaders?` • ${state.smartBinaryHeaders.toLocaleString()} raw headers scanned`:'';
-    body=`<div class="binary-list-summary"><div class="binary-summary-copy"><strong>${actionable.toLocaleString()} downloadable item${actionable===1?'':'s'}</strong><span>${queueable.toLocaleString()} named/ready • ${pending.toLocaleString()} resolving names${opaqueNames?` • ${opaqueNames.toLocaleString()} obfuscated yEnc name${opaqueNames===1?'':'s'}`:''}${noFilenames?` • ${noFilenames.toLocaleString()} no filename supplied`:''}${articleUnavailable?` • ${articleUnavailable.toLocaleString()} article unavailable`:''}${nameUnavailable?` • ${nameUnavailable.toLocaleString()} other filename unavailable`:''} • ${built.groups.length.toLocaleString()} release package${built.groups.length===1?'':'s'} • ${incomplete.toLocaleString()} incomplete${fragments?` • ${fragments.toLocaleString()} unresolved segment fragment${fragments===1?'':'s'}`:''}${statusHidden?` • ${statusHidden.toLocaleString()} hidden by Show`:''}${sizeHidden?` • ${sizeHidden.toLocaleString()} below ${escapeHtml(formatBytes(binaryMinimumBytes()))}`:''}${scan}</span></div>${binaryBrowserControlsMarkup()}${resolver}</div>`+(visible.length?visible.map(u=>u.type==='group'?binarySetRowMarkup(u.group):articleRowMarkup(u.item.a,u.item.index)).join(''):`<div class="binary-filter-empty"><strong>No ${state.binaryPackageFilter==='incomplete'?'incomplete':'downloadable'} binaries in this scanned range.</strong><span>${incomplete&&state.binaryPackageFilter==='downloadable'?`${incomplete.toLocaleString()} incomplete item${incomplete===1?' is':'s are'} hidden while NewzDeck continues reconstruction. Change Show to All or Incomplete only when you want diagnostics.`:'Load older headers or change the filter.'}</span></div>`);
+    const filter=state.binaryPackageFilter||'downloadable',itemType=filter==='all'?'':`${filter} `;
+    const built=buildBinarySets(items),groupMemberKeys=new Set(),units=[];
+    for(const group of built.groups){
+      state.binarySetGroups.set(group.key,group);
+      units.push({type:'group',group});
+      for(const member of group.members){
+        groupMemberKeys.add(articleKey(member.a));
+        if(filter==='downloadable'&&!group.health.queueReady&&isSelectableMedia(member.a)){
+          units.push({type:'article',item:member});
+        }
+      }
+    }
+    for(const item of items){
+      if(!groupMemberKeys.has(articleKey(item.a)))units.push({type:'article',item});
+    }
+    const sorted=sortBinaryDisplayUnits(units),visible=sorted.filter(binaryDisplayUnitVisible),queueable=units.filter(u=>binaryDisplayUnitInfo(u).queueReady).length,pending=units.filter(u=>binaryDisplayUnitInfo(u).pending).length,opaqueNames=units.filter(u=>binaryDisplayUnitInfo(u).opaqueName).length,noFilenames=units.filter(u=>binaryDisplayUnitInfo(u).noFilename).length,articleUnavailable=units.filter(u=>binaryDisplayUnitInfo(u).articleUnavailable).length,nameUnavailable=units.filter(u=>{const i=binaryDisplayUnitInfo(u);return i.nameUnavailable&&!i.opaqueName&&!i.noFilename&&!i.articleUnavailable}).length,incomplete=units.filter(u=>binaryDisplayUnitInfo(u).incomplete).length,fragments=units.filter(u=>binaryDisplayUnitInfo(u).fragment).length,statusVisible=units.filter(binaryDisplayUnitPassesStatus),statusHidden=units.length-statusVisible.length,sizeHidden=statusVisible.filter(u=>binaryDisplayUnitInfo(u).size<binaryMinimumBytes()).length,obfuscated=nameResolutionCandidates({manual:true,limit:Number.MAX_SAFE_INTEGER}).length;
+    const resolver=`<button class="binary-resolve-btn mini-btn" type="button" ${state.nameResolutionInFlight||state.smartBinaryPending?'disabled':''}>${state.smartBinaryPending?'Reconstructing packages…':state.nameResolutionInFlight?'Resolving names…':obfuscated?`Resolve names (${obfuscated.toLocaleString()})`:'Resolve more names'}</button>`;
+    body=`<div class="binary-list-summary"><div class="binary-summary-copy"><strong>${visible.length.toLocaleString()} ${itemType}item${visible.length===1?'':'s'} shown</strong><span title="Counts for loaded results before the Show and Min size filters.">${queueable.toLocaleString()} named/ready • ${pending.toLocaleString()} resolving names${opaqueNames?` • ${opaqueNames.toLocaleString()} obfuscated yEnc name${opaqueNames===1?'':'s'}`:''}${noFilenames?` • ${noFilenames.toLocaleString()} no filename supplied`:''}${articleUnavailable?` • ${articleUnavailable.toLocaleString()} article unavailable`:''}${nameUnavailable?` • ${nameUnavailable.toLocaleString()} other filename unavailable`:''} • ${built.groups.length.toLocaleString()} release package${built.groups.length===1?'':'s'} • ${incomplete.toLocaleString()} incomplete${fragments?` • ${fragments.toLocaleString()} unresolved segment fragment${fragments===1?'':'s'}`:''}${statusHidden?` • ${statusHidden.toLocaleString()} hidden by Show`:''}${sizeHidden?` • ${sizeHidden.toLocaleString()} below ${escapeHtml(formatBytes(binaryMinimumBytes()))}`:''}</span></div>${binaryBrowserControlsMarkup()}${resolver}</div>`+(visible.length?visible.map(u=>u.type==='group'?binarySetRowMarkup(u.group):articleRowMarkup(u.item.a,u.item.index)).join(''):`<div class="binary-filter-empty"><strong>No items match these filters in the loaded results.</strong><span>${statusHidden&&filter!=='all'?'Set Show to All to see more loaded items. ':''}${sizeHidden?'Lower Min size to include smaller items. ':''}${!state.searchMode&&hasNextBrowsePage()?'Load more header pages to browse further.':''}</span></div>`);
   }else if(isAllPostsMode()){
     const resolver=`<button class="binary-resolve-btn mini-btn" type="button" ${state.nameResolutionInFlight||state.smartBinaryPending?'disabled':''}>${state.smartBinaryPending?'Reconstructing packages…':state.nameResolutionInFlight?'Resolving names…':'Resolve names'}</button>`;body=`<div class="binary-list-summary raw"><strong>Raw posts</strong><span>${items.length.toLocaleString()} grouped header item${items.length===1?'':'s'} • Raw mode exposes incomplete fragments for troubleshooting</span>${resolver}</div>`+items.map(({a,index})=>articleRowMarkup(a,index)).join('');
   }else body=items.map(({a,index})=>articleRowMarkup(a,index)).join('');
   els.articlesList.innerHTML=body+continuousSentinelMarkup();wireArticleRows();
-  els.articlesList.querySelector('.binary-package-filter')?.addEventListener('change',e=>{state.binaryPackageFilter=e.currentTarget.value;captureCurrentGroupState();renderArticles({preserveScroll:false})});els.articlesList.querySelector('.binary-package-sort')?.addEventListener('change',e=>{state.binaryPackageSort=e.currentTarget.value;captureCurrentGroupState();renderArticles({preserveScroll:false})});const packageMinInput=els.articlesList.querySelector('.binary-package-min-size'),packageMinUnit=els.articlesList.querySelector('.binary-package-min-unit'),applyPackageMinSize=()=>{const value=Math.max(0,Math.min(1000000,Number(packageMinInput?.value||0)||0));state.binaryMinSizeValue=value;state.binaryMinSizeUnit=['MB','GB'].includes(packageMinUnit?.value)?packageMinUnit.value:'MB';saveUiSettings();renderArticles({preserveScroll:false})};packageMinInput?.addEventListener('change',applyPackageMinSize);packageMinInput?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}});packageMinUnit?.addEventListener('change',applyPackageMinSize);
-  els.articlesList.querySelectorAll('.binary-set-row').forEach(row=>{const group=state.binarySetGroups.get(row.dataset.binarySetKey);if(!group)return;row.onclick=e=>{if(e.target.closest('button'))return;toggleBinarySetSelection(group)};row.ondblclick=e=>{if(e.target.closest('button'))return;e.preventDefault();if(state.expandedBinarySets.has(group.key))state.expandedBinarySets.delete(group.key);else state.expandedBinarySets.add(group.key);renderArticles({preserveScroll:true})};row.oncontextmenu=e=>{e.preventDefault();const health=group.health||binaryPackageHealth(group);showContextMenu(e.clientX,e.clientY,[{label:'Select entire package',action:()=>{for(const x of group.members.filter(x=>isSelectableMedia(x.a)))state.selectedItems.set(articleKey(x.a),x.a);updateSelectionBar();updateSelectionDomInPlace();renderBinarySetPreview(group)}},{label:'Add package to download queue',disabled:!health.queueReady,action:()=>downloadItems(group.members.map(x=>x.a))},{label:state.expandedBinarySets.has(group.key)?'Collapse package files':'Show package files',action:()=>{if(state.expandedBinarySets.has(group.key))state.expandedBinarySets.delete(group.key);else state.expandedBinarySets.add(group.key);renderArticles({preserveScroll:true})}},{separator:true},{label:'Mark package seen',action:()=>setArticlesSeen(group.members.map(x=>x.a),true,{toastResult:true})}] )};row.querySelector('.binary-set-expand').onclick=e=>{e.stopPropagation();if(state.expandedBinarySets.has(group.key))state.expandedBinarySets.delete(group.key);else state.expandedBinarySets.add(group.key);renderArticles({preserveScroll:true})};row.querySelector('.binary-set-select').onclick=e=>{e.stopPropagation();toggleBinarySetSelection(group)};row.querySelector('.binary-set-queue').onclick=e=>{e.stopPropagation();downloadItems(group.members.map(x=>x.a),e.currentTarget)};});els.articlesList.querySelector('.binary-resolve-btn')?.addEventListener('click',()=>resolveObfuscatedNames({manual:true}));updateNewContentBoundaryDom();scheduleObfuscatedNameResolution();
+  els.articlesList.querySelector('.binary-package-filter')?.addEventListener('change',e=>{state.binaryPackageFilter=e.currentTarget.value;saveGroupPreferences({binary_package_filter:state.binaryPackageFilter});renderArticles({preserveScroll:false})});els.articlesList.querySelector('.binary-package-sort')?.addEventListener('change',e=>{state.binaryPackageSort=e.currentTarget.value;saveGroupPreferences({binary_package_sort:state.binaryPackageSort});renderArticles({preserveScroll:false})});const packageMinInput=els.articlesList.querySelector('.binary-package-min-size'),packageMinUnit=els.articlesList.querySelector('.binary-package-min-unit'),applyPackageMinSize=()=>{const value=Math.max(0,Math.min(1000000,Number(packageMinInput?.value||0)||0));state.binaryMinSizeValue=value;state.binaryMinSizeUnit=['MB','GB'].includes(packageMinUnit?.value)?packageMinUnit.value:'MB';saveUiSettings();renderArticles({preserveScroll:false})};packageMinInput?.addEventListener('change',applyPackageMinSize);packageMinInput?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}});packageMinUnit?.addEventListener('change',applyPackageMinSize);
+  els.articlesList.querySelectorAll('.binary-set-row').forEach(row=>{const group=state.binarySetGroups.get(row.dataset.binarySetKey);if(!group)return;row.onclick=e=>{if(e.target.closest('button'))return;toggleBinarySetSelection(group)};row.ondblclick=e=>{if(e.target.closest('button'))return;e.preventDefault();if(state.expandedBinarySets.has(group.key))state.expandedBinarySets.delete(group.key);else state.expandedBinarySets.add(group.key);renderArticles({preserveScroll:true})};row.oncontextmenu=e=>{e.preventDefault();const health=group.health||binaryPackageHealth(group);showContextMenu(e.clientX,e.clientY,[...browseMenuItems(group.members.map(x=>x.a)),{label:'Select entire package',icon:'check-square',action:()=>{for(const x of group.members.filter(x=>isSelectableMedia(x.a)))state.selectedItems.set(articleKey(x.a),x.a);updateSelectionBar();updateSelectionDomInPlace();renderBinarySetPreview(group)}},{label:'Add package to download queue',icon:'download',disabled:!health.queueReady,action:()=>downloadItems(group.members.map(x=>x.a))},{label:state.expandedBinarySets.has(group.key)?'Collapse package files':'Show package files',icon:'list',action:()=>{if(state.expandedBinarySets.has(group.key))state.expandedBinarySets.delete(group.key);else state.expandedBinarySets.add(group.key);renderArticles({preserveScroll:true})}},{separator:true},{label:'Mark package seen',icon:'eye',action:()=>setArticlesSeen(group.members.map(x=>x.a),true,{toastResult:true})}] )};row.querySelector('.binary-set-expand').onclick=e=>{e.stopPropagation();if(state.expandedBinarySets.has(group.key))state.expandedBinarySets.delete(group.key);else state.expandedBinarySets.add(group.key);renderArticles({preserveScroll:true})};row.querySelector('.binary-set-select').onclick=e=>{e.stopPropagation();toggleBinarySetSelection(group)};row.querySelector('.binary-set-queue').onclick=e=>{e.stopPropagation();downloadItems(group.members.map(x=>x.a),e.currentTarget)};});els.articlesList.querySelector('.binary-resolve-btn')?.addEventListener('click',()=>resolveObfuscatedNames({manual:true}));updateNewContentBoundaryDom();scheduleObfuscatedNameResolution();
 }
 
 function thumbnailTaskKey(index,pkey,role='item',generation=state.galleryGeneration,setKey=''){if(role==='set-cover'&&setKey)return relatedCoverTaskKey(setKey);return `${generation}|${state.thumbnailOrderRevision||0}|${role}|${index}|${pkey}`}
@@ -2250,7 +4441,7 @@ function scheduleThumbnailDemandScan(){
 }
 function ensureThumbnailWatchdog(){
   if(thumbWatchdogTimer)return;
-  thumbWatchdogTimer=setInterval(()=>{if(state.activeView==='browse'&&state.selectedGroup){scanThumbnailDemand();scanRelatedSetCoverDemand()}},1000);
+  thumbWatchdogTimer=setInterval(()=>{if(state.activeView==='browse'&&state.selectedGroup){scanThumbnailDemand();scanRelatedSetCoverDemand();scheduleBackgroundDetails()}},1000);
 }
 function scanRelatedSetCoverDemand(){activateRelatedSetCovers({margin:0})}
 
@@ -2349,12 +4540,14 @@ function escalateVisibleImageThumbnail(index,role='item',{force=false}={}){
   state.thumbEscalations.set(pkey,request);return true;
 }
 function queueThumbnail(index,priority=1,distance=0,role='item',options=null){
+  if(state.browseStopped||photoGalleryNeedsProviderPassword())return false;
   const a=state.articles[index];if(!a||!a.media||!a.complete||!['image','video'].includes(a.media.kind))return false;
   const holder=thumbnailHolder(index,role),setKey=role==='set-cover'?String(options?.setKey||holder?.closest?.('.media-set-card')?.dataset?.setKey||''):'';const pkey=previewKey(a),generation=state.galleryGeneration,browseSession=state.browseSessionToken,qkey=thumbnailTaskKey(index,pkey,role,generation,setKey);
   if(role==='item'&&['1','running'].includes(holder?.dataset.thumbDeferredRecovery))return false;
   if(state.unsupportedMediaKeys.has(pkey))return false;
   const cached=a.media.kind==='image'?state.imageThumbCache.get(pkey):state.videoThumbCache.get(pkey);
   if(cached?.url){if(role==='set-cover')updateMediaSetCoverDom({index,setKey,browseSession,sourceArticleKey:articleKey(a)},index,cached,articleKey(a));else updateThumbnailDom(index,cached,role);return false}
+  if(priority===0&&backgroundRequest)cancelBackgroundDetails();
   if(role==='set-cover'){
     const existing=state.thumbQueue.find(t=>t.qkey===qkey);
     if(existing){
@@ -2414,6 +4607,7 @@ function pumpThumbQueue(){
     if(pos<0)return;
     const task=state.thumbQueue.splice(pos,1)[0];if(!resolveThumbnailTaskArticle(task)){state.thumbQueued.delete(task.qkey||task.pkey);continue}const sampleStarted=performance.now(),queueStartedAt=Date.now(),queuedAt=Number(task.queuedAt||queueStartedAt),startGeo=state.thumbGeometry.get(thumbnailGeometryKey(task.index,task.role)),startVisible=startGeo?!!startGeo.visible:Number(task.priority??1)===0;if(startVisible&&!Number(task.firstVisibleAt||0))task.firstVisibleAt=queueStartedAt;const firstVisibleAt=Number(task.firstVisibleAt||0),queueWaitMs=Math.max(0,queueStartedAt-queuedAt),prefetchDwellMs=Math.max(0,(firstVisibleAt||queueStartedAt)-queuedAt),visibleWaitMs=firstVisibleAt?Math.max(0,queueStartedAt-firstVisibleAt):0;perfRecord('thumbnail_queue',queueWaitMs,true,{reason:thumbnailDemandClass(task)});if(prefetchDwellMs>0)perfRecord('thumbnail_prefetch_dwell',prefetchDwellMs,true,{reason:String(task.role||'item')});if(firstVisibleAt)perfRecord('thumbnail_visible_wait',visibleWaitMs,true,{reason:String(task.role||'item')});
     state.thumbActive++;state.thumbActiveTasks.set(task.qkey,Date.now());if(task.kind==='video')state.thumbVideoActive++;if(task.role==='set-cover'){state.thumbSetActive++;const s=state.relatedCoverStats;s.started++;s.totalQueueWaitMs+=queueWaitMs;s.maxQueueWaitMs=Math.max(Number(s.maxQueueWaitMs||0),queueWaitMs)};
+    updateBrowseStop();
     (async()=>{
       let sampleOK=false;
       try{
@@ -2430,17 +4624,61 @@ function pumpThumbQueue(){
         }
         if(coverCompletionLive&&coverResult){if(task.generation!==state.galleryGeneration)state.relatedCoverStats.crossGenerationPaints++;updateMediaSetCoverDom(task,coverResult.index,data,coverResult.articleKey)}else if(task.role==='set-cover'&&coverResult)state.relatedCoverStats.staleSessionDrops++;else if(galleryCompletionLive)updateThumbnailDom(task.index,data,task.role)
       }catch(e){const sameContext=task.group===state.selectedGroup&&task.provider===state.providerId,live=task.role==='set-cover'?(sameContext&&task.browseSession===state.browseSessionToken):(task.generation===state.galleryGeneration&&task.orderRevision===state.thumbnailOrderRevision&&sameContext),info=friendlyPreviewError(e);if(live&&info.code!=='browse_cancelled')markThumbnailError(task.index,e,task.kind,task.role,task.setKey);else if(task.role==='set-cover'&&!live)state.relatedCoverStats.staleSessionDrops++;}
-      finally{const runMs=performance.now()-sampleStarted;if(task.role==='set-cover'){const s=state.relatedCoverStats;if(sampleOK)s.completed++;else s.failed++;s.totalRunMs+=runMs;s.maxRunMs=Math.max(Number(s.maxRunMs||0),runMs)}state.thumbActive--;state.thumbActiveTasks.delete(task.qkey);if(task.kind==='video')state.thumbVideoActive--;if(task.role==='set-cover')state.thumbSetActive--;state.thumbQueued.delete(task.qkey||task.pkey);recordPreviewSample(runMs,sampleOK);pumpThumbQueue();scheduleThumbnailDemandScan();}
+      finally{const runMs=performance.now()-sampleStarted;if(task.role==='set-cover'){const s=state.relatedCoverStats;if(sampleOK)s.completed++;else s.failed++;s.totalRunMs+=runMs;s.maxRunMs=Math.max(Number(s.maxRunMs||0),runMs)}state.thumbActive--;state.thumbActiveTasks.delete(task.qkey);if(task.kind==='video')state.thumbVideoActive--;if(task.role==='set-cover')state.thumbSetActive--;state.thumbQueued.delete(task.qkey||task.pkey);recordPreviewSample(runMs,sampleOK);pumpThumbQueue();scheduleThumbnailDemandScan();updateBrowseStop();}
     })();
   }
 }
-async function fetchPrepared(a,{timeoutMs=0}={}){
-  const key=previewKey(a);if(state.previewCache.has(key))return state.previewCache.get(key);if(state.previewPromises.has(key))return state.previewPromises.get(key);
-  const started=performance.now();const request=api('/api/preview/prepare',browsePayload({provider_id:state.providerId,group:articleGroup(a),segments:segmentPayload(a),media:a.media}),browseRequestOptions(timeoutMs?{timeoutMs,timeoutMessage:'Full-image recovery timed out. Retry the preview.'}:{}))
-    .then(data=>{boundedCacheSet(state.previewCache,key,data,browseCacheLimits().preview);perfRecord('preview',performance.now()-started,true);return data})
-    .catch(e=>{perfRecord('preview',performance.now()-started,false);throw e})
-    .finally(()=>state.previewPromises.delete(key));
-  state.previewPromises.set(key,request);return request;
+const previewPromiseEntries=new Map();
+async function fetchPrepared(a,{timeoutMs=0,signal=null,preload=false}={}){
+  const key=previewKey(a);
+  if(state.previewCache.has(key))return state.previewCache.get(key);
+  let entry=previewPromiseEntries.get(key);
+  if(!entry){
+    const session=activeBrowseSession,controller=new AbortController();
+    const browseSignal=state.browseAbortController?.signal;
+    const onBrowseAbort=()=>controller.abort('superseded');
+    if(browseSignal){
+      if(browseSignal.aborted)controller.abort('superseded');
+      else browseSignal.addEventListener('abort',onBrowseAbort,{once:true});
+    }
+    const started=performance.now();
+    const promise=api('/api/preview/prepare',browsePayload({provider_id:state.providerId,group:articleGroup(a),segments:segmentPayload(a),media:a.media,...(preload?{preload:true}:{})}),{...(timeoutMs?{timeoutMs,timeoutMessage:'Full-image recovery timed out. Retry the preview.'}:{}),signal:controller.signal})
+      .then(data=>{
+        if(!data?.deferred&&session===activeBrowseSession&&state.previewPromises.get(key)===promise){
+          boundedCacheSet(state.previewCache,key,data,browseCacheLimits().preview);
+        }
+        perfRecord('preview',performance.now()-started,true);
+        return data;
+      })
+      .catch(e=>{perfRecord('preview',performance.now()-started,false);throw e})
+      .finally(()=>{
+        if(browseSignal)browseSignal.removeEventListener('abort',onBrowseAbort);
+        if(state.previewPromises.get(key)===promise)state.previewPromises.delete(key);
+        if(previewPromiseEntries.get(key)===entry)previewPromiseEntries.delete(key);
+      });
+    entry={promise,controller,consumers:0,preload};
+    previewPromiseEntries.set(key,entry);
+    state.previewPromises.set(key,promise);
+  }
+  entry.consumers++;
+  if(!signal)return entry.promise.finally(()=>{entry.consumers=Math.max(0,entry.consumers-1)});
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted){
+      entry.consumers=Math.max(0,entry.consumers-1);
+      if(entry.consumers===0)entry.controller.abort('viewer-cancelled');
+      const err=new Error('Image loading cancelled.');err.code='viewer-cancelled';reject(err);return;
+    }
+    const onSignalAbort=()=>{
+      entry.consumers=Math.max(0,entry.consumers-1);
+      if(entry.consumers===0)entry.controller.abort('viewer-cancelled');
+      const err=new Error('Image loading cancelled.');err.code='viewer-cancelled';reject(err);
+    };
+    signal.addEventListener('abort',onSignalAbort,{once:true});
+    entry.promise.then(
+      val=>{signal.removeEventListener('abort',onSignalAbort);entry.consumers=Math.max(0,entry.consumers-1);resolve(val)},
+      err=>{signal.removeEventListener('abort',onSignalAbort);entry.consumers=Math.max(0,entry.consumers-1);reject(err)}
+    );
+  });
 }
 async function persistThumbnail(token,dataUrl){
   if(!token||!dataUrl)return {thumbnail_url:dataUrl};
@@ -2707,7 +4945,7 @@ function replaceThumbnailHolderWithImage(holder,index,url,role='item',{isVideo=f
   img.addEventListener('load',()=>handleThumbnailImageLoaded(img),{once:true});
   img.addEventListener('error',()=>recoverBrokenThumbnail(img),{once:true});
   holder.replaceWith(img);registerThumbnailHolderNode(img,index,role);
-  if(isVideo)img.insertAdjacentHTML('afterend','<div class="video-play-overlay"><span>▶</span></div>');
+  if(isVideo)img.insertAdjacentHTML('afterend','<div class="video-play-overlay"><span><i class="ui-icon play" aria-hidden="true"></i></span></div>');
   img.src=url;armGalleryImageLoadWatchdog(img);return img;
 }
 function updateMediaSetCoverDom(task,sourceIndex,data,sourceArticleKey=''){
@@ -2854,13 +5092,13 @@ function viewportSelectableArticles(){
 function updateSelectionBar(){
   const hint=els.selectionBar?.querySelector?.('.selection-hint');if(hint)hint.textContent=isAllPostsMode()?'Click rows to select multiple • Shift-click selects a range':'Ctrl-click toggles • Shift-click selects a range';
   const count=state.selectedItems.size;const hasLoaded=filteredArticles().some(x=>isSelectableMedia(x.a));const viewport=(state.selectedGroup)?viewportSelectableArticles():[],noun=isAllPostsMode()?'file':'item';
-  els.selectionBar.classList.toggle('hidden',!(state.selectedGroup));els.selectionCount.textContent=`${count.toLocaleString()} ${noun}${count===1?'':'s'} selected${count?' across loaded headers':''}`;els.downloadSelectedBtn.textContent=`＋ Add selected to queue${count?` (${count.toLocaleString()})`:''}`;els.downloadSelectedBtn.disabled=count===0;els.clearSelectionBtn.disabled=count===0;els.selectVisibleBtn.disabled=viewport.length===0;els.selectLoadedBtn.disabled=!hasLoaded;els.invertSelectionBtn.disabled=!hasLoaded;
+  els.selectionBar.classList.toggle('hidden',!state.selectedGroup||count===0);els.selectionCount.textContent=`${count.toLocaleString()} ${noun}${count===1?'':'s'} selected${count?' across loaded headers':''}`;els.downloadSelectedBtn.textContent=`Add selected to queue${count?` (${count.toLocaleString()})`:''}`;els.downloadSelectedBtn.disabled=count===0;els.clearSelectionBtn.disabled=count===0;els.selectVisibleBtn.disabled=viewport.length===0;els.selectLoadedBtn.disabled=!hasLoaded;els.invertSelectionBtn.disabled=!hasLoaded;
 }
 function selectViewport(){for(const a of viewportSelectableArticles())state.selectedItems.set(articleKey(a),a);updateSelectionBar();updateSelectionDomInPlace();if(state.viewerOpen)updateViewerSelectionState();}
 function selectAllLoaded(){for(const a of filteredArticles().map(x=>x.a)){if(isSelectableMedia(a))state.selectedItems.set(articleKey(a),a)}updateSelectionBar();updateSelectionDomInPlace();if(state.viewerOpen)updateViewerSelectionState();}
 function invertVisibleSelection(){for(const a of filteredArticles().map(x=>x.a)){if(!isSelectableMedia(a))continue;const key=articleKey(a);if(state.selectedItems.has(key))state.selectedItems.delete(key);else state.selectedItems.set(key,a)}updateSelectionBar();updateSelectionDomInPlace();if(state.viewerOpen)updateViewerSelectionState();}
 function clearSelection(){state.selectedItems.clear();state.selectionAnchorKey='';updateSelectionBar();updateSelectionDomInPlace();if(state.viewerOpen)updateViewerSelectionState();}
-function setView(mode){if(isAllPostsMode()||state.viewMode===mode)return;state.viewMode=mode;localStorage.setItem('usenetViewMode',mode);saveUiSettings();rotateBrowsePreviewSession();renderArticles();}
+function setView(mode){if(isAllPostsMode()||state.viewMode===mode)return;state.viewMode=mode;saveGroupPreferences({view_mode:mode});renderArticles();}
 function updateActiveArticleDomInPlace(){
   els.articlesList.querySelectorAll('.media-card[data-index],.article-row[data-index]').forEach(node=>{const a=state.articles[Number(node.dataset.index)];const active=!!a&&articleKey(a)===state.selectedArticleKey;node.classList.toggle('active',active);node.classList.toggle('keyboard-active',active)});
 }
@@ -2869,25 +5107,55 @@ function selectArticle(index){
 }
 function viewerSetMembers(a){return viewerItemsForSet(mediaSetKey(a))}
 
-function viewerItemsForSet(key){
-  if(!key)return [];
-  const bucket=state.groupRelatedMedia&&state.mediaSetIndexValid?state.mediaSetIndexBuckets.get(key):null;
-  if(bucket)return bucket.map(liveMediaSetItem).sort((a,b)=>a.index-b.index).map(item=>item.a).filter(a=>a.complete);
-  return filteredArticles().filter(({a})=>a.complete&&mediaSetKey(a)===key).map(({a})=>a);
+let viewerNavigationCache=null,viewerRenderRevision=0,viewerDirection=1;
+function viewerNavigationProjection(){
+  const source=filteredArticles(),evidence=mediaSetEvidence();
+  if(viewerNavigationCache?.source===source&&viewerNavigationCache.length===source.length&&
+     viewerNavigationCache.evidence===evidence&&viewerNavigationCache.evidenceLength===evidence.length)return viewerNavigationCache;
+  const items=[],positions=new Map(),sets=new Map();
+  for(const {a} of source){
+    if(!a.complete||!['image','video'].includes(a.media?.kind))continue;
+    positions.set(articleKey(a),items.length);
+    items.push(a);
+    const key=mediaSetKey(a);
+    if(!evidence.qualified.has(key))continue;
+    let bucket=sets.get(key);
+    if(!bucket){bucket={items:[],positions:new Map(),qualified:true};sets.set(key,bucket)}
+    bucket.positions.set(articleKey(a),bucket.items.length);
+    bucket.items.push(a);
+  }
+  for(const bucket of sets.values()){
+    if(bucket.items[0]?.media?.kind!=='image')continue;
+    bucket.items.sort((left,right)=>(classifyMediaSet(left)?.sequence?.index||0)-(classifyMediaSet(right)?.sequence?.index||0)||articleKey(left).localeCompare(articleKey(right)));
+    bucket.items.forEach((article,index)=>bucket.positions.set(articleKey(article),index));
+  }
+  viewerNavigationCache={source,length:source.length,evidence,evidenceLength:evidence.length,items,positions,sets};
+  return viewerNavigationCache;
 }
-function viewerItems(){
+function viewerItemsForSet(key){
+  const bucket=key&&viewerNavigationProjection().sets.get(key);
+  return bucket?.qualified?bucket.items:[];
+}
+function viewerNavigation(){
   const current=viewerCurrentArticle();
   const key=state.viewerSetOnly&&current?mediaSetKey(current):state.groupRelatedMedia?state.activeMediaSetKey:'';
-  if(key)return viewerItemsForSet(key);
-  return filteredArticles().filter(({a})=>a.complete&&['image','video'].includes(a.media?.kind)).map(({a})=>a);
+  const projection=viewerNavigationProjection(),bucket=key&&projection.sets.get(key);
+  return bucket?.qualified?bucket:projection;
 }
+function viewerItems(){return viewerNavigation().items}
 function viewerCurrentArticle(){return state.articles[loadedArticlePosition(state.viewerKey)]||null}
 function viewerActiveDownloads(){const c=state.downloadSnapshot?.counts||{};return Number(c.downloading||0)+Number(c.queued||0)+Number(c.retry_wait||0)>0}
-function viewerInfoMarkup(a,data=null){const dims=data?.width&&data?.height?`${Number(data.width).toLocaleString()} × ${Number(data.height).toLocaleString()}`:'Loading…';const set=viewerSetMembers(a);return `<div class="viewer-info-grid"><span>Filename</span><b>${escapeHtml(a.media?.filename||a.subject||'—')}</b><span>Poster</span><b>${escapeHtml(a.from||'—')}</b><span>Newsgroup</span><b>${escapeHtml(articleGroup(a)||'—')}</b><span>Article</span><b>#${Number(a.article||0).toLocaleString()} • ${Number(a.segment_count||0)}/${Number(a.segment_total||0)} parts</b><span>Size</span><b>${formatBytes(data?.size||a.bytes||0)}</b><span>Dimensions</span><b>${escapeHtml(dims)}</b><span>Date</span><b>${escapeHtml(a.date?new Date(a.date).toLocaleString():'—')}</b>${set.length>=3?`<span>Media set</span><b>${set.length.toLocaleString()} related files</b>`:''}<span>Message-ID</span><code>${escapeHtml(a.message_id||'—')}</code><span>Subject</span><b class="viewer-info-wide">${escapeHtml(a.subject||'—')}</b></div>`}
-function updateViewerInfo(a,data=null){if(!els.viewerInfo||!a)return;els.viewerInfo.innerHTML=viewerInfoMarkup(a,data);els.viewerInfo.classList.toggle('hidden',!state.viewerInfoOpen);els.viewerInfoBtn?.classList.toggle('active',state.viewerInfoOpen)}
+function viewerInfoMarkup(a,data=null){const dims=data?.width&&data?.height?`${Number(data.width).toLocaleString()} × ${Number(data.height).toLocaleString()}`:'Loading…';const set=viewerSetMembers(a);return `<div class="viewer-info-grid"><span>Filename</span><b>${escapeHtml(a.media?.filename||a.subject||'—')}</b><span>Poster</span><b>${escapeHtml(a.from||'—')}</b><span>Newsgroup</span><b>${escapeHtml(articleGroup(a)||'—')}</b><span>Article</span><b>#${Number(a.article||0).toLocaleString()} • ${Number(a.segment_count||0)}/${Number(a.segment_total||0)} parts</b><span>Size</span><b>${formatBytes(data?.size||a.bytes||0)}</b><span>Dimensions</span><b>${escapeHtml(dims)}</b><span>Date</span><b>${escapeHtml(a.date?new Date(a.date).toLocaleString():'—')}</b>${set.length?`<span>Media set</span><b>${set.length.toLocaleString()} related ${set.length===1?'file':'files'}</b>`:''}<span>Message-ID</span><code>${escapeHtml(a.message_id||'—')}</code><span>Subject</span><b class="viewer-info-wide">${escapeHtml(a.subject||'—')}</b></div>`}
+function updateViewerInfo(a,data=null){
+  if(!els.viewerInfo||!a)return;
+  if(data)state.viewerInfoData=data;
+  if(state.viewerInfoOpen)els.viewerInfo.innerHTML=viewerInfoMarkup(a,state.viewerInfoData);
+  els.viewerInfo.classList.toggle('hidden',!state.viewerInfoOpen);
+  els.viewerInfoBtn?.classList.toggle('active',state.viewerInfoOpen);
+}
 function updateViewerSelectionState(){
-  const a=viewerCurrentArticle();if(!a)return;const selected=state.selectedItems.has(articleKey(a));els.viewerSelectBtn.textContent=selected?'✓ Selected':'Select';els.viewerSelectBtn.classList.toggle('active',selected);const downloaded=state.downloadedIndex.has(itemDownloadKey(a)),queued=state.queuedIndex.has(itemDownloadKey(a));els.viewerQueueBtn.textContent=downloaded?'✓ Downloaded':queued?'⇣ Queued':'⇣ Download';els.viewerQueueBtn.disabled=downloaded||queued;
-  const set=viewerSetMembers(a);if(els.viewerSetBtn){els.viewerSetBtn.classList.toggle('hidden',set.length<3);els.viewerSetBtn.classList.toggle('active',state.viewerSetOnly&&set.length>=3);els.viewerSetBtn.textContent=set.length>=3?(state.viewerSetOnly?`Set ${set.length}`:`View set ${set.length}`):'View set'}
+  const a=viewerCurrentArticle();if(!a)return;const selected=state.selectedItems.has(articleKey(a));els.viewerSelectBtn.textContent=selected?'Selected':'Select';els.viewerSelectBtn.classList.toggle('active',selected);const downloaded=state.downloadedIndex.has(itemDownloadKey(a)),queued=state.queuedIndex.has(itemDownloadKey(a));els.viewerQueueBtn.textContent=downloaded?'Downloaded':queued?'Queued':'Download';els.viewerQueueBtn.disabled=downloaded||queued;
+  const set=viewerSetMembers(a);if(els.viewerSetBtn){els.viewerSetBtn.classList.toggle('hidden',!set.length);els.viewerSetBtn.classList.toggle('active',state.viewerSetOnly&&set.length>0);els.viewerSetBtn.textContent=set.length?(state.viewerSetOnly?`Set ${set.length}`:`View set ${set.length}`):'View set'}
 }
 function applyViewerZoom(){
   const a=viewerCurrentArticle(),img=els.viewerStage.querySelector('img');const isImage=a?.media?.kind==='image';const mode=state.viewerMode||'fit';state.viewerFit=mode==='fit';
@@ -2901,32 +5169,177 @@ function setViewerFill(){setViewerMode('fill')}
 function setViewerActual(){state.viewerZoom=1;setViewerMode('actual')}
 function zoomViewer(delta,anchor=null){const a=viewerCurrentArticle(),img=els.viewerStage.querySelector('img');if(a?.media?.kind!=='image'||!img)return;const oldZoom=state.viewerMode==='actual'?state.viewerZoom:Math.min(1,Math.max(.1,(img.clientWidth||img.naturalWidth)/(img.naturalWidth||1)));const rect=els.viewerStage.getBoundingClientRect(),ax=anchor?.x??rect.width/2,ay=anchor?.y??rect.height/2;const contentX=els.viewerStage.scrollLeft+ax,contentY=els.viewerStage.scrollTop+ay;state.viewerMode='actual';state.viewerFit=false;state.viewerZoom=Math.max(.1,Math.min(8,Math.round((Math.max(.1,oldZoom)+delta)*100)/100));applyViewerZoom();requestAnimationFrame(()=>{const ratio=state.viewerZoom/Math.max(.01,oldZoom);els.viewerStage.scrollLeft=Math.max(0,contentX*ratio-ax);els.viewerStage.scrollTop=Math.max(0,contentY*ratio-ay)})}
 function rotateViewer(){const a=viewerCurrentArticle();if(a?.media?.kind!=='image')return;state.viewerRotation=(state.viewerRotation+90)%360;applyViewerZoom()}
+function setViewerToolsOpen(open){$('viewerTools').classList.toggle('open',open);$('viewerMoreBtn').setAttribute('aria-expanded',String(open))}
 function toggleViewerInfo(){state.viewerInfoOpen=!state.viewerInfoOpen;updateViewerInfo(viewerCurrentArticle())}
-function toggleViewerSet(){const a=viewerCurrentArticle(),members=viewerSetMembers(a);if(members.length<3)return;state.viewerSetOnly=!state.viewerSetOnly;updateViewerSelectionState();renderMediaViewer(a,{keepMode:true})}
-function scheduleViewerPreload(){clearTimeout(state.viewerPreloadTimer);state.viewerPreloadTimer=setTimeout(async()=>{if(!state.viewerOpen||viewerActiveDownloads())return;const items=viewerItems(),pos=items.findIndex(a=>articleKey(a)===state.viewerKey),neighbors=[items[pos+1],items[pos-1]].filter(Boolean).filter(a=>!state.previewCache.has(previewKey(a)));if(!neighbors.length)return;const started=performance.now();await Promise.allSettled(neighbors.map(a=>fetchPrepared(a)));perfRecord('viewer_preload',performance.now()-started)},350)}
-function closeMediaViewer(){if(!els.mediaViewer)return;clearTimeout(state.viewerPreloadTimer);const ret=state.viewerReturnState;state.viewerOpen=false;state.viewerKey='';state.viewerSetOnly=false;state.viewerInfoOpen=false;state.viewerDrag=null;state.activeMediaSetKey='';els.mediaViewer.classList.add('hidden');els.viewerStage.innerHTML='';els.viewerInfo?.classList.add('hidden');state.viewerReturnState=null;if(!isAllPostsMode()&&state.groupRelatedMedia)renderRelatedMediaPane(null,{incremental:true});if(ret)requestAnimationFrame(()=>{restoreBrowsePosition(ret.anchors,ret.scrollTop);if(ret.key){state.selectedArticleKey=ret.key;updateActiveArticleDomInPlace();setMediaWindowPosition(galleryWindow,ret.key);const idx=loadedArticlePosition(ret.key),node=idx>=0?els.articlesList.querySelector(`[data-index="${idx}"]`):null;if(node){const list=els.articlesList.getBoundingClientRect(),r=node.getBoundingClientRect();if(r.top<list.top||r.bottom>list.bottom)node.scrollIntoView({block:'nearest'})}}})}
+function toggleViewerSet(){const a=viewerCurrentArticle(),members=viewerSetMembers(a);if(!members.length)return;state.viewerSetOnly=!state.viewerSetOnly;updateViewerSelectionState();renderMediaViewer(a,{keepMode:true})}
+const VIEWER_DECODED_MAX_ITEMS=3,VIEWER_DECODED_MAX_PIXELS=48000000,VIEWER_DECODED_MAX_BYTES=16*1024*1024;
+const viewerDecodedCache=new Map();
+let viewerDecodedPixels=0,viewerDecodedBytes=0,viewerLoadController=null,viewerPreloadController=null,viewerPreloadKey='';
+function clearViewerDecodedCache(){
+  viewerDecodedCache.clear();viewerDecodedPixels=0;viewerDecodedBytes=0;
+}
+function storeViewerDecoded(key,entry){
+  if(!key||!entry?.image)return;
+  if(entry.pixels>VIEWER_DECODED_MAX_PIXELS||entry.bytes>VIEWER_DECODED_MAX_BYTES)return;
+  const existing=viewerDecodedCache.get(key);
+  if(existing){viewerDecodedPixels-=existing.pixels;viewerDecodedBytes-=existing.bytes;viewerDecodedCache.delete(key)}
+  while(viewerDecodedCache.size>=VIEWER_DECODED_MAX_ITEMS||viewerDecodedPixels+entry.pixels>VIEWER_DECODED_MAX_PIXELS||viewerDecodedBytes+entry.bytes>VIEWER_DECODED_MAX_BYTES){
+    const oldest=viewerDecodedCache.keys().next().value;
+    if(!oldest)break;
+    const old=viewerDecodedCache.get(oldest);
+    viewerDecodedCache.delete(oldest);
+    viewerDecodedPixels=Math.max(0,viewerDecodedPixels-(old?.pixels||0));
+    viewerDecodedBytes=Math.max(0,viewerDecodedBytes-(old?.bytes||0));
+  }
+  viewerDecodedCache.set(key,entry);
+  viewerDecodedPixels+=entry.pixels;
+  viewerDecodedBytes+=entry.bytes;
+}
+function scheduleViewerPreload(){
+  clearTimeout(state.viewerPreloadTimer);
+  const revision=viewerRenderRevision;
+  state.viewerPreloadTimer=setTimeout(async()=>{
+    if(!state.viewerOpen||viewerRenderRevision!==revision||viewerActiveDownloads()||document.hidden||state.browseStopped)return;
+    const {items,positions}=viewerNavigation(),pos=positions.get(state.viewerKey);
+    const next=items[pos+viewerDirection];
+    if(next?.media?.kind!=='image'||!(next.bytes>0&&next.bytes<=4*1024*1024))return;
+    const nextKey=previewKey(next);
+    if(viewerDecodedCache.has(nextKey))return;
+    if(viewerPreloadController&&viewerPreloadKey!==nextKey)viewerPreloadController.abort();
+    const controller=new AbortController();
+    viewerPreloadController=controller;viewerPreloadKey=nextKey;
+    const started=performance.now();
+    try{
+      const data=state.previewCache.has(nextKey)?state.previewCache.get(nextKey):await fetchPrepared(next,{signal:controller.signal,preload:true});
+      if(controller.signal.aborted||!state.viewerOpen||viewerRenderRevision!==revision||data?.deferred||!data?.url)return;
+      const image=await viewerImageRequest(data.url,next.media.filename,'low');
+      if(controller.signal.aborted||!state.viewerOpen||viewerRenderRevision!==revision)return;
+      const pixels=Math.max(0,Number(image.naturalWidth||0)*Number(image.naturalHeight||0));
+      const bytes=Math.max(0,Number(data.size||next.bytes||0));
+      storeViewerDecoded(nextKey,{url:data.url,image,pixels,bytes,data});
+      perfRecord('viewer_preload',performance.now()-started,true);
+    }catch(_error){perfRecord('viewer_preload',performance.now()-started,false)}
+    finally{if(viewerPreloadController===controller){viewerPreloadController=null;viewerPreloadKey=''}}
+  },350);
+}
+function closeMediaViewer(){if(!els.mediaViewer)return;viewerRenderRevision++;viewerLoadController?.abort();viewerLoadController=null;viewerPreloadController?.abort();viewerPreloadController=null;viewerPreloadKey='';clearViewerDecodedCache();viewerNavigationCache=null;clearTimeout(state.viewerPreloadTimer);const ret=state.viewerReturnState;state.viewerOpen=false;state.viewerKey='';state.viewerSetOnly=false;state.viewerInfoOpen=false;state.viewerDrag=null;state.activeMediaSetKey='';els.mediaViewer.classList.add('hidden');els.viewerStage.innerHTML='';els.viewerInfo?.classList.add('hidden');state.viewerReturnState=null;if(!isAllPostsMode()&&state.groupRelatedMedia)renderRelatedMediaPane(null,{incremental:true});if(ret)requestAnimationFrame(()=>{restoreBrowsePosition(ret.anchors,ret.scrollTop);if(ret.key){state.selectedArticleKey=ret.key;updateActiveArticleDomInPlace();setMediaWindowPosition(galleryWindow,ret.key);const idx=loadedArticlePosition(ret.key),node=idx>=0?els.articlesList.querySelector(`[data-index="${idx}"]`):null;if(node){const list=els.articlesList.getBoundingClientRect(),r=node.getBoundingClientRect();if(r.top<list.top||r.bottom>list.bottom)node.scrollIntoView({block:'nearest'})}}})}
 async function openMediaViewer(a){
-  if(!a?.media||!['image','video'].includes(a.media.kind)||!a.complete)return;const setMatch=!!(state.groupRelatedMedia&&state.activeMediaSetKey&&mediaSetKey(a)===state.activeMediaSetKey);if(!setMatch)state.activeMediaSetKey='';state.viewerReturnState={scrollTop:Number(els.articlesList.scrollTop||0),anchors:captureBrowseAnchors(),key:articleKey(a)};state.viewerOpen=true;state.viewerKey=articleKey(a);state.selectedArticleKey=articleKey(a);state.viewerMode='fit';state.viewerFit=true;state.viewerZoom=1;state.viewerRotation=0;state.viewerSetOnly=setMatch;state.viewerInfoOpen=false;els.mediaViewer.classList.remove('hidden');await renderMediaViewer(a)
+  if(a?.complete&&['image','video'].includes(a.media?.kind))cancelBackgroundDetails();
+  if(!a?.media||!['image','video'].includes(a.media.kind)||!a.complete)return;const setMatch=!!(state.groupRelatedMedia&&state.activeMediaSetKey&&mediaSetKey(a)===state.activeMediaSetKey);if(!setMatch)state.activeMediaSetKey='';state.viewerReturnState={scrollTop:Number(els.articlesList.scrollTop||0),anchors:captureBrowseAnchors(),key:articleKey(a)};state.viewerOpen=true;viewerDirection=1;state.viewerKey=articleKey(a);state.selectedArticleKey=articleKey(a);state.viewerMode='fit';state.viewerFit=true;state.viewerZoom=1;state.viewerRotation=0;state.viewerSetOnly=setMatch;state.viewerInfoOpen=false;els.mediaViewer.classList.remove('hidden');await renderMediaViewer(a)
+}
+function classifyViewerError(error,aborted){
+  if(aborted||error?.code==='viewer-cancelled')return {title:'Loading cancelled',detail:'Click Retry to load this image.'};
+  const msg=String(error?.message||'Unexpected error'),code=String(error?.code||'');
+  if(code==='article_missing'||/\b(?:430|423)\b|missing|expired/i.test(msg))return {title:'Article unavailable',detail:'This post is missing or expired on the provider.'};
+  if(code==='ui-timeout'||/timed?\s*out/i.test(msg))return {title:'Loading timed out',detail:'The provider took too long to respond.'};
+  if(error?.name==='EncodingError'||/decode|codec|corrupt/i.test(msg))return {title:'Could not decode image',detail:'The file format is unsupported or damaged.'};
+  return {title:'Could not load image',detail:msg};
+}
+function viewerImageRequest(url,alt,priority='high'){
+  const image=document.createElement('img');
+  image.alt=alt;image.draggable=false;
+  if(priority)try{image.fetchPriority=priority}catch(_e){}
+  image.src=url;
+  return image.decode().then(()=>image);
 }
 async function renderMediaViewer(a,{keepMode=false}={}){
-  if(!state.viewerOpen||!a)return;const key=articleKey(a),isVideo=a.media?.kind==='video';state.viewerKey=key;if(!keepMode){state.viewerRotation=0;if(isVideo)state.viewerMode='fit'}els.viewerTitle.textContent=a.media?.filename||a.subject;els.viewerMeta.textContent=`${a.from||'Unknown poster'} • ${formatBytes(a.bytes)} • ${shortDate(a.date)} • ${a.segment_count}/${a.segment_total} parts`;els.viewerStage.innerHTML=`<div class="viewer-loading"><span></span><p>Loading ${isVideo?'video':'full image'}…</p></div>`;updateViewerSelectionState();updateViewerInfo(a);applyViewerZoom();
-  const items=viewerItems(),pos=items.findIndex(x=>articleKey(x)===key);const set=viewerSetMembers(a);els.viewerPosition.textContent=pos>=0?`${(pos+1).toLocaleString()} of ${items.length.toLocaleString()}${state.viewerSetOnly&&set.length>=3?' • media set':''}`:'';els.viewerPrevBtn.disabled=pos<=0;els.viewerNextBtn.disabled=pos<0||pos>=items.length-1;
+  if(!state.viewerOpen||!a)return;
+  const key=articleKey(a),pkey=previewKey(a),isVideo=a.media?.kind==='video',revision=++viewerRenderRevision;
+  const isCurrent=()=>state.viewerOpen&&viewerRenderRevision===revision&&state.viewerKey===key;
+  clearTimeout(state.viewerPreloadTimer);
+  viewerLoadController?.abort();
+  const loadController=new AbortController();
+  viewerLoadController=loadController;
+  if(viewerPreloadController&&viewerPreloadKey!==pkey){viewerPreloadController.abort();viewerPreloadController=null;viewerPreloadKey=''}
+  state.viewerKey=key;state.viewerInfoData=null;
+  if(!keepMode){state.viewerRotation=0;if(isVideo)state.viewerMode='fit'}
+  els.viewerTitle.textContent=a.media?.filename||a.subject;
+  els.viewerMeta.textContent=`${a.from||'Unknown poster'} • ${formatBytes(a.bytes)} • ${shortDate(a.date)}`;
+  const navigation=viewerNavigation(),{items,positions}=navigation,pos=positions.get(key)??-1;
+  const setScope=navigation!==viewerNavigationProjection();
+  els.viewerPosition.textContent=pos>=0?`${(pos+1).toLocaleString()} of ${items.length.toLocaleString()}${setScope?' • media set':''}`:'';
+  els.viewerPrevBtn.disabled=pos<=0;els.viewerNextBtn.disabled=pos<0||pos>=items.length-1;
+  updateViewerSelectionState();updateViewerInfo(a);
+  const decodedEntry=!isVideo?viewerDecodedCache.get(pkey):null;
+  if(decodedEntry?.image){
+    viewerDecodedCache.delete(pkey);
+    viewerDecodedCache.set(pkey,decodedEntry);
+    const img=decodedEntry.image;
+    els.viewerStage.replaceChildren(img);
+    els.viewerMeta.textContent=`${a.from||'Unknown poster'} • ${formatBytes(decodedEntry.bytes||a.bytes)} • ${img.naturalWidth.toLocaleString()}×${img.naturalHeight.toLocaleString()} • ${shortDate(a.date)}`;
+    updateViewerInfo(a,{...decodedEntry.data,width:img.naturalWidth,height:img.naturalHeight});
+    applyViewerZoom();
+    scheduleViewerPreload();
+    return;
+  }
+  const cached=isVideo?null:state.imageThumbCache.get(pkey);
+  els.viewerStage.innerHTML=`<div class="viewer-loading"><span></span><p id="viewerLoadingText">Fetching ${isVideo?'video':'full image'}…</p><button type="button" class="secondary-btn viewer-cancel-btn">Cancel</button></div>`;
+  els.viewerStage.querySelector('.viewer-cancel-btn')?.addEventListener('click',()=>loadController.abort('viewer-cancelled'),{once:true});
+  if(cached?.url){
+    const thumb=document.createElement('img');
+    thumb.alt='Thumbnail while the full image loads';thumb.draggable=false;thumb.dataset.viewerPreview='1';thumb.src=cached.url;
+    thumb.addEventListener('load',()=>{if(isCurrent()&&els.viewerStage.contains(thumb))applyViewerZoom()},{once:true});
+    const pill=document.createElement('div');pill.className='viewer-preview-pill';pill.setAttribute('role','status');
+    pill.innerHTML='<span>Preview • Loading full resolution…</span><button type="button" class="secondary-btn viewer-cancel-btn">Cancel</button>';
+    pill.querySelector('.viewer-cancel-btn').addEventListener('click',()=>loadController.abort('viewer-cancelled'),{once:true});
+    els.viewerStage.replaceChildren(thumb,pill);
+    els.viewerMeta.textContent+=' • Loading full image…';
+  }
+  const preparedFromCache=state.previewCache.has(pkey);
+  const prepared=fetchPrepared(a,{signal:loadController.signal});
+  applyViewerZoom();
   try{
-    const data=await fetchPrepared(a);if(!state.viewerOpen||state.viewerKey!==key)return;
-    if(isVideo){els.viewerStage.innerHTML=`<video class="viewer-video" controls autoplay preload="metadata" src="${data.url}"></video>`;const video=els.viewerStage.querySelector('video');video?.addEventListener('loadedmetadata',()=>{if(!state.viewerOpen||state.viewerKey!==key)return;const dims=video.videoWidth&&video.videoHeight?` • ${video.videoWidth.toLocaleString()}×${video.videoHeight.toLocaleString()}`:'';els.viewerMeta.textContent=`${a.from||'Unknown poster'} • ${formatBytes(data.size||a.bytes)}${dims}${Number.isFinite(video.duration)?' • '+formatDuration(video.duration):''} • ${shortDate(a.date)}`;updateViewerInfo(a,{...data,width:video.videoWidth,height:video.videoHeight})},{once:true})}
-    else{const img=document.createElement('img');img.alt=data.filename||a.media.filename||'';img.draggable=false;els.viewerStage.replaceChildren(img);const loaded=()=>{if(!state.viewerOpen||state.viewerKey!==key)return;const dims=img.naturalWidth&&img.naturalHeight?` • ${img.naturalWidth.toLocaleString()}×${img.naturalHeight.toLocaleString()}`:'';els.viewerMeta.textContent=`${a.from||'Unknown poster'} • ${formatBytes(data.size||a.bytes)}${dims} • ${shortDate(a.date)}`;updateViewerInfo(a,{...data,width:img.naturalWidth,height:img.naturalHeight});applyViewerZoom()};img.addEventListener('load',loaded,{once:true});
-      img.addEventListener('error',()=>{
-        if(!state.viewerOpen||state.viewerKey!==key)return;
-        const index=state.articles.findIndex(x=>articleKey(x)===key);
-        const info={code:'viewer_image_decode_failed',label:'Broken image',message:'The full image could not be decoded in the viewer.',retryable:false};
-        if(index>=0){rememberPreviewUnavailable(a,info);queueUnavailableMediaHide(a,index,'item');toast('Removed an image that could not open in the viewer.');}
-        else els.viewerStage.innerHTML='<div class=\"viewer-error\">Image unavailable</div>';
+    let data=await prepared;
+    if(!isCurrent())return;
+    if(isVideo){
+      const video=document.createElement('video');video.className='viewer-video';video.controls=true;video.autoplay=true;video.preload='metadata';
+      video.addEventListener('loadedmetadata',()=>{
+        if(!isCurrent())return;
+        const dims=video.videoWidth&&video.videoHeight?` • ${video.videoWidth.toLocaleString()}×${video.videoHeight.toLocaleString()}`:'';
+        els.viewerMeta.textContent=`${a.from||'Unknown poster'} • ${formatBytes(data.size||a.bytes)}${dims}${Number.isFinite(video.duration)?' • '+formatDuration(video.duration):''} • ${shortDate(a.date)}`;
+        updateViewerInfo(a,{...data,width:video.videoWidth,height:video.videoHeight});
       },{once:true});
-      img.src=data.url;if(img.complete&&img.naturalWidth)loaded();else if(img.complete&&!img.naturalWidth)img.dispatchEvent(new Event('error'));}
-    applyViewerZoom();scheduleViewerPreload();
-  }catch(e){if(state.viewerOpen&&state.viewerKey===key)els.viewerStage.innerHTML=`<div class="viewer-error"><strong>Could not load ${isVideo?'video':'image'}</strong><span>${escapeHtml(e.message)}</span></div>`}
+      video.src=data.url;els.viewerStage.replaceChildren(video);
+    }else{
+      const statusText=$('viewerLoadingText');
+      if(statusText)statusText.textContent='Decoding full image…';
+      let image;
+      try{image=await viewerImageRequest(data.url,a.media.filename,'high')}
+      catch(error){
+        if(!isCurrent()||loadController.signal.aborted)return;
+        if(!data.cached&&!preparedFromCache)throw error;
+        state.previewCache.delete(pkey);
+        data=await fetchPrepared(a,{signal:loadController.signal});
+        if(!isCurrent())return;
+        image=await viewerImageRequest(data.url,a.media.filename,'high');
+      }
+      if(!isCurrent())return;
+      const stage=els.viewerStage,previous=stage.querySelector('img');
+      const cx=(stage.scrollLeft+stage.clientWidth/2)/Math.max(1,previous?.clientWidth||1),cy=(stage.scrollTop+stage.clientHeight/2)/Math.max(1,previous?.clientHeight||1);
+      stage.replaceChildren(image);
+      els.viewerMeta.textContent=`${a.from||'Unknown poster'} • ${formatBytes(data.size||a.bytes)} • ${image.naturalWidth.toLocaleString()}×${image.naturalHeight.toLocaleString()} • ${shortDate(a.date)}`;
+      updateViewerInfo(a,{...data,width:image.naturalWidth,height:image.naturalHeight});
+      applyViewerZoom();
+      if(previous&&state.viewerMode==='actual'){stage.scrollLeft=Math.max(0,cx*image.clientWidth-stage.clientWidth/2);stage.scrollTop=Math.max(0,cy*image.clientHeight-stage.clientHeight/2)}
+      storeViewerDecoded(pkey,{url:data.url,image,pixels:Math.max(0,image.naturalWidth*image.naturalHeight),bytes:Math.max(0,Number(data.size||a.bytes||0)),data});
+    }
+    scheduleViewerPreload();
+  }catch(error){
+    if(!isCurrent())return;
+    const classified=isVideo?{title:'Could not load video',detail:error?.message||'Unexpected error'}:classifyViewerError(error,loadController.signal.aborted);
+    const retry=document.createElement('button');retry.type='button';retry.className='secondary-btn';retry.textContent='Retry';
+    retry.onclick=()=>{state.previewCache.delete(pkey);viewerDecodedCache.delete(pkey);void renderMediaViewer(a,{keepMode:true})};
+    els.viewerStage.innerHTML=`<div class="viewer-error"><strong>${escapeHtml(classified.title)}</strong><span>${escapeHtml(classified.detail)}</span></div>`;
+    els.viewerStage.firstElementChild.append(retry);
+  }
 }
-function navigateViewer(delta){const items=viewerItems();if(!items.length)return;let pos=items.findIndex(a=>articleKey(a)===state.viewerKey);if(pos<0)pos=0;const next=Math.max(0,Math.min(items.length-1,pos+delta));if(next===pos)return;const a=items[next];state.selectedArticleKey=articleKey(a);renderMediaViewer(a);renderPreviewDetails(a,false)}
+function navigateViewer(delta){
+  const {items,positions}=viewerNavigation();if(!items.length)return;
+  const position=positions.get(state.viewerKey)??0,next=Math.max(0,Math.min(items.length-1,position+delta));
+  if(next===position)return;
+  viewerDirection=Math.sign(delta);
+  const a=items[next];state.selectedArticleKey=articleKey(a);void renderMediaViewer(a);
+}
 function toggleViewerSelection(){const a=viewerCurrentArticle();if(!a)return;const key=articleKey(a);if(state.selectedItems.has(key))state.selectedItems.delete(key);else{state.selectedItems.set(key,a);state.selectionAnchorKey=key}updateViewerSelectionState();updateSelectionBar();updateSelectionDomInPlace()}
 function viewerWheel(e){if(!state.viewerOpen||viewerCurrentArticle()?.media?.kind!=='image'||isEditableTarget(e.target))return;e.preventDefault();const r=els.viewerStage.getBoundingClientRect();zoomViewer(e.deltaY<0?.15:-.15,{x:e.clientX-r.left,y:e.clientY-r.top})}
 function viewerPointerDown(e){if(!state.viewerOpen||state.viewerMode!=='actual'||e.button!==0||!e.target.closest('img'))return;state.viewerDrag={x:e.clientX,y:e.clientY,left:els.viewerStage.scrollLeft,top:els.viewerStage.scrollTop};els.viewerStage.classList.add('dragging');try{els.viewerStage.setPointerCapture(e.pointerId)}catch{}}
@@ -2934,13 +5347,13 @@ function viewerPointerMove(e){const d=state.viewerDrag;if(!d)return;els.viewerSt
 function viewerPointerUp(e){if(!state.viewerDrag)return;state.viewerDrag=null;els.viewerStage.classList.remove('dragging');try{els.viewerStage.releasePointerCapture(e.pointerId)}catch{}}
 
 function updateSelectionDomInPlace(){
-  els.articlesList.querySelectorAll('.media-card[data-index],.article-row[data-index]').forEach(node=>{const a=state.articles[Number(node.dataset.index)];if(!a)return;const selected=state.selectedItems.has(articleKey(a));node.classList.toggle('selected',selected);node.setAttribute('aria-selected',selected?'true':'false');const stage=node.querySelector('.thumb-stage');if(stage){stage.querySelector('.selection-check')?.remove();if(selected&&isSelectableMedia(a))stage.insertAdjacentHTML('beforeend','<span class="selection-check" aria-hidden="true">✓</span>')}const top=node.querySelector('.article-top');if(top){top.querySelector('.row-selection-check')?.remove();if(selected&&isSelectableMedia(a))top.insertAdjacentHTML('beforeend','<span class="row-selection-check" aria-hidden="true">✓</span>')}});
-  els.articlesList.querySelectorAll('.binary-set-row[data-binary-set-key]').forEach(node=>{const group=state.binarySetGroups.get(node.dataset.binarySetKey);if(!group)return;const sel=binarySetSelectionState(group);node.classList.toggle('selected',sel.all);node.classList.toggle('partial',sel.partial);node.setAttribute('aria-selected',sel.all?'true':'false');const btn=node.querySelector('.binary-set-select');if(btn)btn.textContent=sel.all?'✓ Selected':sel.partial?`${sel.selected}/${sel.selectable.length} selected`:'Select set';});
+  els.articlesList.querySelectorAll('.media-card[data-index],.article-row[data-index]').forEach(node=>{const a=state.articles[Number(node.dataset.index)];if(!a)return;const selected=state.selectedItems.has(articleKey(a));node.classList.toggle('selected',selected);node.setAttribute('aria-selected',selected?'true':'false');const stage=node.querySelector('.thumb-stage');if(stage){stage.querySelector('.selection-check')?.remove();if(selected&&isSelectableMedia(a))stage.insertAdjacentHTML('beforeend','<span class="selection-check" aria-hidden="true"><i class="ui-icon check" aria-hidden="true"></i></span>')}const top=node.querySelector('.article-top');if(top){top.querySelector('.row-selection-check')?.remove();if(selected&&isSelectableMedia(a))top.insertAdjacentHTML('beforeend','<span class="row-selection-check" aria-hidden="true"><i class="ui-icon check" aria-hidden="true"></i></span>')}});
+  els.articlesList.querySelectorAll('.binary-set-row[data-binary-set-key]').forEach(node=>{const group=state.binarySetGroups.get(node.dataset.binarySetKey);if(!group)return;const sel=binarySetSelectionState(group);node.classList.toggle('selected',sel.all);node.classList.toggle('partial',sel.partial);node.setAttribute('aria-selected',sel.all?'true':'false');const btn=node.querySelector('.binary-set-select');if(btn)btn.textContent=sel.all?'Selected':sel.partial?`${sel.selected}/${sel.selectable.length} selected`:'Select set';});
 }
 function resetPreview(){
   if(!isAllPostsMode()){renderRelatedMediaPane(null,{incremental:false});return}
   if(relatedSetObserver){relatedSetObserver.disconnect();relatedSetObserver=null}setBrowseSidePaneHeader('MEDIA','Preview','READY',false);els.previewContent.className='preview-content preview-empty';
-  els.previewContent.innerHTML='<div class="preview-orb">☷</div><h3>Binary newsgroup browser</h3><p>All Posts uses a compact filename-first list. Connected RAR, ZIP, 7-Zip, PAR2, and split-file volumes can collapse into one selectable package.</p><div class="feature-mini"><span>✓</span> Connected binary sets</div><div class="feature-mini"><span>✓</span> Multipart file assembly</div><div class="feature-mini"><span>✓</span> Queue complete sets together</div>';
+  els.previewContent.innerHTML='<div class="preview-orb"><i class="ui-icon list" aria-hidden="true"></i></div><h3>Binary newsgroup browser</h3><p>All Posts uses a compact filename-first list. Connected RAR, ZIP, 7-Zip, PAR2, and split-file volumes can collapse into one selectable package.</p><div class="feature-mini"><span><i class="ui-icon check" aria-hidden="true"></i></span> Connected binary sets</div><div class="feature-mini"><span><i class="ui-icon check" aria-hidden="true"></i></span> Multipart file assembly</div><div class="feature-mini"><span><i class="ui-icon check" aria-hidden="true"></i></span> Queue complete sets together</div>';
 }
 function renderPreviewDetails(a,auto=false){
   if(!isAllPostsMode()){renderRelatedMediaPane(null,{incremental:true});return}
@@ -2950,7 +5363,7 @@ function renderPreviewDetails(a,auto=false){
   els.previewContent.className='preview-content';
   if(auto&&a.media?.kind==='image'&&a.complete){els.previewBadge.textContent='LOADING';els.previewContent.innerHTML=`<div class="preview-loading"><div class="preview-spinner"></div><h3>Loading image…</h3><p>${escapeHtml(mediaName)}</p></div>`;preparePreview(a);return}
   const previewLabel=canPreview?(a.media?.kind==='video'?'Load video preview':'Load preview'):a.media?.kind==='file'?'No preview for this file type':unresolved?'Filename resolution required for preview':a.media&&!a.complete?'Multipart set is incomplete':'No media detected';
-  els.previewContent.innerHTML=`<div class="preview-details"><h3>${escapeHtml(a.subject)}</h3><div class="preview-meta-grid"><div class="meta-card"><label>Detected</label><b>${escapeHtml(a.media?.kind||'Article')}</b></div><div class="meta-card"><label>Size</label><b>${formatBytes(a.bytes)}</b></div><div class="meta-card"><label>Segments</label><b>${a.segment_count}/${a.segment_total}</b></div><div class="meta-card"><label>Date</label><b>${escapeHtml(shortDate(a.date))}</b></div></div><div class="meta-card" style="margin-bottom:12px"><label>Binary file</label><b title="${escapeHtml(mediaName)}">${escapeHtml(mediaName)}</b></div><div class="preview-identity-grid"><div><label>Newsgroup</label><b>${escapeHtml(articleGroup(a))}</b></div><div><label>Poster</label><b>${escapeHtml(a.from||'—')}</b></div><div class="wide"><label>Message-ID</label><code>${escapeHtml(a.message_id||'—')}</code></div></div><button id="preparePreviewBtn" class="preview-action" ${canPreview?'':'disabled'}>${previewLabel}</button>${(!a.media||a.unknown_inspection)?`<button id="inspectUnknownBtn" class="preview-action">Identify article</button>`:''}${a.unknown_inspection?.status==='fragment'?`<button id="saveUnknownFragmentBtn" class="preview-download">Save decoded article (.part)</button>`:''}${a.unknown_inspection?`<div class="meta-card"><label>Binary inspection</label><b>${escapeHtml(a.unknown_inspection.signature?.label||a.unknown_inspection.yenc_filename||a.unknown_inspection.status)}</b><small>${escapeHtml(a.unknown_inspection.message||'')}</small></div>`:''}${canDownload?`<button id="downloadPreviewBtn" class="preview-download">＋ ${unresolved?'Resolve & add to queue':'Add this file to queue'}</button>`:''}<p class="preview-note">${unresolved?'NewzDeck will try to recover the yEnc filename first. If the original name is unavailable, the complete binary will still download under a stable generated name and its file type will be identified after transfer.':'Images and videos can be previewed in-app. Other binary files can be selected and queued directly without downloading their bodies during search.'}</p></div>`;
+  els.previewContent.innerHTML=`<div class="preview-details"><h3>${escapeHtml(a.subject)}</h3><div class="preview-meta-grid"><div class="meta-card"><label>Detected</label><b>${escapeHtml(a.media?.kind||'Article')}</b></div><div class="meta-card"><label>Size</label><b>${formatBytes(a.bytes)}</b></div><div class="meta-card"><label>Segments</label><b>${a.segment_count}/${a.segment_total}</b></div><div class="meta-card"><label>Date</label><b>${escapeHtml(shortDate(a.date))}</b></div></div><div class="meta-card" style="margin-bottom:12px"><label>Binary file</label><b title="${escapeHtml(mediaName)}">${escapeHtml(mediaName)}</b></div><div class="preview-identity-grid"><div><label>Newsgroup</label><b>${escapeHtml(articleGroup(a))}</b></div><div><label>Poster</label><b>${escapeHtml(a.from||'—')}</b></div><div class="wide"><label>Message-ID</label><code>${escapeHtml(a.message_id||'—')}</code></div></div><button id="preparePreviewBtn" class="preview-action" ${canPreview?'':'disabled'}>${previewLabel}</button>${(!a.media||a.unknown_inspection)?`<button id="inspectUnknownBtn" class="preview-action">Identify article</button>`:''}${a.unknown_inspection?.status==='fragment'?`<button id="saveUnknownFragmentBtn" class="preview-download">Save decoded article (.part)</button>`:''}${a.unknown_inspection?`<div class="meta-card"><label>Binary inspection</label><b>${escapeHtml(a.unknown_inspection.signature?.label||a.unknown_inspection.yenc_filename||a.unknown_inspection.status)}</b><small>${escapeHtml(a.unknown_inspection.message||'')}</small></div>`:''}${canDownload?`<button id="downloadPreviewBtn" data-icon="download" class="preview-download">${unresolved?'Resolve & add to queue':'Add this file to queue'}</button>`:''}<p class="preview-note">${unresolved?'NewzDeck will try to recover the yEnc filename first. If the original name is unavailable, the complete binary will still download under a stable generated name and its file type will be identified after transfer.':'Images and videos can be previewed in-app. Other binary files can be selected and queued directly without downloading their bodies during search.'}</p></div>`;
   if(canPreview)$('preparePreviewBtn').onclick=()=>preparePreview(a);if(canDownload)$('downloadPreviewBtn').onclick=e=>downloadItems([a],e.currentTarget);if($('inspectUnknownBtn'))$('inspectUnknownBtn').onclick=e=>inspectUnknownArticle(a,e.currentTarget);if($('saveUnknownFragmentBtn'))$('saveUnknownFragmentBtn').onclick=e=>saveUnknownFragment(a,e.currentTarget)
 }
 
@@ -2962,8 +5375,8 @@ async function preparePreview(a){
 function showPreparedPreview(a,data){
   els.previewBadge.textContent='PREVIEW';els.previewBadge.className='preview-badge active';els.previewContent.className='preview-content';
   const media=data.kind==='image'?`<img src="${data.url}" alt="${escapeHtml(data.filename)}">`:`<video src="${data.url}" controls autoplay preload="metadata"></video>`;
-  const viewerButton=['image','video'].includes(data.kind)?'<button id="openViewerBtn" class="preview-download">⛶ Open media viewer</button>':'';
-  els.previewContent.innerHTML=`<div class="media-stage">${media}</div><div class="media-filebar"><strong>${escapeHtml(data.filename)}</strong><span>${formatBytes(data.size)} • ${data.cached?'cached locally':'retrieved from Usenet'}</span>${viewerButton}<button id="downloadPreparedBtn" class="preview-download">＋ Add to queue</button></div>`;
+  const viewerButton=['image','video'].includes(data.kind)?'<button id="openViewerBtn" class="preview-download" data-icon="expand">Open media viewer</button>':'';
+  els.previewContent.innerHTML=`<div class="media-stage">${media}</div><div class="media-filebar"><strong>${escapeHtml(data.filename)}</strong><span>${formatBytes(data.size)} • ${data.cached?'cached locally':'retrieved from Usenet'}</span>${viewerButton}<button id="downloadPreparedBtn" data-icon="download" class="preview-download">Add to queue</button></div>`;
   $('openViewerBtn')?.addEventListener('click',()=>openMediaViewer(a));$('downloadPreparedBtn').onclick=e=>downloadItems([a],e.currentTarget);
 }
 function renderPreviewFailure(a,error){
@@ -2978,7 +5391,7 @@ function browserSetCollectionRole(a){
 function browserSetCollectionAssignments(items){
   const assignments=new Map();if(!isAllPostsMode()||!state.groupBinarySets||!state.binarySetGroups.size)return assignments;const keys=new Set(items.map(articleKey));
   for(const group of state.binarySetGroups.values()){
-    if(!group.members.length||!group.members.every(x=>isSelectableMedia(x.a)&&keys.has(articleKey(x.a))))continue;
+    if(!group.health.queueReady||!group.members.every(x=>isSelectableMedia(x.a)&&keys.has(articleKey(x.a))))continue;
     const collectionId=browserSetCollectionId(),required=group.members.filter(x=>browserSetCollectionRole(x.a)!=='auxiliary').length;
     const meta={id:collectionId,name:group.displayTitle||group.base,expected:group.members.length,required};for(const x of group.members)assignments.set(articleKey(x.a),meta);
   }
@@ -3063,13 +5476,34 @@ function animateMainView(view){const map={browse:els.browseView,downloads:els.do
 function animateDynamicSurface(el){requestAnimationFrame(()=>replayUiAnimation(el,'content-enter',360))}
 function formatSpeed(n){return n>0?`${formatBytes(n)}/s`:'—'}
 function formatEta(seconds){seconds=Number(seconds||0);if(!Number.isFinite(seconds)||seconds<=0)return '—';if(seconds<60)return `${Math.ceil(seconds)}s`;if(seconds<3600)return `${Math.ceil(seconds/60)}m`;const h=Math.floor(seconds/3600),m=Math.ceil((seconds%3600)/60);return `${h}h ${m}m`}
+const compactGroupsLayout=matchMedia('(max-width:760px)');
+function setCompactGroupsOpen(open,{focus=true}={}){
+  const useDrawer=compactGroupsLayout.matches&&open;
+  $('browseView').toggleAttribute('data-groups-open',useDrawer);
+  $('openGroupsPane').setAttribute('aria-expanded',String(useDrawer));
+  if(focus)(useDrawer?$('groupSearch'):$('openGroupsPane')).focus({preventScroll:true});
+}
+function automationNavTab(){return ['indexers','profiles'].includes(state.automationTab)?'setup':state.automationTab}
+function updateAutomationNav(){document.querySelectorAll('.sidebar [data-auto-tab]').forEach(b=>b.classList.toggle('active',(state.activeView==='automation'&&b.dataset.autoTab===automationNavTab())||(state.activeView==='diagnostics'&&b.dataset.autoTab==='health')));document.querySelectorAll('.sidebar .nav-item').forEach(b=>{if(b.classList.contains('active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})}
+function openHealth(tab=state.healthTab||'automation'){state.healthTab=tab;if(tab==='diagnostics')setMainView('diagnostics');else void activateAutomationTab('health')}
 function setMainView(view){
-  if(state.activeView==='browse'&&view!=='browse'){state.browseScrollTop=els.articlesList.scrollTop;state.lastRelatedCoverSnapshot=relatedCoverSchedulerSummaryText();rotateBrowsePreviewSession()}
+  const viewChanged=state.activeView!==view;
+  if(view!=='browse'&&$('browseView').hasAttribute('data-groups-open'))setCompactGroupsOpen(false,{focus:false});
+  if(state.activeView==='browse'&&view!=='browse'){
+    state.browseScrollTop=els.articlesList.scrollTop;state.lastRelatedCoverSnapshot=relatedCoverSchedulerSummaryText();
+    browseResumePage=browseForegroundLoading?browseRequestedPage:0;stopBrowse();
+  }
   state.activeView=view;els.browseView.classList.toggle('hidden',view!=='browse');els.downloadsView.classList.toggle('hidden',view!=='downloads');els.diagnosticsView.classList.toggle('hidden',view!=='diagnostics');els.automationView?.classList.toggle('hidden',view!=='automation');els.discoverView?.classList.toggle('hidden',view!=='discover');
-  $('navBrowse').classList.toggle('active',view==='browse');$('navDownloads').classList.toggle('active',view==='downloads');$('navDiagnostics').classList.toggle('active',view==='diagnostics');$('navDiscover')?.classList.toggle('active',view==='discover');document.querySelectorAll('.sidebar [data-auto-tab]').forEach(b=>b.classList.toggle('active',view==='automation'&&b.dataset.autoTab===state.automationTab));
-  document.querySelectorAll('.sidebar .nav-item').forEach(b=>{if(b.classList.contains('active'))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  $('navBrowse').classList.toggle('active',view==='browse');$('navDownloads').classList.toggle('active',view==='downloads');$('navDiscover')?.classList.toggle('active',view==='discover');updateAutomationNav();
+  if(viewChanged&&view==='automation'&&els.automationView)els.automationView.scrollTop=0;
   animateMainView(view);
-  if(view==='downloads'){loadDownloads({livePatch:true});scheduleNextDownloadPoll(0)}else if(view==='diagnostics')loadDiagnostics();else if(view==='automation'){loadAutomation({quiet:true});renderAutomation()}else if(view==='discover'){initDiscoverControls();loadDiscover()}else if(view==='browse')requestAnimationFrame(()=>{els.articlesList.scrollTop=state.browseScrollTop||0;wireContinuousObserver();scheduleThumbnailDemandScan();scheduleRelatedSetCoverActivation();schedulePredictiveHeaderPrefetch()});
+  if(view==='downloads'){loadDownloads({livePatch:true});scheduleNextDownloadPoll(0)}else if(view==='diagnostics')loadDiagnostics();else if(view==='automation'){loadAutomation({quiet:true});renderAutomation()}else if(view==='discover'){initDiscoverControls();loadDiscover()}else if(view==='browse')requestAnimationFrame(()=>{
+    if(state.activeView!=='browse')return;
+    if(browseResumePage){const page=browseResumePage;browseResumePage=0;loadArticles({page});return}
+    els.articlesList.scrollTop=state.browseScrollTop||0;
+    if(state.selectedGroup&&!activeBrowseSession){resetAutomaticBrowse();rotateBrowsePreviewSession();}
+    wireCatalogueControls();scheduleThumbnailDemandScan();scheduleRelatedSetCoverActivation();
+  });
 }
 function formatUptime(seconds){seconds=Math.max(0,Number(seconds||0));const d=Math.floor(seconds/86400),h=Math.floor((seconds%86400)/3600),m=Math.floor((seconds%3600)/60);return d?`${d}d ${h}h`:h?`${h}h ${m}m`:`${m}m`}
 function healthClass(status){return status==='connected'?'good':status==='error'?'bad':'standby'}
@@ -3081,6 +5515,7 @@ async function loadDiagnostics({userInitiated=false}={}){
     const ping=await api('/api/diagnostics/ping',null,{timeoutMs:1200});
     if(!ping?.ok)throw new Error('Backend heartbeat did not respond.');
     if(state.activeView==='diagnostics'&&$('diagUptime'))$('diagUptime').textContent=`${formatUptime(ping.uptime_seconds||0)} • heartbeat live; refreshing full diagnostics`;
+    void loadDownloads({render:false,quiet:true}).then(d=>{if(d&&state.activeView==='diagnostics')renderDownloadMetrics(d)});
     state.diagnosticsSnapshot=await api('/api/diagnostics',null,{timeoutMs:4500,timeoutMessage:'Full Diagnostics is delayed by application load. Lightweight backend heartbeat is responding.'});
     renderDiagnostics();
   }catch(e){
@@ -3090,7 +5525,24 @@ async function loadDiagnostics({userInitiated=false}={}){
     done();
   }
 }
+function diagnosticProblems(d){
+  const problems=[],providers=d.providers||[],cloud=d.metadata_cloud||{},disk=d.storage?.disk||{},fault=d.downloads?.telemetry?.engine_fault;
+  if(d.providers&&!providers.length)problems.push('No Usenet provider is set up.');
+  for(const p of providers)if(p.status==='error')problems.push(`${p.name}: ${p.last_error||'could not connect'}`);
+  if(fault)problems.push(`Download engine: ${fault}`);
+  if(Number(disk.free||0)>0&&Number(disk.free)<2*1024**3)problems.push(`Only ${formatBytes(disk.free)} is free on the download drive.`);
+  if(['offline','error','degraded','unavailable'].includes(String(cloud.status||'')))problems.push(`Movie and TV details service is ${cloud.status}.`);
+  if(cloud.compatible===false)problems.push('NewzDeck needs an update to reach the movie and TV details service.');
+  return problems;
+}
+function renderDiagnosticVerdict(d){
+  const box=$('diagVerdict');if(!box)return;
+  if(!state.diagnosticsSnapshot){box.className='diag-verdict';box.textContent='Checking…';return}
+  const problems=diagnosticProblems(d);box.className=`diag-verdict ${problems.length?'bad':'good'}`;
+  box.innerHTML=problems.length?`<strong>${problems.length} problem${problems.length===1?'':'s'} to fix</strong><ul>${problems.map(x=>`<li>${escapeHtml(x)}</li>`).join('')}</ul>`:'<strong>Everything is working</strong>';
+}
 function renderDiagnostics(){
+  renderDiagnosticVerdict(state.diagnosticsSnapshot||{});
   const d=state.diagnosticsSnapshot||{},conn=d.connections||{},storage=d.storage||{},disk=storage.disk||{},cache=storage.thumbnail_cache||{};
   $('diagMemory').textContent=formatBytes(d.memory_bytes||0);$('diagDiskFree').textContent=formatBytes(disk.free||0);$('diagDiskPath').textContent=disk.path||'Download folder';
   const pipelineDepth=Math.max(1,...(Array.isArray(conn.pools)?conn.pools.map(x=>Number(x.pipeline_enabled===false?1:x.pipeline_depth||1)): [1]));$('diagConnections').textContent=Number(conn.active||0).toLocaleString();const connTarget=Number(conn.effective_capacity||conn.capacity||0);$('diagConnectionsDetail').textContent=`${Number(conn.open||0)} warm • ${connTarget} active target / ${Number(conn.capacity||0)} download slots${Number(conn.configured||0)?` • ${Number(conn.configured||0)} configured`:''} • pipeline ×${pipelineDepth}`;
@@ -3098,12 +5550,12 @@ function renderDiagnostics(){
   $('diagThumbCache').textContent=formatBytes(cache.bytes||0);$('diagThumbFiles').textContent=`${Number(cache.files||0).toLocaleString()} cached thumbnails`; $('diagUptime').textContent=formatUptime(d.uptime_seconds||0);
   const cloud=d.metadata_cloud||{},cloudStatus=String(cloud.status||'unknown').toUpperCase();if($('diagCloudStatus')){$('diagCloudStatus').textContent=cloudStatus;$('diagCloudStatus').className=`cloud-health ${cloud.status||'unknown'}`;const cloudBits=[];if(cloud.server_version)cloudBits.push(`Server v${cloud.server_version}`);if(cloud.tmdb_status&&cloud.tmdb_status!=='unknown')cloudBits.push(`TMDB ${String(cloud.tmdb_status).toUpperCase()}`);else if(cloud.tmdb_status_detail)cloudBits.push(String(cloud.tmdb_status_detail));if(cloud.circuit_open)cloudBits.push(`retry in ~${Number(cloud.circuit_retry_seconds||0)}s`);if(cloud.cached_fallbacks)cloudBits.push(`${Number(cloud.cached_fallbacks)} cached fallback${Number(cloud.cached_fallbacks)===1?'':'s'}`);$('diagCloudDetail').textContent=cloudBits.join(' • ')||(cloud.url||'api.newzdeck.com');$('diagCloudAuth').textContent=cloud.authenticated?'REGISTERED':'NOT REGISTERED';$('diagCloudAuth').className=`cloud-health ${cloud.authenticated?'online':'unknown'}`;$('diagCloudAuthDetail').textContent=cloud.compatible===false?`Client update required • minimum v${cloud.min_client_version||'?'}`:(cloud.authenticated?'Per-installation credential active':'Will register automatically when required');}
   const providers=d.providers||[];const good=providers.filter(p=>p.status==='connected').length,bad=providers.filter(p=>p.status==='error').length,activelyTransferring=providers.filter(p=>p.runtime_active).length;$('diagProviderSummary').textContent=providers.length?`${activelyTransferring} transferring • ${good-activelyTransferring} connected idle • ${bad} with errors • ${providers.length-good-bad} standby`:'No providers configured';
-  $('providerHealthRows').innerHTML=providers.length?providers.map(p=>{const pool=p.pool||{},rate=p.success_rate==null?'—':`${Number(p.success_rate).toFixed(1)}%`,lat=p.last_latency_ms?`${Number(p.last_latency_ms).toFixed(0)} ms`:'—',statusLabel=p.runtime_active?'ACTIVE':String(p.status||'standby').toUpperCase();return `<div class="provider-health-row"><span><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.host)}:${Number(p.port)}</small><em class="provider-role-note">${escapeHtml((p.role||'primary')+' provider')}${p.runtime_source==='sabnzbd'?' • SAB runtime':''}</em></span><span><b class="health-pill ${healthClass(p.status)}">${escapeHtml(statusLabel)}</b></span><span>${lat}</span><span>${rate}</span><span>${Number(pool.active||0)}/${Number(pool.capacity||0)}<small>${Number(pool.open||0)} warm</small></span><span>${formatBytes(p.bytes||0)}</span><span>${Number(pool.retries||0).toLocaleString()}</span><span class="health-error" title="${escapeHtml(p.last_error||'')}">${escapeHtml(p.last_error||'—')}</span></div>`}).join(''):'<div class="diag-empty">Add an NNTP provider to see health information.</div>';
+  $('providerHealthRows').innerHTML=providers.length?providers.map(p=>{const pool=p.pool||{},rate=p.success_rate==null?'—':`${Number(p.success_rate).toFixed(1)}%`,lat=p.last_latency_ms?`${Number(p.last_latency_ms).toFixed(0)} ms`:'—',statusLabel=p.runtime_active?'ACTIVE':String(p.status||'standby').toUpperCase();return `<div class="provider-health-row"><span><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.host)}:${Number(p.port)}</small><em class="provider-role-note">${escapeHtml((p.role||'primary')+' provider')}${p.runtime_source==='sabnzbd'?' • SAB runtime':''}</em></span><span><b class="health-pill ${healthClass(p.status)}">${escapeHtml(statusLabel)}</b></span><span>${lat}</span><span>${rate}</span><span>${Number(pool.active||0)}/${Number(pool.capacity||0)}<small>${Number(pool.open||0)} warm</small></span><span>${formatBytes(p.bytes||0)}</span><span>${Number(pool.retries||0).toLocaleString()}</span><span class="${p.last_error?'health-error':'health-clear'}" title="${escapeHtml(p.last_error||'')}">${escapeHtml(p.last_error||'None')}</span></div>`}).join(''):'<div class="diag-empty">Add an NNTP provider to see health information.</div>';
   const dl=d.downloads||{},counts=dl.counts||{},searches=d.searches||[],tel=dl.telemetry||{},stats=dl.statistics||{},thumbDecode=d.thumbnail_decode||{},thumbTransfer=d.thumbnail_transfer||{},thumbHelper=thumbDecode.helper||{},thumbCatalog=d.thumbnail_catalog||{},thumbToken=thumbCatalog.token_cache||{};$('diagEngineActivity').innerHTML=`<div><span>Download engine</span><strong>${Number(counts.downloading||0)} downloading • ${Number(counts.queued||0)} queued</strong></div><div><span>Transfer speed</span><strong>${formatSpeed(dl.speed_bps||0)}</strong></div><div><span>Statistics ledger</span><strong>${stats.statistics_source?`${formatBytes(stats.total_downloaded_bytes||0)} total • ${Number(stats.average_coverage_percent||0).toFixed(0)}% timed coverage • ${Number(stats.history_accounted_jobs||0).toLocaleString()} completions accounted`:'Legacy/session statistics'}</strong></div><div><span>Pipeline rates</span><strong>Net ${formatSpeed(tel.network_rate_bps||0)} • Decode ${Number(tel.decode_rate_bps||0)?formatSpeed(tel.decode_rate_bps):'—'} • Disk ${Number(tel.disk_rate_bps||0)?formatSpeed(tel.disk_rate_bps):'—'}</strong></div><div><span>Active-card continuity</span><strong>${Number(tel.active_card_continuity_bridges||0).toLocaleString()} SAB handoff bridge${Number(tel.active_card_continuity_bridges||0)===1?'':'s'}</strong></div><div><span>Snapshot consistency</span><strong>${Number(tel.snapshot_consistency_mismatches||0).toLocaleString()} correction${Number(tel.snapshot_consistency_mismatches||0)===1?'':'s'} • raw remaining ${formatBytes(tel.engine_remaining_bytes_raw||0)} / visible ${formatBytes(tel.visible_remaining_bytes||0)}</strong></div><div><span>Downloads snapshot latency</span><strong>p50 ${Number(tel.snapshot_p50_ms||0).toFixed(0)} ms • p95 ${Number(tel.snapshot_p95_ms||0).toFixed(0)} ms • p99 ${Number(tel.snapshot_p99_ms||0).toFixed(0)} ms • ${Number(tel.snapshot_sample_count||0)} samples</strong></div><div><span>Downloads API view</span><strong>${escapeHtml(String(tel.downloads_api_scope||'all'))} • prepare ${Number(tel.downloads_api_prepare_ms||0).toFixed(0)} ms • provider cache ${Number((dl.connections||{}).provider_health_cache_age_seconds||0).toFixed(1)}s old</strong></div><div><span>SAB Queue/History transport</span><strong>${Number(tel.sab_read_resets||0).toLocaleString()} reset${Number(tel.sab_read_resets||0)===1?'':'s'} absorbed • ${Number(tel.sab_read_stale_uses||0).toLocaleString()} short cached read${Number(tel.sab_read_stale_uses||0)===1?'':'s'} • ${Number(tel.sab_stale_snapshot_suppressed||0).toLocaleString()} stale snapshot${Number(tel.sab_stale_snapshot_suppressed||0)===1?'':'s'} suppressed</strong></div><div><span>SAB control-plane recovery</span><strong>${Number(tel.engine_transient_probe_misses||0).toLocaleString()} transient probe miss${Number(tel.engine_transient_probe_misses||0)===1?'':'es'} • ${Number(tel.engine_recovery_deferred||0).toLocaleString()} disruptive recoveries deferred • ${Number(tel.engine_launch_recoveries||0).toLocaleString()} real launch recoveries</strong></div><div><span>Authoritative SAB identity</span><strong>${Number(tel.identity_cross_adoptions_blocked||0).toLocaleString()} cross-generation adoption${Number(tel.identity_cross_adoptions_blocked||0)===1?'':'s'} blocked • ${Number(tel.identity_authoritative_key_repairs||0).toLocaleString()} current-key repair${Number(tel.identity_authoritative_key_repairs||0)===1?'':'s'}</strong></div><div><span>Historical SAB quarantine</span><strong>${Number(tel.stale_engine_ports_seen||0).toLocaleString()} stale engine observation${Number(tel.stale_engine_ports_seen||0)===1?'':'s'} • ${Number(tel.stale_engine_live_slots_paused||0).toLocaleString()} hidden slot${Number(tel.stale_engine_live_slots_paused||0)===1?'':'s'} paused • ${Number(tel.stale_engines_shutdown||0).toLocaleString()} empty engine${Number(tel.stale_engines_shutdown||0)===1?'':'s'} shut down</strong></div><div><span>Stale duplicate queue cleanup</span><strong>${Number(tel.stale_duplicate_queue_cleanups||0).toLocaleString()} proven duplicate${Number(tel.stale_duplicate_queue_cleanups||0)===1?'':'s'} removed</strong></div><div><span>Completion monitor</span><strong>${Number(tel.completion_control_failures||0).toLocaleString()} control failure${Number(tel.completion_control_failures||0)===1?'':'s'} • ${Number(tel.completion_backoff_seconds||0).toFixed(0)}s backoff</strong></div><div><span>Engine fault</span><strong>${tel.engine_fault?escapeHtml(String(tel.engine_fault)):'None'}</strong></div><div><span>SAB config stability</span><strong>${Number(tel.config_sync_attempts||0).toLocaleString()} sync${Number(tel.config_sync_attempts||0)===1?'':'s'} • ${Number(tel.config_sync_failures||0).toLocaleString()} incomplete • ${Number(tel.config_retry_storms_suppressed||0).toLocaleString()} retry storm${Number(tel.config_retry_storms_suppressed||0)===1?'':'s'} suppressed</strong></div><div><span>One-package state corrections</span><strong>${Number(tel.multiple_active_slot_corrections||0).toLocaleString()} multi-Active correction${Number(tel.multiple_active_slot_corrections||0)===1?'':'s'} • ${Number(tel.progress_regression_corrections||0).toLocaleString()} progress regression${Number(tel.progress_regression_corrections||0)===1?'':'s'} corrected</strong></div><div><span>Engine pause recovery</span><strong>${tel.engine_pause_mismatch?'RECOVERING':tel.engine_idle_paused?'Idle (SAB paused, no work)':`${Number(tel.engine_pause_reassert_count||0).toLocaleString()} resume reassertion${Number(tel.engine_pause_reassert_count||0)===1?'':'s'}`}</strong></div><div><span>Import ownership recovery</span><strong>${Number(tel.import_dead_owner_reclaims||0).toLocaleString()} dead-runtime reclaim${Number(tel.import_dead_owner_reclaims||0)===1?'':'s'}</strong></div><div><span>Hidden-transfer cleanup</span><strong>${Number(tel.removed_orphan_cleanup_count||0).toLocaleString()} verified cleanup${Number(tel.removed_orphan_cleanup_count||0)===1?'':'s'}</strong></div><div><span>Thumbnail BODY</span><strong>${Number(thumbTransfer.runs||0)?`avg ${Math.round(Number(thumbTransfer.average_ms||0))} ms • ${Number(thumbTransfer.parallel_runs||0)} parallel • max ${Number(thumbTransfer.max_lanes||1)} lanes`:'No samples yet'}</strong></div><div><span>Thumbnail decode</span><strong>${Number(thumbDecode.runs||0)?`avg ${Math.round(Number(thumbDecode.average_decode_ms||0))} ms • wait ${Math.round(Number(thumbDecode.average_wait_ms||0))} ms • WIC ${Number(thumbDecode.wic_runs||0)} / fallback ${Number(thumbDecode.fallback_runs||0)}`:`${Number(thumbDecode.workers||0)} workers • no samples yet`}</strong></div><div><span>Native thumbnail workers</span><strong>${Number(thumbHelper.jobs||0)?`${Number(thumbHelper.jobs||0)} jobs • ${Number(thumbHelper.process_launches_avoided||0)} launches avoided • ${Number(thumbHelper.reuse_rate_percent||0)}% reuse • ${Number(thumbHelper.blank_rejections||0)} native blank rejects`:`${Number(thumbHelper.workers||0)} persistent workers ready`}</strong></div><div><span>Thumbnail RAM index</span><strong>${Number(thumbCatalog.entries||0).toLocaleString()} entries • ${Number(thumbCatalog.hits||0).toLocaleString()} hits • ${Number(thumbCatalog.filesystem_fallbacks||0).toLocaleString()} FS fallbacks • token ${Number(thumbToken.hits||0).toLocaleString()} hits</strong></div><div><span>Next-page warming</span><strong>${Number(state.speculativeThumbStats.completed||0)} warmed • ${Number(state.speculativeThumbStats.cancelled||0)} yielded</strong></div><div><span>Thumbnail DOM registry</span><strong>${Number(state.thumbHolderRegistry.size||0).toLocaleString()} live • ${Number(state.thumbHolderRegistryStats.hits||0).toLocaleString()} direct hits • ${Number(state.thumbHolderRegistryStats.fallbacks||0).toLocaleString()} fallbacks</strong></div><div><span>Recovery health</span><strong>${Number(tel.soft_misses||0)} soft misses • ${Number(tel.native_parts||0).toLocaleString()} native blocks</strong></div><div><span>Header searches</span><strong>${searches.length} entire-group search${searches.length===1?'':'es'} active</strong></div><div><span>Browser timings</span><strong>${escapeHtml(perfSummaryText())}</strong></div><div><span>Related Media cover scheduler</span><strong>${escapeHtml(relatedCoverSchedulerSummaryText())}</strong></div><div><span>Preview cache</span><strong>${formatBytes(storage.preview_cache_bytes||0)}</strong></div><div><span>Download scratch</span><strong>${formatBytes(storage.download_temp_bytes||0)}</strong></div><div><span>Persistent data</span><strong>${formatBytes(storage.data_bytes||0)}</strong></div><div><span>NZB automation</span><strong>${d.automation?.watch_enabled?`Watch on • ${Number(d.automation.watch_imported||0)} imported${Number(d.automation.watch_failed||0)?` • ${Number(d.automation.watch_failed)} failed`:''}`:'Watch folder off'}${d.automation?.bandwidth?.active?` • cap ${Number(d.automation.bandwidth.limit_mb_s||0)} MB/s`:''}</strong></div>`;
   const events=d.events||[];$('diagEvents').innerHTML=events.length?events.slice(0,30).map(e=>`<div class="diag-event ${escapeHtml(e.level||'info')}"><span>${new Date(Number(e.ts||0)*1000).toLocaleTimeString()}</span><div><strong>${escapeHtml((e.area||'app').toUpperCase())}</strong><p>${escapeHtml(e.message||'')}</p></div></div>`).join(''):'<div class="diag-empty">No recent reliability events. That is a good sign.</div>';
 }
 async function probeProviders(){const b=$('probeProvidersBtn'),old=b.textContent;b.disabled=true;b.textContent='Testing…';try{const r=await api('/api/diagnostics/probe',{});state.diagnosticsSnapshot=r.diagnostics;renderDiagnostics();const failed=(r.results||[]).filter(x=>!x.ok).length;toast(failed?`${failed} provider test${failed===1?'':'s'} failed.`:'Provider health tests passed.',failed?'error':'success')}catch(e){toast(e.message,'error')}finally{b.disabled=false;b.textContent=old}}
-async function copyDiagnostics(){try{const d=await api('/api/diagnostics/report');const report=`${d.report}\nBrowser timings: ${perfSummaryText()}\nUI event-loop lag: last=${downloadUiLagLastMs}ms peak=${downloadUiLagPeakMs}ms episodes >=250ms=${downloadUiLagEpisodes}\nDownloads refresh: last full age=${downloadLastFullAppliedAt?Date.now()-downloadLastFullAppliedAt:'never'}ms last fresh pulse age=${downloadLastFreshPulseAt?Date.now()-downloadLastFreshPulseAt:'never'}ms pulse failures=${downloadPulseFailures} bulk submission active=${downloadBulkQueueActive}\nRelated Media covers: ${relatedCoverSchedulerSummaryText()}\nRelated Media before leaving Newsgroups: ${state.lastRelatedCoverSnapshot||'No browse-leave snapshot captured yet.'}`;if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(report);toast('Diagnostic report copied.','success')}else{window.prompt('Copy diagnostic report:',report)}}catch(e){toast(e.message,'error')}}
+async function copyDiagnostics(){try{const d=await api('/api/diagnostics/report');const report=`${d.report}\nBrowser timings: ${perfSummaryText()}\nUI event-loop lag: last=${downloadUiLagLastMs}ms peak=${downloadUiLagPeakMs}ms episodes >=250ms=${downloadUiLagEpisodes}\nDownloads refresh: last full age=${downloadLastFullAppliedAt?Date.now()-downloadLastFullAppliedAt:'never'}ms last fresh pulse age=${downloadLastFreshPulseAt?Date.now()-downloadLastFreshPulseAt:'never'}ms pulse failures=${downloadPulseFailures} bulk submission active=${downloadBulkQueueActive}\nRelated Media covers: ${relatedCoverSchedulerSummaryText()}\nRelated Media before leaving Newsgroups: ${state.lastRelatedCoverSnapshot||'No browse-leave snapshot captured yet.'}`;if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(report);toast('Diagnostic report copied.','success')}else await copyText(report)}catch(e){toast(e.message,'error')}}
 function downloadVisible(job){
   const term=String(state.downloadSearchTerm||'').trim().toLowerCase();if(term){const hay=[job.filename,job.collection_name,job.provider_name,job.origin_provider_name,job.group,job.status,job.post_status,job.category].join(' ').toLowerCase();if(!hay.includes(term))return false;}
   const f=state.downloadFilter,s=job.status,post=String(job.post_status||'');
@@ -3140,7 +5592,7 @@ function updateRemoveAllCompletedButton(downloads=state.downloadSnapshot||{}){
 async function removeAllCompletedDownloads(){
   if(state.removingAllCompleted||state.downloadFilter!=='completed')return;
   const count=completedHistoryCount();if(!count){updateRemoveAllCompletedButton();return}
-  if(!window.confirm(`Remove all ${count.toLocaleString()} completed download${count===1?'':'s'} from history?\n\nThis clears all Completed history pages, not just the visible page. Downloaded files and imported media will NOT be deleted. Active, queued, post-processing and failed downloads will be kept.`))return;
+  if(!await confirmAction({title:`Remove all ${count.toLocaleString()} completed download${count===1?'':'s'} from history?`,message:'This clears all Completed history pages, not just the visible page.\nDownloaded files and imported media will NOT be deleted. Active, queued, post-processing and failed downloads will be kept.',confirmLabel:'Clear history',cancelLabel:'Keep history',danger:true}))return;
   state.removingAllCompleted=true;updateRemoveAllCompletedButton();
   try{
     // A named action is crucial: general 'remove' may delete SAB staging files.
@@ -3159,9 +5611,7 @@ function updateRemoveAllFailedButton(jobs=state.downloadSnapshot?.jobs||[]){
 async function removeAllFailedDownloads(){
   const btn=$('removeAllFailedBtn'),ids=failedDownloadIds();if(!ids.length){updateRemoveAllFailedButton();return}
   const noun=ids.length===1?'failed download':'failed downloads';
-  if(!window.confirm(`Remove all ${ids.length.toLocaleString()} ${noun}?
-
-This removes their NewzDeck/SAB download entries and any remaining download staging files. Library files that were already imported are left alone.`))return;
+  if(!await confirmAction({title:`Remove all ${ids.length.toLocaleString()} ${noun}?`,message:'This removes their download entries and any leftover temporary files. Files already in your library are left alone.',confirmLabel:'Remove all',cancelLabel:'Keep them',danger:true}))return;
   const old=btn?.textContent||'Remove all failed';if(btn){btn.disabled=true;btn.textContent=`Removing ${ids.length.toLocaleString()}…`}
   try{
     state.downloadSnapshot=await api('/api/downloads/control',{action:'remove',id:'',value:null,ids});
@@ -3309,9 +5759,9 @@ function postPipelineHtml(pkg){
 }
 function packageHealthHtml(pkg){
   const h=pkg.health||{},state=String(h.state||'healthy'),repair=String(pkg.repair_outcome||h.repair_outcome||'');
-  if(repair==='repaired')return `<span class="package-health healthy">✓ PAR2 REPAIRED</span>`;
+  if(repair==='repaired')return `<span class="package-health healthy">PAR2 REPAIRED</span>`;
   if(repair==='unrecoverable')return `<span class="package-health incomplete">PAR2 UNRECOVERABLE</span>`;
-  if(state==='healthy')return `<span class="package-health healthy">✓ HEALTHY</span>`;
+  if(state==='healthy')return `<span class="package-health healthy">HEALTHY</span>`;
   const needed=Number(h.estimated_blocks_needed||0),available=Number(h.recovery_blocks_available||0);
   const detail=needed?`${needed} needed • ${available} available`:h.missing_articles?`${Number(h.missing_articles)} unavailable article blocks`:'';
   return `<span class="package-health ${escapeHtml(state)}">${escapeHtml(h.label||'Needs attention')}${detail?` • ${escapeHtml(detail)}`:''}</span>`;
@@ -3350,12 +5800,12 @@ function downloadPackage(pkg,allJobs){
   const canRetryImport=['needs_attention','failed'].includes(String(pkg.post_status||''))&&['automation_grab','manual_media_grab'].includes(String(pkg.automation_source||''))&&String(pkg.status||'')==='completed';
   return `<section class="download-package ${escapeHtml(String(pkg.status||''))}" data-package-id="${escapeHtml(String(pkg.id))}">
     <div class="download-package-head">
-      <button type="button" class="package-chevron" data-package-toggle="${escapeHtml(String(pkg.id))}" title="${expanded?'Collapse':'Expand'} package">${expanded?'⌄':'›'}</button>
+      <button type="button" class="package-chevron" data-package-toggle="${escapeHtml(String(pkg.id))}" title="${expanded?'Collapse':'Expand'} package"><i class="ui-icon ${expanded?'down':'right'}" aria-hidden="true"></i></button>
       <div class="package-title"><div class="package-title-line"><strong title="${escapeHtml(automationRelease||pkg.name||'Imported NZB')}">${escapeHtml(displayName)}</strong>${pkg.category?`<em class="package-category">${escapeHtml(pkg.category)}</em>`:''}<em class="download-priority ${escapeHtml(pkg.priority||'normal')}">${escapeHtml(String(pkg.priority||'normal').toUpperCase())}</em></div>${automationLine}<small>${Number(pkg.files||0)} required files${Number(pkg.optional_files||0)?` • ${Number(pkg.optional_files)} optional${Number(pkg.optional_skipped_files||0)?` (${Number(pkg.optional_skipped_files)} skipped)`:''}`:''} • ${formatBytes(expected)}${Number(pkg.recovery_files||0)?` • ${Number(pkg.recovery_files)} recovery file${Number(pkg.recovery_files)===1?'':'s'}`:''}${Number(pkg.average_speed_bps||0)&&['completed','failed'].includes(String(pkg.status||''))?` • avg ${formatSpeed(pkg.average_speed_bps)}`:''}${Number(pkg.duration_seconds||0)&&['completed','failed'].includes(String(pkg.status||''))?` • ${formatEta(pkg.duration_seconds)}`:''}</small>${packageHealthHtml(pkg)}</div>
       <div class="package-status"><span class="download-status-chip ${escapeHtml(String(pkg.status||''))}">${escapeHtml(packageStatusLabel(pkg))}</span><small>${escapeHtml(pkg.post_message||recoveryText)}</small></div>
       <div class="package-progress"><div class="download-progress-track ${packageProgressClass}"><div class="download-progress-fill" style="width:${packageProgressPct}%"></div></div><small><span>${packageProgressText}${String(pkg.direct_unpack_status||'')==='active'&&String(pkg.status||'')!=='completed'?` • ${postKnown?`Unpack ${postProgress}%`:'Unpacking'}`:''}</span><span>${String(pkg.status||'')==='completed'&&postActive?(postKnown?'Post-processing':'Working…'):`${speed}${eta?` • ETA ${eta}`:''}`}</span></small></div>
       <div class="package-connections"><b>${Number(pkg.connections_used||0)} conn.</b><span>${Number(pkg.completed_files||0)}/${Number(pkg.files||0)} files</span></div>
-      <div class="package-actions"><select class="package-priority-select" data-package-priority="${pkg.id}" title="Package priority"><option value="high" ${pkg.priority==='high'?'selected':''}>High</option><option value="normal" ${pkg.priority==='normal'?'selected':''}>Normal</option><option value="low" ${pkg.priority==='low'?'selected':''}>Low</option></select>${children.some(j=>j.status==='queued')?`<button data-package-action="move_top" data-package-id="${pkg.id}" title="Move package to top">↑ Top</button><button data-package-action="move_bottom" data-package-id="${pkg.id}" title="Move package to bottom">↓ Bottom</button>`:''}${canPause?`<button data-package-action="pause" data-package-id="${pkg.id}">Pause</button>`:''}${canResume?`<button data-package-action="resume" data-package-id="${pkg.id}">Resume</button>`:''}${canRetry?`<button data-package-action="retry" data-package-id="${pkg.id}">Retry failed</button>`:''}${canRetryImport?`<button class="recovery" data-package-retry-import="${pkg.id}">Retry import</button>`:''}${canRecovery?`<button class="recovery" data-package-action="fetch_recovery" data-package-id="${pkg.id}">Fetch recovery</button>`:''}${canCancel?`<button class="danger" data-package-action="cancel" data-package-id="${pkg.id}">Cancel</button>`:''}<button class="danger subtle" data-package-action="remove" data-package-id="${pkg.id}">Remove</button></div>
+      <div class="package-actions"><select class="package-priority-select" data-package-priority="${pkg.id}" title="Package priority"><option value="high" ${pkg.priority==='high'?'selected':''}>High</option><option value="normal" ${pkg.priority==='normal'?'selected':''}>Normal</option><option value="low" ${pkg.priority==='low'?'selected':''}>Low</option></select>${children.some(j=>j.status==='queued')?`<button class="icon-only" data-package-action="move_top" data-package-id="${pkg.id}" title="Move package to top" data-icon="to-top">Top</button><button class="icon-only" data-package-action="move_bottom" data-package-id="${pkg.id}" title="Move package to bottom" data-icon="to-bottom">Bottom</button>`:''}${canPause?`<button class="icon-only" data-package-action="pause" data-package-id="${pkg.id}" title="Pause package" data-icon="pause">Pause</button>`:''}${canResume?`<button class="icon-only" data-package-action="resume" data-package-id="${pkg.id}" title="Resume package" data-icon="play">Resume</button>`:''}${canRetry?`<button class="icon-only" data-package-action="retry" data-package-id="${pkg.id}" title="Retry failed files" data-icon="refresh">Retry failed</button>`:''}${canRetryImport?`<button class="recovery" data-package-retry-import="${pkg.id}">Retry import</button>`:''}${canRecovery?`<button class="recovery" data-package-action="fetch_recovery" data-package-id="${pkg.id}">Fetch recovery</button>`:''}${canCancel?`<button class="danger icon-only" data-package-action="cancel" data-package-id="${pkg.id}" title="Cancel package" data-icon="cancel">Cancel</button>`:''}<button class="danger subtle icon-only" data-package-action="remove" data-package-id="${pkg.id}" title="Remove package" data-icon="trash">Remove</button></div>
       <div class="package-pipeline-wrap">${postPipelineHtml(pkg)}</div>
     </div>${body}</section>`;
 }
@@ -3409,6 +5859,15 @@ function patchDownloadsLive(allJobs,collections){
   for(const row of els.downloadsList.querySelectorAll(':scope > .download-row[data-id]')){const job=jobById.get(String(row.dataset.id));if(!job)return false;patchDownloadRowLive(row,job)}
   return true;
 }
+function renderDownloadMetrics(d=state.downloadSnapshot||{}){
+  const jobs=d.jobs||[],missingBlocks=jobs.reduce((n,j)=>n+Number(j.failed_parts||0),0),retryCount=jobs.reduce((n,j)=>n+Number(j.retry_count||0),0),recoveredCount=jobs.reduce((n,j)=>n+Number(j.recovered_parts||0),0);
+  if($('dlMissingBlocks'))$('dlMissingBlocks').textContent=missingBlocks.toLocaleString();if($('dlRetryStats'))$('dlRetryStats').textContent=`${retryCount.toLocaleString()} provider retries • ${recoveredCount.toLocaleString()} recovered`;
+  const conn=d.connections||{},yenc=conn.yenc||{},telemetry=d.telemetry||{},engine=d.engine||{},pipelineDepth=Math.max(1,...(Array.isArray(conn.pools)?conn.pools.map(x=>Number(x.pipeline_enabled===false?1:x.pipeline_depth||1)):[1]));
+  const slotUtil=Number(telemetry.slot_utilization_pct||0),rarActive=Number(telemetry.rar_lanes_active||0),rarTarget=Number(telemetry.rar_lanes_target||0),inflight=Number(telemetry.inflight_articles||0),sabEngine=String(engine.name||'').toLowerCase()==='sabnzbd';
+  const connTarget=Number(conn.effective_capacity||conn.capacity||0),sabActive=Number(conn.active||0),sabLive=Number(conn.live_active ?? conn.active ?? 0),sabCapacity=Number(conn.capacity||conn.configured||0);$('dlConnections').textContent=sabEngine?(sabCapacity?sabCapacity.toLocaleString():'—'):Number(conn.active||0).toLocaleString();$('dlConnectionsDetail').textContent=sabEngine?(engine.ready===false?`SAB engine reconnecting • ${sabCapacity.toLocaleString()} allocated`:conn.provider_stalled?`${sabCapacity.toLocaleString()} allocated • checking a sustained provider stall`:conn.provider_transient_idle?`${sabCapacity.toLocaleString()} allocated • SAB reconnect window`:`SAB-managed pool • up to ${sabCapacity.toLocaleString()} parallel connections${sabLive>0?` • ${sabLive.toLocaleString()} live now`:''}`):`${Number(conn.open||0)} warm • ${connTarget} active target / ${Number(conn.capacity||0)} download slots${Number(conn.configured||0)?` • ${Number(conn.configured||0)} configured`:''} • pipeline ×${pipelineDepth}${yenc.available?` • native yEnc x${Number(yenc.workers||0)}`:' • Python yEnc fallback'}${slotUtil?` • ${slotUtil.toFixed(0)}% target busy`:''}`;
+  if($('dlNetworkRate'))$('dlNetworkRate').textContent=formatSpeed(telemetry.network_rate_bps||d.total_speed_bps||0);if($('dlDecodeRate'))$('dlDecodeRate').textContent=sabEngine?'Engine-managed':(Number(telemetry.decode_rate_bps||0)?formatSpeed(telemetry.decode_rate_bps):'—');if($('dlDiskRate'))$('dlDiskRate').textContent=sabEngine?'Engine-managed':(Number(telemetry.disk_rate_bps||0)?formatSpeed(telemetry.disk_rate_bps):'—');if($('dlSoftMisses'))$('dlSoftMisses').textContent=Number(telemetry.soft_misses||0).toLocaleString();if($('dlNativeParts'))$('dlNativeParts').textContent=sabEngine?'—':Number(telemetry.native_parts||0).toLocaleString();const bw=telemetry.bandwidth||{};if($('dlBandwidthState'))$('dlBandwidthState').textContent=bw.active?`${Number(bw.limit_mb_s||0).toFixed(Number(bw.limit_mb_s||0)%1?1:0)} MB/s`:(bw.enabled?'Unlimited now':'Unlimited');
+  if($('dlEngineState'))$('dlEngineState').textContent=telemetry.engine_label||`NNTP → async yEnc → resumable partial • ${inflight.toLocaleString()} articles in flight${rarTarget>1?` • RAR read-ahead ${rarActive}/${rarTarget}`:''}`;
+}
 function renderDownloads({livePatch=false}={}){
   const d=state.downloadSnapshot||{}, c=d.counts||{}, jobs=visibleDownloadJobs();
   const retryWaiting=Number(c.retry_wait||0), activeNow=(c.downloading||0)+(c.cancelling||0)+retryWaiting, queueActivity=activeNow+(c.queued||0);
@@ -3417,8 +5876,8 @@ function renderDownloads({livePatch=false}={}){
   const missingBlocks=allJobs.reduce((n,j)=>n+Number(j.failed_parts||0),0);
   const retryCount=allJobs.reduce((n,j)=>n+Number(j.retry_count||0),0);
   const recoveredCount=allJobs.reduce((n,j)=>n+Number(j.recovered_parts||0),0);
-  $('dlActiveCount').textContent=activeNow;$('dlCompletedCount').textContent=c.completed||0;$('dlFailedCount').textContent=(c.failed||0)+(c.cancelled||0);$('dlFolder').textContent=d.folder||'Downloads\\NewzDeck';
-  $('dlSpeed').textContent=formatSpeed(d.total_speed_bps||0);if($('dlAverageSpeed'))$('dlAverageSpeed').textContent=`avg ${formatSpeed(d.average_speed_bps||0)}`;if($('dlRemaining'))$('dlRemaining').textContent=formatBytes(d.remaining_bytes||0);if($('dlQueueEta'))$('dlQueueEta').textContent=d.queue_eta_seconds?`ETA ${formatEta(d.queue_eta_seconds)}`:'ETA —';
+  $('dlQueueCount').textContent=queueActivity;$('dlActiveCount').textContent=activeNow;$('dlCompletedCount').textContent=c.completed||0;$('dlFailedCount').textContent=(c.failed||0)+(c.cancelled||0);$('dlFolder').textContent=d.folder||'Downloads\\NewzDeck';
+  $('dlSpeed').textContent=formatSpeed(d.total_speed_bps||0);if($('dlAverageSpeed'))$('dlAverageSpeed').textContent=`avg ${formatSpeed(d.average_speed_bps||0)}`;if($('dlRemaining'))$('dlRemaining').textContent=formatBytes(d.remaining_bytes||0);if($('dlQueueEta'))$('dlQueueEta').textContent=d.queue_eta_seconds?formatEta(d.queue_eta_seconds):'—';
   const lifetime=d.statistics||{};
   if($('dlLifetimeDownloaded'))$('dlLifetimeDownloaded').textContent=formatBytes(Number(lifetime.total_downloaded_bytes||0));
   if($('dlLifetimeFiles'))$('dlLifetimeFiles').textContent=Number(lifetime.completed_files||0).toLocaleString();
@@ -3434,14 +5893,11 @@ function renderDownloads({livePatch=false}={}){
   if($('dlLifetimeRecovered'))$('dlLifetimeRecovered').textContent=Number(lifetime.recovered_blocks||0).toLocaleString();
   if($('dlStatsSince')){const since=Number(lifetime.tracking_since_ts||0);$('dlStatsSince').textContent=since?`Tracking since ${new Date(since*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})}`:'Lifetime statistics';}
 
-  if($('dlMissingBlocks'))$('dlMissingBlocks').textContent=missingBlocks.toLocaleString();if($('dlRetryStats'))$('dlRetryStats').textContent=`${retryCount.toLocaleString()} provider retries • ${recoveredCount.toLocaleString()} recovered`;
+  renderDownloadMetrics(d);
   const conn=d.connections||{},yenc=conn.yenc||{},telemetry=d.telemetry||{},engine=d.engine||{},pipelineDepth=Math.max(1,...(Array.isArray(conn.pools)?conn.pools.map(x=>Number(x.pipeline_enabled===false?1:x.pipeline_depth||1)):[1]));
   const slotUtil=Number(telemetry.slot_utilization_pct||0),rarActive=Number(telemetry.rar_lanes_active||0),rarTarget=Number(telemetry.rar_lanes_target||0),inflight=Number(telemetry.inflight_articles||0),sabEngine=String(engine.name||'').toLowerCase()==='sabnzbd';
-  const connTarget=Number(conn.effective_capacity||conn.capacity||0),sabActive=Number(conn.active||0),sabLive=Number(conn.live_active ?? conn.active ?? 0),sabCapacity=Number(conn.capacity||conn.configured||0);$('dlConnections').textContent=sabEngine?(sabCapacity?sabCapacity.toLocaleString():'—'):Number(conn.active||0).toLocaleString();$('dlConnectionsDetail').textContent=sabEngine?(engine.ready===false?`SAB engine reconnecting • ${sabCapacity.toLocaleString()} allocated`:conn.provider_stalled?`${sabCapacity.toLocaleString()} allocated • checking a sustained provider stall`:conn.provider_transient_idle?`${sabCapacity.toLocaleString()} allocated • SAB reconnect window`:`SAB-managed pool • up to ${sabCapacity.toLocaleString()} parallel connections${sabLive>0?` • ${sabLive.toLocaleString()} live now`:''}`):`${Number(conn.open||0)} warm • ${connTarget} active target / ${Number(conn.capacity||0)} download slots${Number(conn.configured||0)?` • ${Number(conn.configured||0)} configured`:''} • pipeline ×${pipelineDepth}${yenc.available?` • native yEnc x${Number(yenc.workers||0)}`:' • Python yEnc fallback'}${slotUtil?` • ${slotUtil.toFixed(0)}% target busy`:''}`;
-  if($('dlNetworkRate'))$('dlNetworkRate').textContent=formatSpeed(telemetry.network_rate_bps||d.total_speed_bps||0);if($('dlDecodeRate'))$('dlDecodeRate').textContent=sabEngine?'Engine-managed':(Number(telemetry.decode_rate_bps||0)?formatSpeed(telemetry.decode_rate_bps):'—');if($('dlDiskRate'))$('dlDiskRate').textContent=sabEngine?'Engine-managed':(Number(telemetry.disk_rate_bps||0)?formatSpeed(telemetry.disk_rate_bps):'—');if($('dlSoftMisses'))$('dlSoftMisses').textContent=Number(telemetry.soft_misses||0).toLocaleString();if($('dlNativeParts'))$('dlNativeParts').textContent=sabEngine?'—':Number(telemetry.native_parts||0).toLocaleString();const bw=telemetry.bandwidth||{};if($('dlBandwidthState'))$('dlBandwidthState').textContent=bw.active?`${Number(bw.limit_mb_s||0).toFixed(Number(bw.limit_mb_s||0)%1?1:0)} MB/s`:(bw.enabled?'Unlimited now':'Unlimited');
-  if($('dlEngineState'))$('dlEngineState').textContent=telemetry.engine_label||`NNTP → async yEnc → resumable partial • ${inflight.toLocaleString()} articles in flight${rarTarget>1?` • RAR read-ahead ${rarActive}/${rarTarget}`:''}`;
   if(els.downloadOrganization)els.downloadOrganization.value=state.downloadOrganization||'flat';
-  els.downloadNavBadge.textContent=queueActivity;els.downloadNavBadge.classList.toggle('hidden',queueActivity===0);els.pauseDownloadsBtn.textContent=d.paused?'Resume queue':'Pause queue';
+  els.downloadNavBadge.textContent=queueActivity;els.downloadNavBadge.classList.toggle('hidden',queueActivity===0);els.pauseDownloadsBtn.textContent=d.paused?'Resume queue':'Pause queue';els.pauseDownloadsBtn.dataset.icon=d.paused?'play':'pause';
   const tel=d.telemetry||{},enginePauseMismatch=tel.engine_pause_mismatch===true,engineFault=String(tel.engine_fault||''),sabControlDegraded=tel.sab_control_degraded===true;
   $('downloadQueueState').textContent=d.paused?'Queue paused':engineFault?`Engine blocked • disk error — see Diagnostics`:sabControlDegraded?`SAB control channel refreshing${Number(c.queued||0)?` • ${Number(c.queued)} queued`:''}`:enginePauseMismatch?`Engine paused unexpectedly • recovering${Number(d.post_processing_active||0)?` • ${Number(d.post_processing_active)} post-processing`:''}`:`${c.downloading||0} active • ${c.queued||0} queued${retryWaiting?` • ${retryWaiting} waiting to retry`:''}${Number(c.cancelling||0)?` • ${Number(c.cancelling)} stopping`:''}${Number(d.post_processing_active||0)?` • ${Number(d.post_processing_active)} post-processing`:''}${Number(d.remaining_bytes||0)?` • ${formatBytes(d.remaining_bytes)} remaining`:''}`;
   const problemBanner=$('downloadProblemBanner');
@@ -3456,7 +5912,7 @@ function renderDownloads({livePatch=false}={}){
       problemBanner.innerHTML=`<div><strong>NewzDeck background runtime is from a different version</strong><span>This UI is v${escapeHtml(UI_VERSION)}, but the active download engine is adapter v${escapeHtml(adapterVersion)}.</span></div><div class="problem-banner-note">Fully exit the tray app and stop the NewzDeck background service, then launch this build again. Queue state is preserved.</div>`;
     }else if(problemJobs){
       problemBanner.classList.remove('hidden');problemBanner.classList.toggle('critical',failed>0);problemBanner.classList.toggle('recovering',failed===0&&(retryWaiting>0||repairable>0));
-      problemBanner.innerHTML=`<div><strong>${repairable?`${repairable} NZB package${repairable===1?'':'s'} can use PAR2 recovery`:failed?`${failed} download${failed===1?'':'s'} need attention`:retryWaiting?`${retryWaiting} download${retryWaiting===1?' is':'s are'} recovering automatically`:'Download recovery active'}</strong><span>${missingBlocks?`${missingBlocks.toLocaleString()} unavailable block${missingBlocks===1?'':'s'} • `:''}${retryCount.toLocaleString()} provider retries • ${recoveredCount.toLocaleString()} blocks recovered from alternate providers</span></div><div class="problem-banner-note">Verified data is preserved. NewzDeck retries only missing blocks and can fetch deferred PAR2 recovery data when needed.</div>`;
+      problemBanner.innerHTML=`<div><strong>${repairable?`${repairable} NZB package${repairable===1?'':'s'} can use PAR2 recovery`:failed?`${failed} download${failed===1?' needs':'s need'} attention`:retryWaiting?`${retryWaiting} download${retryWaiting===1?' is':'s are'} recovering automatically`:'Download recovery active'}</strong><span>${missingBlocks?`${missingBlocks.toLocaleString()} unavailable block${missingBlocks===1?'':'s'} • `:''}${retryCount.toLocaleString()} provider retries • ${recoveredCount.toLocaleString()} blocks recovered from alternate providers</span></div><div class="problem-banner-note">Verified data is preserved. NewzDeck retries only missing blocks and can fetch deferred PAR2 recovery data when needed.</div>`;
     }else if(providerIssue&&conn.runtime_state_known!==false){
       const providerMessage=String(conn.provider_summary||'').trim(),probe=conn.provider_test||{},probeText=String(probe.summary||'').trim();problemBanner.classList.remove('hidden','critical');problemBanner.classList.add('recovering');problemBanner.innerHTML=`<div><strong>Usenet download engine has no live NNTP connection</strong><span>${escapeHtml(providerMessage||probeText||'NewzDeck is verifying the provider configuration, testing a real NNTP login, and reloading SABnzbd provider workers automatically.')}</span></div><div class="problem-banner-note">Provider state: ${Number(conn.configured_servers||0)}/${Number(conn.expected_servers||0)} configured • ${Number(conn.runtime_servers||0)}/${Number(conn.expected_servers||0)} runtime workers. The NZB is preserved; do not Grab it again.</div>`;
     }else{problemBanner.classList.add('hidden');problemBanner.classList.remove('critical','recovering');problemBanner.innerHTML=''}
@@ -3468,7 +5924,7 @@ function renderDownloads({livePatch=false}={}){
   const visibleCollectionIds=new Set();const packageHtml=[];
   for(const pkg of collections){const ids=new Set((pkg.job_ids||[]).map(String)),matching=allJobs.some(j=>ids.has(String(j.id))&&downloadVisible(j));if(!matching)continue;visibleCollectionIds.add(String(pkg.id));packageHtml.push(downloadPackage(pkg,allJobs));}
   const standalone=jobs.filter(j=>!j.collection_id||!visibleCollectionIds.has(String(j.collection_id))&&!collections.some(p=>String(p.id)===String(j.collection_id)));
-  if(!packageHtml.length&&!standalone.length){const emptyCopy={active:['No active downloads','Downloads that are transferring or waiting to retry appear here.'],queued:['Nothing queued','Packages waiting for their turn appear here.'],post:['Nothing post-processing','Verification, repair and unpack activity appears here.'],completed:['No completed downloads','Finished downloads remain here until you clear completed history.'],failed:['No failed downloads','Downloads that need attention appear here.']}[state.downloadFilter]||['Nothing here','There are no downloads in this category.'];els.downloadsList.innerHTML=`<div class="downloads-empty"><span>⇣</span><h3>${emptyCopy[0]}</h3><p>${emptyCopy[1]}</p></div>`;return}
+  if(!packageHtml.length&&!standalone.length){const emptyCopy={active:['No active downloads','Downloads that are transferring or waiting to retry appear here.'],queued:['Nothing queued','Packages waiting for their turn appear here.'],post:['Nothing post-processing','Verification, repair and unpack activity appears here.'],completed:['No completed downloads','Finished downloads remain here until you clear completed history.'],failed:['No failed downloads','Downloads that need attention appear here.']}[state.downloadFilter]||['Nothing here','There are no downloads in this category.'];els.downloadsList.innerHTML=`<div class="downloads-empty"><span><i class="ui-icon download" aria-hidden="true"></i></span><h3>${emptyCopy[0]}</h3><p>${emptyCopy[1]}</p></div>`;return}
   els.downloadsList.innerHTML=packageHtml.join('')+standalone.map(downloadRow).join('');
   const view=d.view||{};
   if(['completed','failed'].includes(state.downloadFilter)&&view.has_more){
@@ -3485,11 +5941,11 @@ function renderDownloads({livePatch=false}={}){
     const job=allJobs.find(j=>String(j.id)===String(row.dataset.id));row.onclick=e=>handleDownloadRowSelection(row.dataset.id,e);
     if(job?.status==='queued'){row.draggable=true;row.addEventListener('dragstart',e=>{state.dragDownloadId=row.dataset.id;row.classList.add('dragging');e.dataTransfer.effectAllowed='move'});row.addEventListener('dragend',()=>{state.dragDownloadId='';row.classList.remove('dragging');els.downloadsList.querySelectorAll('.drag-over').forEach(x=>x.classList.remove('drag-over'))});row.addEventListener('dragover',e=>{if(!state.dragDownloadId||state.dragDownloadId===row.dataset.id)return;e.preventDefault();row.classList.add('drag-over')});row.addEventListener('dragleave',()=>row.classList.remove('drag-over'));row.addEventListener('drop',e=>{e.preventDefault();row.classList.remove('drag-over');reorderQueuedDownload(state.dragDownloadId,row.dataset.id)})}
     row.addEventListener('contextmenu',e=>{e.preventDefault();if(!job)return;showContextMenu(e.clientX,e.clientY,[
-      {label:job.paused?'Resume':'Pause',disabled:!['queued','downloading'].includes(job.status),action:()=>downloadControl(job.paused?'resume':'pause',job.id)},
-      {label:Number(job.successful_parts||0)?'Retry missing blocks':'Retry',disabled:!['failed','cancelled','retry_wait'].includes(job.status),action:()=>downloadControl('retry',job.id)},
-      {label:'Copy failure diagnostics',disabled:!job.error&&!Number(job.failed_parts||0),action:()=>copyDownloadJobDiagnostics(job.id)},
-      {label:'Enter archive password',disabled:String(job.post_status||'')!=='needs_password',action:()=>openArchivePassword(job.id)},
-      {separator:true},{label:'High priority',action:()=>downloadControl('priority',job.id,'high')},{label:'Normal priority',action:()=>downloadControl('priority',job.id,'normal')},{label:'Low priority',action:()=>downloadControl('priority',job.id,'low')},{label:'Move to top',action:()=>downloadControl('move_top',job.id)},{label:'Move to bottom',action:()=>downloadControl('move_bottom',job.id)},{separator:true},{label:'Open download folder',action:()=>api('/api/downloads/open-folder',{}).catch(err=>toast(err.message,'error'))},{label:['downloading','cancelling'].includes(job.status)||['queued','verifying','repairing','extracting','importing'].includes(String(job.post_status||''))?'Force remove':'Remove',action:()=>downloadControl('remove',job.id)}]);});
+      {onlyWhenEnabled:true,label:job.paused?'Resume':'Pause',icon:job.paused?'play':'pause',disabled:!['queued','downloading'].includes(job.status),action:()=>downloadControl(job.paused?'resume':'pause',job.id)},
+      {onlyWhenEnabled:true,label:Number(job.successful_parts||0)?'Retry missing blocks':'Retry',icon:'refresh',disabled:!['failed','cancelled','retry_wait'].includes(job.status),action:()=>downloadControl('retry',job.id)},
+      {onlyWhenEnabled:true,label:'Copy failure diagnostics',icon:'copy',disabled:!job.error&&!Number(job.failed_parts||0),action:()=>copyDownloadJobDiagnostics(job.id)},
+      {onlyWhenEnabled:true,label:'Enter archive password',icon:'key',disabled:String(job.post_status||'')!=='needs_password',action:()=>openArchivePassword(job.id)},
+      {separator:true},{label:'High priority',checked:job.priority==='high',action:()=>downloadControl('priority',job.id,'high')},{label:'Normal priority',checked:!['high','low'].includes(job.priority),action:()=>downloadControl('priority',job.id,'normal')},{label:'Low priority',checked:job.priority==='low',action:()=>downloadControl('priority',job.id,'low')},{label:'Move to top',icon:'to-top',action:()=>downloadControl('move_top',job.id)},{label:'Move to bottom',icon:'to-bottom',action:()=>downloadControl('move_bottom',job.id)},{separator:true},{label:'Open download folder',icon:'folder-open',action:()=>api('/api/downloads/open-folder',{}).catch(err=>toast(err.message,'error'))},{label:['downloading','cancelling'].includes(job.status)||['queued','verifying','repairing','extracting','importing'].includes(String(job.post_status||''))?'Force remove':'Remove',icon:'trash',danger:true,action:()=>downloadControl('remove',job.id)}]);});
   });
   els.downloadsList.querySelectorAll('[data-dl-action]').forEach(btn=>btn.onclick=e=>{e.stopPropagation();downloadControl(btn.dataset.dlAction,btn.dataset.id)});
   els.downloadsList.querySelectorAll('[data-dl-password]').forEach(btn=>btn.onclick=e=>{e.stopPropagation();openArchivePassword(btn.dataset.dlPassword)});
@@ -3511,12 +5967,12 @@ function downloadRow(job){
   const size=job.status==='completed'?formatBytes(job.actual_size||done):`${formatBytes(done)}${expected?' / '+formatBytes(expected):''}`;const eta=job.status==='downloading'&&Number(job.speed_bps||0)>0&&expected>done?formatEta((expected-done)/Number(job.speed_bps)):'';
   const retrySecs=downloadRetryCountdown(job);
   let actions='';
-  if(['queued','downloading'].includes(job.status))actions=`<button class="pause" data-dl-action="${job.paused?'resume':'pause'}" data-id="${job.id}">${job.paused?'Resume':'Pause'}</button><button class="danger" data-dl-action="cancel" data-id="${job.id}">Cancel</button><button class="danger" data-dl-action="remove" data-id="${job.id}" title="Stop immediately and remove this queue entry">Remove</button>`;
-  else if(job.status==='retry_wait')actions=`<button data-dl-action="retry" data-id="${job.id}">Retry now</button><button class="danger" data-dl-action="cancel" data-id="${job.id}">Cancel</button><button class="danger" data-dl-action="remove" data-id="${job.id}">Remove</button>`;
+  if(['queued','downloading'].includes(job.status))actions=`<button class="pause icon-only" data-icon="${job.paused?'play':'pause'}" title="${job.paused?'Resume':'Pause'}" data-dl-action="${job.paused?'resume':'pause'}" data-id="${job.id}">${job.paused?'Resume':'Pause'}</button><button class="danger icon-only" data-icon="cancel" title="Cancel" data-dl-action="cancel" data-id="${job.id}">Cancel</button><button class="danger icon-only" data-icon="trash" data-dl-action="remove" data-id="${job.id}" title="Stop immediately and remove this queue entry">Remove</button>`;
+  else if(job.status==='retry_wait')actions=`<button data-dl-action="retry" data-id="${job.id}">Retry now</button><button class="danger icon-only" data-icon="cancel" title="Cancel" data-dl-action="cancel" data-id="${job.id}">Cancel</button><button class="danger icon-only" data-icon="trash" data-dl-action="remove" data-id="${job.id}" title="Remove">Remove</button>`;
   else if(job.status==='cancelling')actions=`<button class="danger" data-dl-action="remove" data-id="${job.id}">Force remove</button>`;
-  else if(['failed','cancelled'].includes(job.status))actions=`${job.release_failure_recorded?'':`<button data-dl-action="retry" data-id="${job.id}">${good?'Retry missing':'Retry'}</button>`}<button class="danger" data-dl-action="remove" data-id="${job.id}">Remove</button>`;
-  else if(job.status==='completed')actions=`${postStatus==='needs_password'?`<button class="password-action" data-dl-password="${job.id}">Enter password</button>`:''}${activePost?`<button class="danger" data-dl-action="cancel" data-id="${job.id}">Stop post</button>`:''}<button class="danger" data-dl-action="remove" data-id="${job.id}">Remove</button>`;
-  const expanded=state.expandedDownloads.has(String(job.id));actions+=`<button class="details" data-dl-details="${job.id}">${expanded?'Hide details':'Details'}</button>`;
+  else if(['failed','cancelled'].includes(job.status))actions=`${job.release_failure_recorded?'':`<button data-dl-action="retry" data-id="${job.id}">${good?'Retry missing':'Retry'}</button>`}<button class="danger icon-only" data-icon="trash" data-dl-action="remove" data-id="${job.id}" title="Remove">Remove</button>`;
+  else if(job.status==='completed')actions=`${postStatus==='needs_password'?`<button class="password-action" data-dl-password="${job.id}">Enter password</button>`:''}${activePost?`<button class="danger" data-dl-action="cancel" data-id="${job.id}">Stop post</button>`:''}<button class="danger icon-only" data-icon="trash" data-dl-action="remove" data-id="${job.id}" title="Remove">Remove</button>`;
+  const expanded=state.expandedDownloads.has(String(job.id));actions+=`<button class="details icon-only" data-icon="${expanded?'up':'down'}" title="${expanded?'Hide details':'Details'}" aria-expanded="${expanded}" data-dl-details="${job.id}">${expanded?'Hide details':'Details'}</button>`;
   const selected=state.selectedDownloads.has(String(job.id));let statusLabel=job.paused&&['queued','downloading'].includes(job.status)?'PAUSED':String(job.status||'').toUpperCase().replaceAll('_',' ');if(job.status==='retry_wait')statusLabel=retrySecs?`RETRY ${retrySecs}s`:'RETRYING';if(job.status==='completed'&&String(job.integrity_status||'')==='optional_missing')statusLabel='OPTIONAL SKIPPED';
   if(job.status==='completed'&&activePost)statusLabel=postStatus==='queued'?'POST QUEUED':postStatus.toUpperCase();
   else if(job.status==='completed'&&waitingPost)statusLabel='WAITING FOR NZB';
@@ -3535,7 +5991,7 @@ function downloadRow(job){
   const progressClass=activePost?`post-active${postIndeterminate?' indeterminate':''}`:(failed?'degraded':'');
   const rowName=String(job.display_name||job.filename||'Download'),releaseTitle=String(job.automation_release_title||''),sourceFilename=String(job.source_filename||job.filename||'');
   const identityLine=releaseTitle?`<span class="download-automation-release">Release: ${escapeHtml(releaseTitle)}${sourceFilename&&sourceFilename!==releaseTitle?` • payload ${escapeHtml(sourceFilename)}`:''}</span>`:'';
-  return `<div class="download-row selectable ${selected?'selected':''} ${job.paused?'paused':''} ${job.status==='queued'?'queue-draggable':''} ${failed?'has-block-errors':''}" data-id="${job.id}">${job.status==='queued'?'<span class="queue-drag-grip" title="Drag to reorder">⋮⋮</span>':''}<div class="download-name"><strong title="${escapeHtml(releaseTitle||sourceFilename)}">${escapeHtml(rowName)}</strong>${identityLine}<span>${escapeHtml(job.group||'')} • <span class="download-provider-route">${providerRoute}</span>${nzb}${roleBadge}${post}<em class="download-priority ${escapeHtml(priority)}">${escapeHtml(priority.toUpperCase())}</em></span><div class="download-health-chips">${healthChips}</div></div><div class="download-status-wrap"><span class="download-status-chip ${escapeHtml(job.status)} ${activePost?'post-active':''} ${postStatus==='blocked'?'blocked':''}">${escapeHtml(statusLabel)}</span>${detailText?`<small>${escapeHtml(detailText)}</small>`:''}</div><div class="download-progress-cell"><div class="download-progress-track ${progressClass}"><div class="download-progress-fill" style="width:${pct}%"></div></div><small><span>${progressText}${eta?` • ETA ${eta}`:''}</span><span>${job.status==='downloading'&&!job.paused?formatSpeed(job.speed_bps):size}</span></small></div><div class="download-meta"><b>${size}</b><span>${blockHealth||`${processed}/${total} processed`}</span></div><div class="download-row-actions">${actions}</div>${error}${job.post_message&&postStatus&&!['not_needed','disabled'].includes(postStatus)?`<div class="download-post-row"><b>${postStatus==='waiting'?'NZB state':'Post-processing'}</b><span>${escapeHtml(job.post_message)}</span></div>`:''}${details}</div>`;
+  return `<div class="download-row selectable ${selected?'selected':''} ${job.paused?'paused':''} ${job.status==='queued'?'queue-draggable':''} ${failed?'has-block-errors':''}" data-id="${job.id}">${job.status==='queued'?'<span class="queue-drag-grip" title="Drag to reorder"><i class="ui-icon grip" aria-hidden="true"></i></span>':''}<div class="download-name"><strong title="${escapeHtml(releaseTitle||sourceFilename)}">${escapeHtml(rowName)}</strong>${identityLine}<span>${escapeHtml(job.group||'')} • <span class="download-provider-route">${providerRoute}</span>${nzb}${roleBadge}${post}<em class="download-priority ${escapeHtml(priority)}">${escapeHtml(priority.toUpperCase())}</em></span><div class="download-health-chips">${healthChips}</div></div><div class="download-status-wrap"><span class="download-status-chip ${escapeHtml(job.status)} ${activePost?'post-active':''} ${postStatus==='blocked'?'blocked':''}">${escapeHtml(statusLabel)}</span>${detailText?`<small>${escapeHtml(detailText)}</small>`:''}</div><div class="download-progress-cell"><div class="download-progress-track ${progressClass}"><div class="download-progress-fill" style="width:${pct}%"></div></div><small><span>${progressText}${eta?` • ETA ${eta}`:''}</span><span>${job.status==='downloading'&&!job.paused?formatSpeed(job.speed_bps):size}</span></small></div><div class="download-meta"><b>${size}</b><span>${blockHealth||`${processed}/${total} processed`}</span></div><div class="download-row-actions">${actions}</div>${error}${job.post_message&&postStatus&&!['not_needed','disabled'].includes(postStatus)?`<div class="download-post-row"><b>${postStatus==='waiting'?'NZB state':'Post-processing'}</b><span>${escapeHtml(job.post_message)}</span></div>`:''}${details}</div>`;
 }
 function downloadDetailPanel(job){
   const errors=Array.isArray(job.segment_errors)?job.segment_errors:[], total=Number(job.total_parts||0),good=Number(job.successful_parts||0),failed=Number(job.failed_parts||0),processed=Number(job.processed_parts||0),retrySecs=downloadRetryCountdown(job);const recoverySources=Object.entries(job.recovery_sources||{}).map(([name,count])=>`${String(name)}: ${Number(count)}`).join(' • ')||'None';
@@ -3556,6 +6012,17 @@ async function downloadBatch(action,value=null){const ids=[...state.selectedDown
 function isEditableTarget(target){return !!target?.closest?.('input,textarea,select,[contenteditable="true"]')}
 
 function keyboardMove(deltaMode){
+  if(isArchiveMode()){
+    const summaries=[...els.articlesList.querySelectorAll('.archive-set > summary')];
+    if(!summaries.length)return;
+    const current=summaries.indexOf(document.activeElement?.closest?.('.archive-set > summary')||document.activeElement);
+    const step=deltaMode==='up'||deltaMode==='left'?-1:1;
+    const nextIdx=current<0?(step>0?0:summaries.length-1):Math.max(0,Math.min(summaries.length-1,current+step));
+    const target=summaries[nextIdx];
+    target?.focus();
+    target?.scrollIntoView({block:'nearest',inline:'nearest'});
+    return;
+  }
   const window=galleryWindow?.host.isConnected?galleryWindow:null;
   const visible=window?.items||filteredArticles();
   if(!visible.length)return;
@@ -3583,7 +6050,24 @@ function keyboardMove(deltaMode){
   });
 }
 function handleKeyboardShortcuts(e){
+  if(e.defaultPrevented||e.target?.closest?.('[role="menu"],dialog[open]'))return;
+  const dialog=activeAppDialog();
+  if(dialog&&handleAppDialogKey(e,dialog))return;
+  if(dialog&&dialog!==els.mediaViewer)return;
+  if(!dialog&&e.key==='Escape'&&$('browseView').hasAttribute('data-groups-open')){
+    e.preventDefault();setCompactGroupsOpen(false);return;
+  }
+  if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){
+    const row=e.target?.closest?.('.group-row-wrap,.media-card,.article-row,.download-row,.binary-set-row');
+    if(row){
+      const rect=row.getBoundingClientRect();
+      const opened=!row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,
+        clientX:Math.round(rect.left+Math.min(24,rect.width/2)),clientY:Math.round(rect.top+Math.min(24,rect.height/2))}));
+      if(opened){e.preventDefault();return}
+    }
+  }
   if(state.viewerOpen){
+    if([' ','Enter'].includes(e.key)&&e.target?.closest?.('button,a'))return;
     if(e.key==='Escape'){e.preventDefault();closeMediaViewer();return}
     if(e.key==='ArrowLeft'){e.preventDefault();navigateViewer(-1);return}
     if(e.key==='ArrowRight'){e.preventDefault();navigateViewer(1);return}
@@ -3598,14 +6082,65 @@ function handleKeyboardShortcuts(e){
     if(e.key.toLowerCase()==='r'){e.preventDefault();rotateViewer();return}
     return;
   }
+  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='t'&&state.activeView==='browse'&&recentlyClosedTabs.length){e.preventDefault();void restoreClosedBrowserTabs(recentlyClosedTabs.at(-1),{single:true});return}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='w'&&state.activeView==='browse'&&state.activeBrowserTabId){e.preventDefault();closeBrowserTab(state.activeBrowserTabId);return}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='t'&&state.activeView==='browse'&&state.selectedGroup){e.preventDefault();openGroupInNewTab(state.selectedGroup);return}
-  if(isEditableTarget(e.target)||state.activeView!=='browse'||!state.selectedGroup||!els.providerModal.classList.contains('hidden')||!els.settingsModal.classList.contains('hidden')||!els.groupSearchModal.classList.contains('hidden'))return;
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='t'&&state.activeView==='browse'&&state.selectedGroup){e.preventDefault();openGroupInNewTab(state.selectedGroup);return}
+  if(isEditableTarget(e.target)||state.activeView!=='browse'||!state.selectedGroup)return;
+  if([' ','Enter'].includes(e.key)&&e.target?.closest?.('button,a,summary'))return;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();els.articleSearch.focus();els.articleSearch.select();showArticleSearchHistory();return}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();selectAllLoaded();return}
   if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();keyboardMove(e.key.replace('Arrow','').toLowerCase());return}
-  if(e.key===' '){const a=state.articles.find(x=>articleKey(x)===state.selectedArticleKey);if(a&&isSelectableMedia(a)){e.preventDefault();const key=articleKey(a);if(state.selectedItems.has(key))state.selectedItems.delete(key);else{state.selectedItems.set(key,a);state.selectionAnchorKey=key}updateSelectionBar();updateSelectionDomInPlace()}return}
-  if(e.key==='Enter'){const a=state.articles.find(x=>articleKey(x)===state.selectedArticleKey);if(['image','video'].includes(a?.media?.kind)&&a.complete){e.preventDefault();state.activeMediaSetKey='';openMediaViewer(a)}return}
+  if(e.key===' '){const a=state.articles[loadedArticlePosition(state.selectedArticleKey)];if(a&&isSelectableMedia(a)){e.preventDefault();const key=articleKey(a);if(state.selectedItems.has(key))state.selectedItems.delete(key);else{state.selectedItems.set(key,a);state.selectionAnchorKey=key}updateSelectionBar();updateSelectionDomInPlace()}return}
+  if(e.key==='Enter'){const a=state.articles[loadedArticlePosition(state.selectedArticleKey)];if(['image','video'].includes(a?.media?.kind)&&a.complete){e.preventDefault();state.activeMediaSetKey='';openMediaViewer(a)}return}
+}
+const appDialogs=[];
+function activeAppDialog(){return appDialogs.at(-1)?.element||null}
+const dialogControls='button:not(:disabled),a[href],input:not(:disabled):not([type="hidden"]),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])';
+function appDialogControls(dialog){
+  return [...dialog.querySelectorAll(dialogControls)].filter(control=>control.tabIndex>=0&&control.getClientRects().length);
+}
+function handleAppDialogKey(event,dialog){
+  if(event.key==='Escape'){
+    const close=dialog.querySelector('.close-btn,#viewerCloseBtn,#welcomeLaterBtn');
+    if(close?.getClientRects().length){
+      event.preventDefault();close.click();return true;
+    }
+  }
+  if(event.key!=='Tab')return false;
+  const controls=appDialogControls(dialog),current=controls.indexOf(document.activeElement);
+  if(current<0||(event.shiftKey?current===0:current===controls.length-1)){
+    event.preventDefault();
+    (controls.at(event.shiftKey?-1:0)||dialog).focus();
+  }
+  return true;
+}
+function setupAppDialogs(){
+  const elements=[...document.querySelectorAll('.modal, #mediaViewer')];
+  const sync=new MutationObserver(changes=>{
+    for(const element of new Set(changes.map(change=>change.target))){
+      const index=appDialogs.findIndex(item=>item.element===element);
+      if(element.classList.contains('hidden')){
+        if(index<0)continue;
+        const [{origin}]=appDialogs.splice(index,1);
+        if(index!==appDialogs.length||(document.activeElement!==document.body&&!element.contains(document.activeElement)))continue;
+        if(origin?.isConnected&&origin.getClientRects().length)origin.focus({preventScroll:true});
+        else activeAppDialog()?.focus({preventScroll:true});
+      }else if(index<0){
+        appDialogs.push({element,origin:document.activeElement});
+        if(!element.contains(document.activeElement)){
+          (element.querySelector('.close-btn,#viewerCloseBtn')||appDialogControls(element)[0]||element).focus({preventScroll:true});
+        }
+      }
+    }
+  });
+  for(const element of elements){
+    element.setAttribute('role','dialog');element.setAttribute('aria-modal','true');element.tabIndex=-1;
+    const heading=element.querySelector('.modal-head h2,.welcome-hero h1');
+    if(heading){heading.id||=`${element.id}Title`;element.setAttribute('aria-labelledby',heading.id);}
+    const close=element.querySelector('.close-btn,#viewerCloseBtn');
+    if(close&&!close.hasAttribute('aria-label'))close.setAttribute('aria-label',element===els.mediaViewer?'Close viewer':'Close dialog');
+    sync.observe(element,{attributes:true,attributeFilter:['class']});
+  }
 }
 
 
@@ -3692,11 +6227,38 @@ async function installSelectedUpdate(){
 }
 
 $('manageProvidersBtn').onclick=openProviderModal;$('settingsBtn').onclick=()=>openSettingsModal('general');$('aboutBtn').onclick=openAboutModal;els.aboutCloseBtn.onclick=closeAboutModal;els.aboutModal.addEventListener('click',e=>{if(e.target===els.aboutModal)closeAboutModal()});els.openDataFolderBtn.onclick=async()=>{try{await api('/api/app/open-data',{})}catch(e){toast(e.message,'error')}};if(els.checkUpdatesBtn)els.checkUpdatesBtn.onclick=()=>checkOnlineUpdates(true);if(els.installOnlineUpdateBtn)els.installOnlineUpdateBtn.onclick=installOnlineUpdate;els.updatePackageInput.onchange=()=>{const f=els.updatePackageInput.files?.[0];els.updatePackageName.textContent=f?`${f.name} • ${formatBytes(f.size)}`:'No package selected';els.installUpdateBtn.disabled=!f};els.installUpdateBtn.onclick=installSelectedUpdate;document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>closeProviderModal());els.providerModal.addEventListener('click',e=>{if(e.target===els.providerModal)closeProviderModal()});$('newProviderBtn').onclick=newProvider;$('providerRole').onchange=()=>{if($('providerRole').value==='recovery'){$('providerUseBrowsing').checked=false;$('providerUsePreviews').checked=false;$('providerUseDownloads').checked=false;$('providerUseRecovery').checked=true}};
-els.settingsCloseBtn.onclick=closeSettingsModal;els.settingsCancelBtn.onclick=closeSettingsModal;els.settingsSaveBtn.onclick=saveSettingsModal;if($('settingsTheme'))$('settingsTheme').onchange=()=>applyTheme($('settingsTheme').value);els.settingsModal.addEventListener('click',e=>{if(e.target===els.settingsModal)closeSettingsModal()});document.querySelectorAll('[data-settings-tab]').forEach(b=>b.onclick=()=>{switchSettingsTab(b.dataset.settingsTab);if(b.dataset.settingsTab==='background')refreshServiceSettings()});$('settingsChooseFolderBtn').onclick=settingsChooseDownloadFolder;$('settingsChooseWatchFolderBtn').onclick=settingsChooseWatchFolder;if($('settingsConfigBackupBtn'))$('settingsConfigBackupBtn').onclick=createConfigurationBackup;if($('settingsCompleteBackupBtn'))$('settingsCompleteBackupBtn').onclick=createCompleteBackup;if($('settingsRestoreBrowseBtn'))$('settingsRestoreBrowseBtn').onclick=()=>$('settingsRestoreInput').click();if($('settingsRestoreInput'))$('settingsRestoreInput').onchange=()=>inspectRestoreBackupFile($('settingsRestoreInput').files?.[0]);if($('settingsApplyRestoreBtn'))$('settingsApplyRestoreBtn').onclick=applyRestoreBackup;if($('settingsRestoreClearBtn'))$('settingsRestoreClearBtn').onclick=clearRestoreBackupSelection;$('settingsClearThumbCacheBtn').onclick=async()=>{const done=beginButtonActivity($('settingsClearThumbCacheBtn'),'Clearing thumbnails…');try{const r=await api('/api/cache/clear',{});state.imageThumbCache.clear();state.videoThumbCache.clear();state.imageThumbPromises.clear();state.videoThumbPromises.clear();toast(`Cleared ${Number(r.removed||0).toLocaleString()} cached thumbnails.`,'success')}catch(e){toast(e.message,'error')}finally{done()}};$('settingsClearPreviewCacheBtn').onclick=async()=>{const done=beginButtonActivity($('settingsClearPreviewCacheBtn'),'Clearing previews…');try{const r=await api('/api/cache/preview/clear',{});state.previewCache.clear();state.previewPromises.clear();resetPreview();toast(`Cleared ${Number(r.removed||0).toLocaleString()} cached preview file${Number(r.removed||0)===1?'':'s'} (${formatBytes(Number(r.removed_bytes||0))}).`,'success')}catch(e){toast(e.message,'error')}finally{done()}};$('settingsOpenDataBtn').onclick=async()=>{try{await api('/api/app/open-data',{})}catch(e){toast(e.message,'error')}};$('settingsProvidersBtn').onclick=()=>{closeSettingsModal();openProviderModal()};$('settingsDiagnosticsBtn').onclick=()=>{closeSettingsModal();setMainView('diagnostics')};if($('installServiceBtn'))$('installServiceBtn').onclick=installBackgroundService;if($('startServiceBtn'))$('startServiceBtn').onclick=()=>serviceSettingsControl('start');if($('stopServiceBtn'))$('stopServiceBtn').onclick=()=>serviceSettingsControl('stop');if($('restartServiceBtn'))$('restartServiceBtn').onclick=()=>serviceSettingsControl('restart');if($('repairServiceBtn'))$('repairServiceBtn').onclick=()=>serviceSettingsControl('repair');if($('launchTrayBtn'))$('launchTrayBtn').onclick=()=>serviceSettingsControl('launch_tray');if($('settingsTrayAutostart'))$('settingsTrayAutostart').onchange=async()=>{try{const r=await api('/api/service/control',{action:'tray_autostart',enabled:$('settingsTrayAutostart').checked});renderServiceSettings(r)}catch(e){toast(e.message,'error')}};
-els.providerSelect.onchange=()=>{const oldGroup=state.selectedGroup,oldProvider=state.providerId;captureCurrentGroupState();if(oldGroup)endGroupVisit(oldGroup,oldProvider);if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status))api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}closeMediaViewer();state.providerId=els.providerSelect.value;state.groups=[];state.groupsTotal=0;state.trackedGroupStatus={};startTrackedGroupRefresh();state.selectedGroup='';state.articles=[];state.nameResolutionAttempted.clear();state.nameResolutionFailures.clear();state.nameResolutionDeferred.clear();state.nameResolutionBackoffUntil=0;state.nameResolutionAutoRemaining=24;clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;clearNameResolutionResultRenderQueue();state.selectedArticleKey='';state.selectedItems.clear();state.selectionAnchorKey='';state.articlePage=1;state.articlePaging=null;state.loadedPages.clear();state.articleSearchTerm='';state.searchMode=false;state.groupSearchJob=null;state.continuousLoading=false;state.activeBrowserTabId='';els.articleSearch.value='';state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();renderBrowserTabs();saveUiSettings();updateProviderState();renderGroups();els.groupsMoreWrap.classList.add('hidden');els.articleTitle.textContent='Articles';els.articleEyebrow.textContent='NO GROUP SELECTED';els.articleSummary.classList.add('hidden');els.entireGroupSearchBtn.disabled=true;updateArticlePaging();resetPreview();renderArticles({preserveScroll:false,reason:'provider-change'});};
+$('settingsBrowser')?.addEventListener('change',renderBrowserAvailability);
+$('settingsPrivateBrowsing')?.addEventListener('change',renderBrowserAvailability);
+$('easynewsGlobalSearchBtn')?.addEventListener('click',()=>openEasynewsSearch());
+$('easynewsOpenBtn')?.addEventListener('click',launchEasynewsSearch);
+$('easynewsCopyQueryBtn')?.addEventListener('click',()=>{
+  const query=$('easynewsSearchQuery').value.trim();
+  if(query)void copyText(query);
+});
+$('easynewsCompareNzbBtn')?.addEventListener('click',()=>$('easynewsCompareNzbInput')?.click());
+$('easynewsCompareNzbInput')?.addEventListener('change',e=>{
+  const file=e.target.files?.[0];
+  e.target.value='';
+  if(!file)return;
+  const ctx=state.easynewsContext;
+  $('easynewsSearchDialog')?.close();
+  if(ctx?.group&&ctx?.members?.length){
+    void reviewArchiveNzb(ctx.group,ctx.members,file,ctx.compareButton||$('easynewsGlobalSearchBtn'));
+  }
+});
+$('settingsRelaunchBrowser')?.addEventListener('click',relaunchDesktopBrowser);
+els.settingsCloseBtn.onclick=requestCloseSettings;els.settingsCancelBtn.onclick=closeSettingsModal;els.settingsSaveBtn.onclick=saveSettingsModal;els.settingsModal.addEventListener('click',e=>{if(e.target===els.settingsModal)void requestCloseSettings()});document.querySelectorAll('[data-settings-tab]').forEach(b=>b.onclick=()=>{switchSettingsTab(b.dataset.settingsTab);if(b.dataset.settingsTab==='background')refreshServiceSettings()});$('settingsChooseFolderBtn').onclick=settingsChooseDownloadFolder;$('settingsChooseWatchFolderBtn').onclick=settingsChooseWatchFolder;if($('settingsConfigBackupBtn'))$('settingsConfigBackupBtn').onclick=createConfigurationBackup;if($('settingsCompleteBackupBtn'))$('settingsCompleteBackupBtn').onclick=createCompleteBackup;if($('settingsRestoreBrowseBtn'))$('settingsRestoreBrowseBtn').onclick=()=>$('settingsRestoreInput').click();if($('settingsRestoreInput'))$('settingsRestoreInput').onchange=()=>inspectRestoreBackupFile($('settingsRestoreInput').files?.[0]);if($('settingsApplyRestoreBtn'))$('settingsApplyRestoreBtn').onclick=applyRestoreBackup;if($('settingsRestoreClearBtn'))$('settingsRestoreClearBtn').onclick=clearRestoreBackupSelection;$('settingsClearThumbCacheBtn').onclick=async()=>{const done=beginButtonActivity($('settingsClearThumbCacheBtn'),'Clearing thumbnails…');try{cancelBackgroundDetails();state.thumbQueue=[];state.thumbQueued.clear();const r=await api('/api/cache/clear',{});state.imageThumbCache.clear();state.videoThumbCache.clear();state.imageThumbPromises.clear();state.videoThumbPromises.clear();if(r.cache_generation)state.mediaCacheGeneration=r.cache_generation;for(const a of state.articles){if(a){delete a.cached_thumbnail_url;delete a.cached_thumbnail_token;}}if(state.selectedGroup)renderArticles({preserveScroll:true,reason:'thumb-cache-clear'});const warn=Number(r.errors||0)>0?` (${Number(r.errors)} file(s) could not be removed — close open viewers or retry)`:'';toast(`Cleared ${Number(r.removed||0).toLocaleString()} cached thumbnails.${warn}`,Number(r.errors||0)>0?'error':'success')}catch(e){toast(e.message,'error')}finally{done()}};$('settingsClearPreviewCacheBtn').onclick=async()=>{const done=beginButtonActivity($('settingsClearPreviewCacheBtn'),'Clearing previews…');try{cancelBackgroundDetails();clearTimeout(state.viewerPreloadTimer);state.viewerPreloadTimer=null;viewerPreloadController?.abort();clearViewerDecodedCache();const r=await api('/api/cache/preview/clear',{});state.previewCache.clear();state.previewPromises.clear();if(r.cache_generation)state.mediaCacheGeneration=r.cache_generation;resetPreview();const warn=Number(r.errors||0)>0?` (${Number(r.errors)} file(s) still in use)`:'';toast(`Cleared ${Number(r.removed||0).toLocaleString()} cached preview file${Number(r.removed||0)===1?'':'s'} (${formatBytes(Number(r.removed_bytes||0))}).${warn}`,Number(r.errors||0)>0?'error':'success')}catch(e){toast(e.message,'error')}finally{done()}};$('settingsRebuildHeaderIndexBtn')?.addEventListener('click',async()=>{const btn=$('settingsRebuildHeaderIndexBtn'),done=beginButtonActivity(btn,'Rebuilding…');try{const r=await api('/api/header-index/rebuild',{});await refreshHeaderIndexStatus({group:state.selectedGroup});toast(r.ok?'Local header index rebuilt cleanly.':`Rebuild check: ${r.integrity}`,r.ok?'success':'error')}catch(e){toast(e.message,'error')}finally{done()}});$('settingsClearHeaderIndexBtn')?.addEventListener('click',async()=>{const btn=$('settingsClearHeaderIndexBtn'),done=beginButtonActivity(btn,'Clearing…');try{const r=await api('/api/header-index/clear',{});await refreshHeaderIndexStatus({group:state.selectedGroup});toast(`Cleared ${Number(r.removed_articles||0).toLocaleString()} locally indexed headers. Bookmarks and downloads are untouched.`,'success')}catch(e){toast(e.message,'error')}finally{done()}});$('toggleGroupIndexBtn')?.addEventListener('click',toggleCurrentGroupHeaderIndex);$('searchLocalIndexBtn')?.addEventListener('click',()=>searchLocalHeaderIndex());$('settingsOpenDataBtn').onclick=async()=>{try{await api('/api/app/open-data',{})}catch(e){toast(e.message,'error')}};$('settingsProvidersBtn').onclick=async()=>{if(await requestCloseSettings())openProviderModal()};$('settingsDiagnosticsBtn').onclick=async()=>{if(await requestCloseSettings())openHealth('diagnostics')};if($('installServiceBtn'))$('installServiceBtn').onclick=installBackgroundService;if($('startServiceBtn'))$('startServiceBtn').onclick=()=>serviceSettingsControl('start');if($('stopServiceBtn'))$('stopServiceBtn').onclick=()=>serviceSettingsControl('stop');if($('restartServiceBtn'))$('restartServiceBtn').onclick=()=>serviceSettingsControl('restart');if($('repairServiceBtn'))$('repairServiceBtn').onclick=()=>serviceSettingsControl('repair');if($('launchTrayBtn'))$('launchTrayBtn').onclick=()=>serviceSettingsControl('launch_tray');if($('settingsTrayAutostart'))$('settingsTrayAutostart').onchange=async()=>{try{const r=await api('/api/service/control',{action:'tray_autostart',enabled:$('settingsTrayAutostart').checked});renderServiceSettings(r)}catch(e){toast(e.message,'error')}};
+els.providerSelect.onchange=()=>{const oldGroup=state.selectedGroup,oldProvider=state.providerId;stopBrowse({render:false});if(oldGroup)endGroupVisit(oldGroup,oldProvider);if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status))api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}closeMediaViewer();state.providerId=els.providerSelect.value;catalogueBeforeSearch=null;state.groups=[];state.groupsTotal=0;state.trackedGroupStatus={};startTrackedGroupRefresh();state.selectedGroup='';state.articles=[];state.nameResolutionAttempted.clear();state.nameResolutionFailures.clear();state.nameResolutionDeferred.clear();state.nameResolutionBackoffUntil=0;state.nameResolutionAutoRemaining=24;clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;clearNameResolutionResultRenderQueue();state.selectedArticleKey='';state.selectedItems.clear();state.selectionAnchorKey='';state.articlePage=1;state.articlePaging=null;state.loadedPages.clear();state.articleSearchTerm='';state.searchMode=false;state.groupSearchJob=null;state.continuousLoading=false;state.activeBrowserTabId='';els.articleSearch.value='';state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();renderBrowserTabs();saveUiSettings();updateProviderState();renderGroups();els.groupsMoreWrap.classList.add('hidden');els.articleTitle.textContent='Articles';els.articleEyebrow.classList?.remove('is-search');els.articleEyebrow.textContent='NO GROUP SELECTED';els.articleSummary.classList.add('hidden');els.entireGroupSearchBtn.disabled=true;updateArticlePaging();resetPreview();renderArticles({preserveScroll:false,reason:'provider-change'});};
 $('groupSearchBtn').onclick=()=>loadGroups();els.groupAllBtn.onclick=()=>{state.groupMode='all';renderGroups()};els.groupFavoritesBtn.onclick=()=>{state.groupMode='favorites';renderGroups()};els.groupRecentBtn.onclick=()=>{state.groupMode='recent';renderGroups()};if(els.newBookmarkFolderBtn)els.newBookmarkFolderBtn.onclick=createBookmarkFolder;if(els.clearRecentBtn)els.clearRecentBtn.onclick=clearCurrentProviderRecentGroups;
 $('refreshGroupsBtn').onclick=()=>loadGroups({refresh:true});els.groupSearch.addEventListener('keydown',e=>{if(e.key==='Enter')loadGroups()});let groupSearchDebounce=null;els.groupSearch.addEventListener('input',()=>{clearTimeout(groupSearchDebounce);groupSearchDebounce=setTimeout(()=>loadGroups(),280)});els.groupSort.onchange=()=>loadGroups();els.loadMoreGroupsBtn.onclick=()=>loadGroups({append:true});
-$('refreshArticlesBtn').onclick=()=>state.searchMode?loadEntireGroupSearchResults(state.articlePage):loadArticles({page:state.articlePage,append:false,refresh:true});els.articleLimit.onchange=()=>{state.articlePage=1;saveUiSettings();if(state.searchMode)loadEntireGroupSearchResults(1);else loadArticles({page:1,append:false})};els.articleSort.onchange=()=>{state.mediaSetStreamAnchors.clear();sortArticles()};els.contentFilter.onchange=async()=>{state.activeMediaSetKey='';state.mediaSetStreamAnchors.clear();state.expandedBinarySets.clear();const all=isAllPostsMode();if(all)state.nameResolutionAutoRemaining=Math.max(state.nameResolutionAutoRemaining,24);updateBrowseModeControls();resetPreview();saveUiSettings();if(state.selectedGroup){state.loadedPages.clear();state.articlePage=1;state.articlePaging=null;els.articlesList.scrollTop=0;await loadArticles({page:1,append:false,refresh:true})}else{rotateBrowsePreviewSession();renderArticles({preserveScroll:false})}};els.galleryViewBtn.onclick=()=>setView('gallery');els.listViewBtn.onclick=()=>setView('list');
+$('refreshArticlesBtn').onclick=()=>state.searchMode?(state.groupSearchJob?.source==='local_index'?searchLocalHeaderIndex(state.articlePage):loadEntireGroupSearchResults(state.articlePage)):loadArticles({page:state.articlePage,append:false,refresh:true});els.articleLimit.onchange=()=>{state.articlePage=1;saveGroupPreferences({article_limit:Number(els.articleLimit.value)});if(state.searchMode){if(state.groupSearchJob?.source==='local_index')searchLocalHeaderIndex(1);else loadEntireGroupSearchResults(1)}else loadArticles({page:1,append:false})};els.articleSort.onchange=()=>{state.mediaSetStreamAnchors.clear();changeArticleSort()};els.contentFilter.onchange=()=>{
+  if(isAllPostsMode())state.nameResolutionAutoRemaining=Math.max(state.nameResolutionAutoRemaining,24);
+  state.activeMediaSetKey='';
+  resetPreview();
+  saveGroupPreferences({content_filter:els.contentFilter.value});
+  renderArticles({preserveScroll:false,reason:'show-filter'});
+  scheduleBackgroundDetails(100);
+};$('stopBrowseBtn')?.addEventListener('click',stopBrowse);els.galleryViewBtn.onclick=()=>setView('gallery');els.listViewBtn.onclick=()=>setView('list');
 
 let mediaWindowFrame=0;
 function scheduleMediaWindowPaint(){
@@ -3722,12 +6284,19 @@ const mediaWindowResizeObserver=new ResizeObserver(scheduleMediaWindowPaint);
 mediaWindowResizeObserver.observe(els.articlesList);
 mediaWindowResizeObserver.observe(els.previewContent);
 function onBrowseScrollPerformance(){
-  const now=performance.now(),top=els.articlesList.scrollTop,dt=Math.max(16,now-Number(state.lastBrowseScrollPerfTs||now)),raw=(top-Number(state.lastBrowseScrollTop||top))/dt;state.browseScrollVelocity=state.browseScrollVelocity*.65+raw*.35;if(Math.abs(raw)>.015)state.browseScrollDirection=raw>=0?1:-1;state.lastBrowseScrollTop=top;state.lastBrowseScrollPerfTs=now;state.lastBrowseScrollTs=Date.now();scheduleMediaWindowPaint();scheduleThumbnailDemandScan();schedulePredictiveHeaderPrefetch();scheduleBrowsingMemoryTrim();scheduleRelatedSetCoverResume();scheduleRelatedSetCoverActivation(140);
+  cancelBackgroundDetails();
+  const now=performance.now(),top=els.articlesList.scrollTop,dt=Math.max(16,now-Number(state.lastBrowseScrollPerfTs||now)),raw=(top-Number(state.lastBrowseScrollTop||top))/dt;state.browseScrollVelocity=state.browseScrollVelocity*.65+raw*.35;if(Math.abs(raw)>.015)state.browseScrollDirection=raw>=0?1:-1;state.lastBrowseScrollTop=top;state.lastBrowseScrollPerfTs=now;state.lastBrowseScrollTs=Date.now();scheduleMediaWindowPaint();scheduleThumbnailDemandScan();scheduleCatalogue();scheduleBrowsingMemoryTrim();scheduleRelatedSetCoverResume();scheduleRelatedSetCoverActivation(140);
 }
 els.articlesList.addEventListener('scroll',onBrowseScrollPerformance,{passive:true});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)cancelBackgroundDetails();
+  else{scheduleBackgroundDetails();scheduleCatalogue()}
+});
+window.addEventListener('pagehide',()=>cancelBrowseSession({keepalive:true}));
 els.previewContent?.addEventListener('scroll',()=>{scheduleMediaWindowPaint();scheduleRelatedSetCoverActivation(40)},{passive:true});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.activeView==='browse')scheduleRelatedSetCoverActivation()});
-els.thumbnailSize.onchange=()=>{state.thumbnailSize=els.thumbnailSize.value;applyThumbnailSize();saveUiSettings();renderArticles()};els.continuousBrowseBtn.onclick=()=>{state.continuousMode=!state.continuousMode;updateContinuousButton();saveUiSettings();updateArticlePaging();renderArticles()};els.groupRelatedBtn.onclick=()=>{state.groupRelatedMedia=!state.groupRelatedMedia;state.activeMediaSetKey='';state.mediaSetStreamAnchors.clear();resetMediaSetIndex();recalculatePreviewConcurrency();updateGroupRelatedButton();saveUiSettings();renderArticles({preserveScroll:false})};els.binaryPackagesBtn.onclick=()=>{if(state.groupBinarySets)return;state.groupBinarySets=true;state.nameResolutionAutoRemaining=Math.max(state.nameResolutionAutoRemaining,24);state.expandedBinarySets.clear();updateBrowseModeControls();saveUiSettings();renderArticles({preserveScroll:false})};els.rawPostsBtn.onclick=()=>{if(!state.groupBinarySets)return;state.groupBinarySets=false;state.expandedBinarySets.clear();updateBrowseModeControls();saveUiSettings();renderArticles({preserveScroll:false})};els.mutedPostersBtn.onclick=()=>{state.showBlockedPosters=!state.showBlockedPosters;updateMutedPostersButton();renderArticles()};
-if(els.articleStatusFilter)els.articleStatusFilter.onchange=()=>{state.articleStatusFilter=els.articleStatusFilter.value;renderArticles({preserveScroll:true});captureCurrentGroupState()};if(els.jumpFirstUnseenBtn)els.jumpFirstUnseenBtn.onclick=jumpToFirstUnseen;if(els.markAllSeenBtn)els.markAllSeenBtn.onclick=markAllCurrentGroupSeen;if(els.markSelectedSeenBtn)els.markSelectedSeenBtn.onclick=()=>markSelectedSeen(true);if(els.markSelectedUnseenBtn)els.markSelectedUnseenBtn.onclick=()=>markSelectedSeen(false);
+els.thumbnailSize.onchange=()=>{state.thumbnailSize=els.thumbnailSize.value;applyThumbnailSize();saveGroupPreferences({thumbnail_size:state.thumbnailSize});renderArticles()};els.continuousBrowseBtn.onclick=()=>{state.continuousMode=!state.continuousMode;updateContinuousButton();saveGroupPreferences({continuous_browse:state.continuousMode});updateArticlePaging();renderArticles()};els.groupRelatedBtn.onclick=()=>{state.groupRelatedMedia=!state.groupRelatedMedia;state.activeMediaSetKey='';state.mediaSetStreamAnchors.clear();resetMediaSetIndex();recalculatePreviewConcurrency();updateGroupRelatedButton();saveUiSettings();renderArticles({preserveScroll:false})};els.binaryPackagesBtn.onclick=()=>{if(state.groupBinarySets)return;state.groupBinarySets=true;state.nameResolutionAutoRemaining=Math.max(state.nameResolutionAutoRemaining,24);state.expandedBinarySets.clear();updateBrowseModeControls();saveUiSettings();renderArticles({preserveScroll:false})};els.rawPostsBtn.onclick=()=>{if(!state.groupBinarySets)return;state.groupBinarySets=false;state.expandedBinarySets.clear();updateBrowseModeControls();saveUiSettings();renderArticles({preserveScroll:false})};els.mutedPostersBtn.onclick=()=>{state.showBlockedPosters=!state.showBlockedPosters;updateMutedPostersButton();renderArticles()};
+$('archiveCompleteness').onchange=event=>setArchiveCompleteness(event.target.value);
+if(els.articleStatusFilter)els.articleStatusFilter.onchange=()=>{state.articleStatusFilter=els.articleStatusFilter.value;renderArticles({preserveScroll:true});saveGroupPreferences({status_filter:state.articleStatusFilter})};if(els.jumpFirstUnseenBtn)els.jumpFirstUnseenBtn.onclick=jumpToFirstUnseen;if(els.markAllSeenBtn)els.markAllSeenBtn.onclick=markAllCurrentGroupSeen;if(els.markSelectedSeenBtn)els.markSelectedSeenBtn.onclick=()=>markSelectedSeen(true);if(els.markSelectedUnseenBtn)els.markSelectedUnseenBtn.onclick=()=>markSelectedSeen(false);
 if(els.spamFilterLevel)els.spamFilterLevel.onchange=()=>setSpamFilterLevel(Number(els.spamFilterLevel.value));
 if(els.showFilteredSpamBtn)els.showFilteredSpamBtn.onclick=()=>{
   state.showFilteredSpam=!state.showFilteredSpam;
@@ -3735,18 +6304,28 @@ if(els.showFilteredSpamBtn)els.showFilteredSpamBtn.onclick=()=>{
 };
 els.articleSearch.addEventListener('input',()=>scheduleLocalSearch(els.articleSearch.value));els.articleSearch.addEventListener('focus',showArticleSearchHistory);els.articleSearch.addEventListener('blur',hideArticleSearchHistory);window.addEventListener('resize',()=>{if(!els.articleSearchHistory?.classList.contains('hidden'))positionArticleSearchHistory()});document.querySelector('.media-browser-toolbar')?.addEventListener('scroll',()=>{if(!els.articleSearchHistory?.classList.contains('hidden'))positionArticleSearchHistory()},{passive:true});els.articleSearch.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.articleSearchTerm){e.preventDefault();clearArticleSearch();return}if(e.key==='Enter'){e.preventDefault();clearTimeout(state.articleSearchTimer);applyLocalSearch(els.articleSearch.value,{commit:true});els.articleSearchHistory?.classList.add('hidden')}});els.clearArticleSearchBtn.onclick=clearArticleSearch;
 els.entireGroupSearchBtn.onclick=openEntireGroupSearch;els.closeGroupSearchModalBtn.onclick=closeEntireGroupSearch;els.savedSearchSelect.onchange=()=>{state.activeSavedSearchId=els.savedSearchSelect.value;const x=state.savedSearches.find(v=>v.id===state.activeSavedSearchId);els.deleteSavedSearchBtn.disabled=!x;if(x)applyEntireSearchCriteria(x)};els.saveCurrentSearchBtn.onclick=saveCurrentSearch;els.deleteSavedSearchBtn.onclick=deleteSavedSearch;els.groupSearchModal.addEventListener('click',e=>{if(e.target===els.groupSearchModal)closeEntireGroupSearch()});els.startEntireGroupSearchBtn.onclick=startEntireGroupSearch;els.cancelEntireGroupSearchBtn.onclick=cancelEntireGroupSearch;els.viewEntireGroupSearchResultsBtn.onclick=viewEntireGroupSearchResults;els.entireGroupSearchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();startEntireGroupSearch()}});els.exitGroupSearchBtn.onclick=exitEntireGroupSearch;
+const photoNzbInput=$('photoNzbInput');
+$('photoNzbBtn').onclick=()=>{
+  if(state.selectedGroup&&state.providerId)photoNzbInput.click();
+  else toast('Choose the newsgroup for these photo NZBs first.','error');
+};
+photoNzbInput.onchange=()=>{
+  const files=Array.from(photoNzbInput.files||[]);
+  photoNzbInput.value='';
+  browsePhotoNzbs(files);
+};
 els.olderArticlesBtn.onclick=()=>state.searchMode||!state.continuousMode?goToArticlePage(state.articlePage+1):loadOlderArticles();els.newerArticlesBtn.onclick=()=>goToArticlePage(state.articlePage-1);els.latestArticlesBtn.onclick=()=>goToArticlePage(1);els.articlePageInput.addEventListener('change',()=>goToArticlePage(els.articlePageInput.value));els.articlePageInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();goToArticlePage(els.articlePageInput.value)}});
 els.clearSelectionBtn.onclick=clearSelection;els.selectVisibleBtn.onclick=selectViewport;els.selectLoadedBtn.onclick=selectAllLoaded;els.invertSelectionBtn.onclick=invertVisibleSelection;els.downloadSelectedBtn.onclick=e=>downloadItems(Array.from(state.selectedItems.values()),e.currentTarget);
-els.viewerCloseBtn.onclick=closeMediaViewer;els.viewerPrevBtn.onclick=()=>navigateViewer(-1);els.viewerNextBtn.onclick=()=>navigateViewer(1);els.viewerFitBtn.onclick=()=>setViewerFit(true);els.viewerFillBtn.onclick=setViewerFill;els.viewerActualBtn.onclick=setViewerActual;els.viewerZoomOutBtn.onclick=()=>zoomViewer(-.25);els.viewerZoomInBtn.onclick=()=>zoomViewer(.25);els.viewerRotateBtn.onclick=rotateViewer;els.viewerSetBtn.onclick=toggleViewerSet;els.viewerInfoBtn.onclick=toggleViewerInfo;els.viewerSelectBtn.onclick=toggleViewerSelection;els.viewerQueueBtn.onclick=e=>{const a=viewerCurrentArticle();if(a)downloadItems([a],e.currentTarget)};els.mediaViewer.addEventListener('click',e=>{if(e.target===els.mediaViewer)closeMediaViewer()});els.viewerStage.addEventListener('wheel',viewerWheel,{passive:false});els.viewerStage.addEventListener('pointerdown',viewerPointerDown);els.viewerStage.addEventListener('pointermove',viewerPointerMove);els.viewerStage.addEventListener('pointerup',viewerPointerUp);els.viewerStage.addEventListener('pointercancel',viewerPointerUp);els.viewerStage.addEventListener('dblclick',e=>{if(viewerCurrentArticle()?.media?.kind!=='image')return;e.preventDefault();state.viewerMode==='fit'?setViewerActual():setViewerFit(true)});
+els.viewerCloseBtn.onclick=closeMediaViewer;$('viewerMoreBtn').onclick=()=>setViewerToolsOpen(!$('viewerTools').classList.contains('open'));els.mediaViewer.addEventListener('pointerdown',event=>{if(!event.target.closest('#viewerTools,#viewerMoreBtn'))setViewerToolsOpen(false)});els.viewerPrevBtn.onclick=()=>navigateViewer(-1);els.viewerNextBtn.onclick=()=>navigateViewer(1);els.viewerFitBtn.onclick=()=>setViewerFit(true);els.viewerFillBtn.onclick=setViewerFill;els.viewerActualBtn.onclick=setViewerActual;els.viewerZoomOutBtn.onclick=()=>zoomViewer(-.25);els.viewerZoomInBtn.onclick=()=>zoomViewer(.25);els.viewerRotateBtn.onclick=rotateViewer;els.viewerSetBtn.onclick=toggleViewerSet;els.viewerInfoBtn.onclick=toggleViewerInfo;els.viewerSelectBtn.onclick=toggleViewerSelection;els.viewerQueueBtn.onclick=e=>{const a=viewerCurrentArticle();if(a)downloadItems([a],e.currentTarget)};els.mediaViewer.addEventListener('click',e=>{if(e.target===els.mediaViewer)closeMediaViewer()});els.viewerStage.addEventListener('wheel',viewerWheel,{passive:false});els.viewerStage.addEventListener('pointerdown',viewerPointerDown);els.viewerStage.addEventListener('pointermove',viewerPointerMove);els.viewerStage.addEventListener('pointerup',viewerPointerUp);els.viewerStage.addEventListener('pointercancel',viewerPointerUp);els.viewerStage.addEventListener('dblclick',e=>{if(viewerCurrentArticle()?.media?.kind!=='image')return;e.preventDefault();state.viewerMode==='fit'?setViewerActual():setViewerFit(true)});
 
 // ---- v2.4.0 Discover ------------------------------------------------------
 function discoverSourceName(item){return String(item?.provider||'').toLowerCase()==='tmdb'?'TMDB':'Metadata'}
 function discoverDateText(item){const d=item?.next_episode?.date||item?.date||item?.release_date||'';return d?autoFmtDate(d):(item?.year||'Date unknown')}
-function discoverRatingText(item){const r=Number(item?.rating);return Number.isFinite(r)&&r>0?`★ ${r.toFixed(1)}`:''}
+function discoverRatingText(item){const r=Number(item?.rating);return Number.isFinite(r)&&r>0?`${r.toFixed(1)}/10`:''}
 function discoverLibraryBadge(item){const s=item?.library_status||{};if(!s.in_library)return '';if(s.wanted)return '<span class="discover-status wanted">WANTED</span>';if(s.has_file)return '<span class="discover-status library">IN LIBRARY</span>';return `<span class="discover-status monitored">${s.monitored?'MONITORED':'IN LIBRARY'}</span>`}
 function discoverRegister(item){state.discoverItems.push(item);return state.discoverItems.length-1}
 function discoverPosterMarkup(item,{eager=false}={}){if(item?.poster_url)return `<img loading="${eager?'eager':'lazy'}" decoding="async" fetchpriority="${eager?'high':'low'}" src="${escapeHtml(item.poster_url)}" alt="${escapeHtml(item.title||'Poster')}">`;const words=String(item?.title||'NewzDeck').split(/\s+/).slice(0,5).join(' ');return `<div class="discover-poster-fallback"><span>${item?.kind==='tv'?'TV':'MOVIE'}</span><strong>${escapeHtml(words)}</strong><em>${item?.year||''}</em></div>`}
-function discoverCard(item){const i=discoverRegister(item),genres=(item.genres||[]).slice(0,2).join(' • '),date=item.next_episode?.date?`Next ${discoverDateText(item)}`:discoverDateText(item),liked=item.liked?' active':'';return `<article class="discover-card" data-discover-detail="${i}"><div class="discover-card-poster">${discoverPosterMarkup(item)}<span class="discover-kind ${item.kind==='tv'?'tv':'movie'}">${item.kind==='tv'?'TV':'MOVIE'}</span>${discoverLibraryBadge(item)}<div class="discover-card-hover"><button class="primary-btn compact" data-discover-open="${i}">Details</button><button class="secondary-btn compact" data-discover-quick-add="${i}" ${(item.library_status||{}).in_library?'disabled title="Already in library"':''}>＋ Add</button></div></div><div class="discover-card-copy"><h3 title="${escapeHtml(item.title||'')}">${escapeHtml(item.title||'Untitled')}</h3><p><span>${escapeHtml(String(date||''))}</span>${discoverRatingText(item)?`<b>${discoverRatingText(item)}</b>`:''}</p>${genres?`<small>${escapeHtml(genres)}</small>`:`<small>${escapeHtml(discoverSourceName(item))}${item.vote_count?` • ${Number(item.vote_count).toLocaleString()} votes`:''}</small>`}<div class="discover-card-actions"><button class="discover-icon-btn${liked}" data-discover-like="${i}" title="More like this">♥</button><button class="discover-icon-btn" data-discover-hide="${i}" title="Not interested">×</button></div></div></article>`}
+function discoverCard(item){const i=discoverRegister(item),genres=(item.genres||[]).slice(0,2).join(' • '),date=item.next_episode?.date?`Next ${discoverDateText(item)}`:discoverDateText(item),liked=item.liked?' active':'';return `<article class="discover-card" data-discover-detail="${i}"><div class="discover-card-poster">${discoverPosterMarkup(item)}<span class="discover-kind ${item.kind==='tv'?'tv':'movie'}">${item.kind==='tv'?'TV':'MOVIE'}</span>${discoverLibraryBadge(item)}<div class="discover-card-hover"><button class="primary-btn compact" data-discover-open="${i}">Details</button><button class="secondary-btn compact" data-discover-quick-add="${i}" ${(item.library_status||{}).in_library?'disabled title="Already in library"':''} data-icon="plus">Add</button></div></div><div class="discover-card-copy"><h3 title="${escapeHtml(item.title||'')}">${escapeHtml(item.title||'Untitled')}</h3><p><span>${escapeHtml(String(date||''))}</span>${discoverRatingText(item)?`<b>${discoverRatingText(item)}</b>`:''}</p>${genres?`<small>${escapeHtml(genres)}</small>`:`<small>${escapeHtml(discoverSourceName(item))}${item.vote_count?` • ${Number(item.vote_count).toLocaleString()} votes`:''}</small>`}<div class="discover-card-actions"><button class="discover-icon-btn${liked}" data-discover-like="${i}" aria-label="More like this" title="More like this"><i class="ui-icon heart" aria-hidden="true"></i></button><button class="discover-icon-btn" data-discover-hide="${i}" aria-label="Not interested" title="Not interested"><i class="ui-icon close" aria-hidden="true"></i></button></div></div></article>`}
 function discoverDetailKey(item){return `${item?.kind||'movie'}:${item?.tmdb_id||item?.metadata_id||item?.title||''}`}
 function discoverCachedDetail(item){const key=discoverDetailKey(item),value=state.discoverDetailCache[key],ts=Number(state.discoverDetailCacheTs[key]||0);return value&&Date.now()-ts<10*60*1000?value:null}
 function discoverDetailRequestPayload(item,interaction='open'){return {provider:'tmdb',metadata_id:item.metadata_id||item.tmdb_id,tmdb_id:item.tmdb_id,kind:item.kind,title:item.title,year:item.year,interaction}}
@@ -3755,11 +6334,11 @@ function scheduleDiscoverDetailPrefetch(item,element){if(!item||discoverCachedDe
 function cancelDiscoverDetailPrefetch(item){const key=discoverDetailKey(item);clearTimeout(state.discoverDetailPrefetchTimers[key]);delete state.discoverDetailPrefetchTimers[key]}
 function discoverWireCards(){document.querySelectorAll('[data-discover-detail]').forEach(c=>{const item=state.discoverItems[Number(c.dataset.discoverDetail)];c.onclick=e=>{if(e.target.closest('button'))return;openDiscoverDetail(item)};c.onmouseenter=()=>scheduleDiscoverDetailPrefetch(item,c);c.onmouseleave=()=>cancelDiscoverDetailPrefetch(item)});document.querySelectorAll('[data-discover-open]').forEach(b=>b.onclick=e=>{e.stopPropagation();openDiscoverDetail(state.discoverItems[Number(b.dataset.discoverOpen)])});document.querySelectorAll('[data-discover-quick-add]').forEach(b=>b.onclick=e=>{e.stopPropagation();openDiscoverDetail(state.discoverItems[Number(b.dataset.discoverQuickAdd)],{focusAdd:true})});document.querySelectorAll('[data-discover-like]').forEach(b=>b.onclick=e=>{e.stopPropagation();discoverPreference('like',state.discoverItems[Number(b.dataset.discoverLike)],b)});document.querySelectorAll('[data-discover-hide]').forEach(b=>b.onclick=e=>{e.stopPropagation();discoverPreference('hide',state.discoverItems[Number(b.dataset.discoverHide)],b)})}
 function discoverFiltered(items){const hide=$('discoverHideLibrary')?.checked;return (items||[]).filter(x=>!(hide&&(x.library_status||{}).in_library))}
-function discoverEmpty(title,text='Try changing your filters or refreshing Discover.'){return `<div class="discover-empty"><span>✦</span><h3>${escapeHtml(title)}</h3><p>${escapeHtml(text)}</p></div>`}
+function discoverEmpty(title,text='Try changing your filters or refreshing Discover.',retry=false){return `<div class="discover-empty"><span><i class="ui-icon film" aria-hidden="true"></i></span><h3>${escapeHtml(title)}</h3><p>${escapeHtml(text)}</p>${retry?'<button class="secondary-btn" type="button" data-discover-retry>Retry</button>':''}</div>`}
 function discoverErrorBlock(errors){const rows=(errors||[]).filter(Boolean);return rows.length?`<div class="discover-provider-warning"><b>Discover could not load all TMDB data.</b><span>${escapeHtml(rows.slice(0,2).join(' • '))}</span></div>`:''}
 function discoverSection(section){const items=discoverFiltered(section.items||[]);if(!items.length)return '';const forYouGrid=section?.id==='for_you'&&state.discoverTab==='for_you';const layout=forYouGrid?'discover-grid discover-for-you-grid':'discover-row';return `<section class="discover-section${forYouGrid?' discover-for-you-section':''}"><div class="discover-section-head"><div><h2>${escapeHtml(section.title||'Discover')}</h2><p>${escapeHtml(section.subtitle||'')}</p></div><span>${items.length} title${items.length===1?'':'s'}</span></div><div class="${layout}">${items.map(discoverCard).join('')}</div></section>`}
-function renderDiscoverHome(data,mode='home'){state.discoverItems=[];let sections=data?.sections||[];if(mode==='for_you')sections=sections.filter(x=>x.id==='for_you');const featured=mode==='home'||mode==='new'?data?.featured:null;let hero='';if(featured){const i=discoverRegister(featured);hero=`<section class="discover-hero" style="${featured.backdrop_url?`background-image:linear-gradient(90deg,rgba(5,12,20,.96),rgba(5,12,20,.45)),url('${escapeHtml(featured.backdrop_url)}')`:''}"><div class="discover-hero-poster">${discoverPosterMarkup(featured,{eager:true})}</div><div class="discover-hero-copy"><span>${mode==='new'?'NEW RELEASE SPOTLIGHT':'FEATURED FOR YOU'}</span><h2>${escapeHtml(featured.title||'')}</h2><p>${escapeHtml((featured.overview||'').slice(0,420)||'Explore this title in NewzDeck Discover.')}</p><div>${featured.year?`<b>${featured.year}</b>`:''}${discoverRatingText(featured)?`<b>${discoverRatingText(featured)}</b>`:''}${(featured.genres||[]).slice(0,3).map(g=>`<em>${escapeHtml(g)}</em>`).join('')}</div><button class="primary-btn" data-discover-open="${i}">View details</button></div></section>`}const body=sections.map(discoverSection).join('');$('discoverContent').innerHTML=discoverErrorBlock(data?.errors)+hero+(body||discoverEmpty(mode==='for_you'?'Recommendations are still learning':'No releases found'));discoverWireCards();animateDynamicSurface($('discoverContent'))}
-function discoverPaginationMarkup(data,where='bottom'){const current=Math.max(1,Number(data?.page||state.discoverPage||1)),total=Math.max(1,Number(data?.total_pages||1));if(total<=1)return '';const pages=[];for(let p=Math.max(1,current-2);p<=Math.min(total,current+2);p++)pages.push(p);if(!pages.includes(1))pages.unshift(1);if(!pages.includes(total))pages.push(total);const compact=[];let prev=0;for(const p of pages){if(prev&&p-prev>1)compact.push('gap');compact.push(p);prev=p}return `<nav class="discover-pagination ${where}" aria-label="Discover pages"><div class="discover-pagination-buttons"><button class="secondary-btn compact" data-discover-page="1" ${current<=1?'disabled':''} title="First page">« First</button><button class="secondary-btn compact" data-discover-page="${current-1}" ${current<=1?'disabled':''}>‹ Previous</button>${compact.map(p=>p==='gap'?'<span class="discover-page-gap">…</span>':`<button class="discover-page-number${p===current?' active':''}" data-discover-page="${p}" ${p===current?'aria-current="page"':''}>${p}</button>`).join('')}<button class="secondary-btn compact" data-discover-page="${current+1}" ${current>=total?'disabled':''}>Next ›</button><button class="secondary-btn compact" data-discover-page="${total}" ${current>=total?'disabled':''} title="Last available page">Last »</button></div><label class="discover-page-jump">Page <input data-discover-page-input type="number" min="1" max="${total}" value="${current}" inputmode="numeric"> <span>of ${total}</span></label></nav>`}
+function renderDiscoverHome(data,mode='home'){state.discoverItems=[];let sections=data?.sections||[];if(mode==='for_you')sections=sections.filter(x=>x.id==='for_you');const featured=mode==='home'||mode==='new'?data?.featured:null;let hero='';if(featured){const i=discoverRegister(featured);hero=`<section class="discover-hero"><div class="discover-hero-poster">${discoverPosterMarkup(featured,{eager:true})}</div><div class="discover-hero-copy"><span>${mode==='new'?'NEW RELEASE SPOTLIGHT':'FEATURED FOR YOU'}</span><h2>${escapeHtml(featured.title||'')}</h2><p>${escapeHtml((featured.overview||'').slice(0,420)||'Explore this title in NewzDeck Discover.')}</p><div>${featured.year?`<b>${featured.year}</b>`:''}${discoverRatingText(featured)?`<b>${discoverRatingText(featured)}</b>`:''}${(featured.genres||[]).slice(0,3).map(g=>`<em>${escapeHtml(g)}</em>`).join('')}</div><button class="primary-btn" data-discover-open="${i}">View details</button></div></section>`}const body=sections.map(discoverSection).join('');$('discoverContent').innerHTML=discoverErrorBlock(data?.errors)+hero+(body||discoverEmpty(mode==='for_you'?'Recommendations are still learning':'No releases found'));discoverWireCards();animateDynamicSurface($('discoverContent'))}
+function discoverPaginationMarkup(data,where='bottom'){const current=Math.max(1,Number(data?.page||state.discoverPage||1)),total=Math.max(1,Number(data?.total_pages||1));if(total<=1)return '';const pages=[];for(let p=Math.max(1,current-2);p<=Math.min(total,current+2);p++)pages.push(p);if(!pages.includes(1))pages.unshift(1);if(!pages.includes(total))pages.push(total);const compact=[];let prev=0;for(const p of pages){if(prev&&p-prev>1)compact.push('gap');compact.push(p);prev=p}return `<nav class="discover-pagination ${where}" aria-label="Discover pages"><div class="discover-pagination-buttons"><button class="secondary-btn compact icon-only" data-discover-page="1" ${current<=1?'disabled':''} title="First page" data-icon="first">First</button><button class="secondary-btn compact icon-only" title="Previous page" data-icon="left" data-discover-page="${current-1}" ${current<=1?'disabled':''}>Previous</button>${compact.map(p=>p==='gap'?'<span class="discover-page-gap">…</span>':`<button class="discover-page-number${p===current?' active':''}" data-discover-page="${p}" ${p===current?'aria-current="page"':''}>${p}</button>`).join('')}<button class="secondary-btn compact icon-only" title="Next page" data-icon="right" data-discover-page="${current+1}" ${current>=total?'disabled':''}>Next</button><button class="secondary-btn compact icon-only" data-discover-page="${total}" ${current>=total?'disabled':''} title="Last available page" data-icon="last">Last</button></div><label class="discover-page-jump">Page <input data-discover-page-input type="number" min="1" max="${total}" value="${current}" inputmode="numeric"> <span>of ${total}</span></label></nav>`}
 function wireDiscoverPagination(){document.querySelectorAll('[data-discover-page]').forEach(b=>b.onclick=()=>changeDiscoverPage(Number(b.dataset.discoverPage||1)));document.querySelectorAll('[data-discover-page-input]').forEach(inp=>{const go=()=>changeDiscoverPage(Number(inp.value||1));inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};inp.onchange=go})}
 function changeDiscoverPage(page){const max=Math.max(1,Number(document.querySelector('[data-discover-page-input]')?.max||250));const next=Math.max(1,Math.min(max,Math.round(Number(page)||1)));if(next===Number(state.discoverPage||1))return;state.discoverPage=next;els.discoverView?.scrollTo({top:0,behavior:'smooth'});loadDiscover({refresh:true})}
 function renderDiscoverBrowse(data,title='Results'){state.discoverItems=[];const items=discoverFiltered(data?.items||[]),total=Number(data?.total_results||items.length),page=Math.max(1,Number(data?.page||1)),pages=Math.max(1,Number(data?.total_pages||1));state.discoverPage=page;const availability=Number(data?.source_total_pages||0)>500?' available':'';const pager=discoverPaginationMarkup({...data,page,total_pages:pages},'top');$('discoverContent').innerHTML=discoverErrorBlock(data?.errors)+`<section class="discover-section discover-browse-section"><div class="discover-section-head discover-browse-head"><div><h2>${escapeHtml(title)}</h2><p>${total.toLocaleString()} matching title${total===1?'':'s'}${pages>1?` • page ${page} of ${pages}${availability}`:''}${Number(data?.page_size||0)?` • up to ${Number(data.page_size)} per page`:''}</p></div></div>${pager}${items.length?`<div class="discover-grid discover-browse-grid">${items.map(discoverCard).join('')}</div>`:discoverEmpty('No matching titles')}${discoverPaginationMarkup({...data,page,total_pages:pages},'bottom')}</section>`;discoverWireCards();wireDiscoverPagination();animateDynamicSurface($('discoverContent'))}
@@ -3769,25 +6348,25 @@ function renderDiscoverGenreOptions(kind){const select=$('discoverGenre');if(!se
 function initDiscoverControls(){const year=$('discoverYear');if(year&&year.options.length<=1){const now=new Date().getFullYear();for(let y=now+2;y>=1900;y--){const o=document.createElement('option');o.value=String(y);o.textContent=String(y);year.appendChild(o)}}loadDiscoverGenres(state.discoverTab==='tv'?'tv':'movie')}
 function setDiscoverFilterVisibility(){const filtered=['tv','movies'].includes(state.discoverTab);$('discoverFilters')?.classList.toggle('hidden',!filtered);if(filtered){const kind=state.discoverTab==='tv'?'tv':'movie';$('discoverKind').value=kind;$('discoverKind').disabled=true;$('discoverReleaseTypeWrap')?.classList.toggle('hidden',kind!=='movie');loadDiscoverGenres(kind)}else $('discoverKind').disabled=false;document.querySelectorAll('#discoverTabs [data-discover-tab]').forEach(b=>b.classList.toggle('active',b.dataset.discoverTab===state.discoverTab))}
 function discoverFilterPayload(kind){const sel=$('discoverGenre');return {kind,year:$('discoverYear')?.value||'',sort:$('discoverSort')?.value||'popularity',genre:sel?.value||'',genre_name:sel?.selectedOptions?.[0]?.textContent==='Any genre'?'':sel?.selectedOptions?.[0]?.textContent||'',min_rating:$('discoverMinRating')?.value||'',language:$('discoverLanguage')?.value||'',release_type:kind==='movie'?($('discoverReleaseType')?.value||''):'',page:Math.max(1,Number(state.discoverPage||1))}}
-async function loadDiscover({refresh=false}={}){if(state.activeView!=='discover')return;const token=++state.discoverLoadToken;setDiscoverFilterVisibility();const q=String($('discoverSearch')?.value||'').trim();if(q){discoverLoading(`Searching for “${q}” • page ${Math.max(1,Number(state.discoverPage||1))}…`);try{const kinds=state.discoverTab==='tv'?['tv']:state.discoverTab==='movies'?['movie']:['tv','movie'];const results=await Promise.all(kinds.map(kind=>metadataApi('/api/discover/browse',{...discoverFilterPayload(kind),query:q})));if(token!==state.discoverLoadToken)return;const items=results.flatMap(x=>x.items||[]),errors=results.flatMap(x=>x.errors||[]),total=results.reduce((n,x)=>n+Number(x.total_results||0),0),pages=Math.max(1,...results.map(x=>Number(x.total_pages||1)));renderDiscoverBrowse({items,errors,total_results:total||items.length,page:Math.max(1,Number(state.discoverPage||1)),total_pages:pages,page_size:results.reduce((n,x)=>n+Number(x.page_size||0),0)||items.length},`Search results for “${q}”`)}catch(e){if(token===state.discoverLoadToken)$('discoverContent').innerHTML=discoverEmpty('Search failed',e.message)}return}
-  if(state.discoverTab==='new'){discoverLoading('Loading new releases…');try{const data=await metadataApi('/api/discover/new',{});if(token!==state.discoverLoadToken)return;state.discover=data;renderDiscoverHome(data,'new')}catch(e){if(token===state.discoverLoadToken)$('discoverContent').innerHTML=discoverEmpty('New Releases could not load',e.message)}return}
-  if(['home','for_you'].includes(state.discoverTab)){const mode=state.discoverTab,cached=state.discoverPayloadCache?.[mode],cachedAt=Number(state.discoverPayloadCacheTs?.[mode]||0),fresh=!!cached&&(Date.now()-cachedAt)<120000;if(cached){state.discover=cached;renderDiscoverHome(cached,mode);if(fresh&&!refresh)return}else discoverLoading(mode==='for_you'?'Building your recommendations…':'Loading Discover…');try{const data=await metadataApi('/api/discover/home',{mode});if(token!==state.discoverLoadToken)return;state.discover=data;state.discoverPayloadCache[mode]=data;state.discoverPayloadCacheTs[mode]=Date.now();renderDiscoverHome(data,mode)}catch(e){if(token===state.discoverLoadToken&&!cached)$('discoverContent').innerHTML=discoverEmpty('Discover could not load',e.message);else if(token===state.discoverLoadToken&&cached)console.warn('Discover refresh failed; keeping cached page',e)}return}
-  const kind=state.discoverTab==='tv'?'tv':'movie';discoverLoading(`Loading ${kind==='tv'?'TV shows':'movies'} • page ${Math.max(1,Number(state.discoverPage||1))}…`);try{const data=await metadataApi('/api/discover/browse',discoverFilterPayload(kind));if(token!==state.discoverLoadToken)return;renderDiscoverBrowse(data,kind==='tv'?'Discover TV Shows':'Discover Movies')}catch(e){if(token===state.discoverLoadToken)$('discoverContent').innerHTML=discoverEmpty('Discover could not load',e.message)}}
+async function loadDiscover({refresh=false}={}){if(state.activeView!=='discover')return;const token=++state.discoverLoadToken;setDiscoverFilterVisibility();const q=String($('discoverSearch')?.value||'').trim();if(q){discoverLoading(`Searching for “${q}” • page ${Math.max(1,Number(state.discoverPage||1))}…`);try{const kinds=state.discoverTab==='tv'?['tv']:state.discoverTab==='movies'?['movie']:['tv','movie'];const results=await Promise.all(kinds.map(kind=>metadataApi('/api/discover/browse',{...discoverFilterPayload(kind),query:q})));if(token!==state.discoverLoadToken)return;const items=results.flatMap(x=>x.items||[]),errors=results.flatMap(x=>x.errors||[]),total=results.reduce((n,x)=>n+Number(x.total_results||0),0),pages=Math.max(1,...results.map(x=>Number(x.total_pages||1)));renderDiscoverBrowse({items,errors,total_results:total||items.length,page:Math.max(1,Number(state.discoverPage||1)),total_pages:pages,page_size:results.reduce((n,x)=>n+Number(x.page_size||0),0)||items.length},`Search results for “${q}”`)}catch(e){if(token===state.discoverLoadToken)$('discoverContent').innerHTML=discoverEmpty('Search failed',e.message,true)}return}
+  if(state.discoverTab==='new'){discoverLoading('Loading new releases…');try{const data=await metadataApi('/api/discover/new',{});if(token!==state.discoverLoadToken)return;state.discover=data;renderDiscoverHome(data,'new')}catch(e){if(token===state.discoverLoadToken)$('discoverContent').innerHTML=discoverEmpty('New Releases could not load',e.message,true)}return}
+  if(['home','for_you'].includes(state.discoverTab)){const mode=state.discoverTab,cached=state.discoverPayloadCache?.[mode],cachedAt=Number(state.discoverPayloadCacheTs?.[mode]||0),fresh=!!cached&&(Date.now()-cachedAt)<120000;if(cached){state.discover=cached;renderDiscoverHome(cached,mode);if(fresh&&!refresh)return}else discoverLoading(mode==='for_you'?'Building your recommendations…':'Loading Discover…');try{const data=await metadataApi('/api/discover/home',{mode});if(token!==state.discoverLoadToken)return;state.discover=data;state.discoverPayloadCache[mode]=data;state.discoverPayloadCacheTs[mode]=Date.now();renderDiscoverHome(data,mode)}catch(e){if(token===state.discoverLoadToken&&!cached)$('discoverContent').innerHTML=discoverEmpty('Discover could not load',e.message,true);else if(token===state.discoverLoadToken&&cached)console.warn('Discover refresh failed; keeping cached page',e)}return}
+  const kind=state.discoverTab==='tv'?'tv':'movie';discoverLoading(`Loading ${kind==='tv'?'TV shows':'movies'} • page ${Math.max(1,Number(state.discoverPage||1))}…`);try{const data=await metadataApi('/api/discover/browse',discoverFilterPayload(kind));if(token!==state.discoverLoadToken)return;renderDiscoverBrowse(data,kind==='tv'?'Discover TV Shows':'Discover Movies')}catch(e){if(token===state.discoverLoadToken)$('discoverContent').innerHTML=discoverEmpty('Discover could not load',e.message,true)}}
 function activateDiscoverTab(tab){state.discoverTab=tab||'home';state.discoverPage=1;$('discoverSearch').value='';setDiscoverFilterVisibility();loadDiscover()}
-async function discoverPreference(action,item,button=null){if(!item)return;const old=button?.textContent;if(button)button.disabled=true;try{await metadataApi('/api/discover/preference',{action,item});state.discoverPayloadCache.for_you=null;state.discoverPayloadCacheTs.for_you=0;if(action==='hide'){state.discoverPayloadCache.home=null;state.discoverPayloadCacheTs.home=0;toast(`${item.title} hidden from Discover.`);await loadDiscover({refresh:true})}else{item.liked=action==='like';toast(action==='like'?'Recommendations updated.':'Discover preference cleared.','success');if(button)button.classList.toggle('active',action==='like')}}catch(e){toast(e.message,'error')}finally{if(button){button.disabled=false;if(old!=null)button.textContent=old}}}
-function discoverFacts(item){const facts=[];if(item.year)facts.push(String(item.year));if(item.certification)facts.push(String(item.certification));if(item.runtime)facts.push(`${Math.round(Number(item.runtime))} min`);if(item.status)facts.push(String(item.status));if(item.network)facts.push(String(item.network));if(item.number_of_seasons)facts.push(`${item.number_of_seasons} season${Number(item.number_of_seasons)===1?'':'s'}`);if(item.number_of_episodes)facts.push(`${item.number_of_episodes} episodes`);if(item.language)facts.push(String(item.language).toUpperCase());if(item.rating)facts.push(`★ ${Number(item.rating).toFixed(1)}`);return facts}
-function discoverPeople(title,rows,role=false){if(!(rows||[]).length)return '';return `<section class="discover-detail-section"><h3>${escapeHtml(title)}</h3><div class="discover-people">${rows.slice(0,16).map(x=>`<div class="${x.tmdb_id?'discover-person-link':''}" ${x.tmdb_id?`data-discover-person="${x.tmdb_id}"`:''}>${x.image_url?`<img loading="lazy" src="${escapeHtml(x.image_url)}" alt="">`:'<span>●</span>'}<strong>${escapeHtml(x.name||'')}</strong>${role&&x.role?`<small>${escapeHtml(x.role)}</small>`:x.character?`<small>${escapeHtml(x.character)}</small>`:''}</div>`).join('')}</div></section>`}
+async function discoverPreference(action,item,button=null){if(!item)return;if(button)button.disabled=true;try{await metadataApi('/api/discover/preference',{action,item});state.discoverPayloadCache.for_you=null;state.discoverPayloadCacheTs.for_you=0;if(action==='hide'){state.discoverPayloadCache.home=null;state.discoverPayloadCacheTs.home=0;toast(`${item.title} hidden from Discover.`);await loadDiscover({refresh:true})}else{item.liked=action==='like';toast(action==='like'?'Recommendations updated.':'Discover preference cleared.','success');if(button)button.classList.toggle('active',action==='like')}}catch(e){toast(e.message,'error')}finally{if(button)button.disabled=false}}
+function discoverFacts(item){const facts=[];if(item.year)facts.push(String(item.year));if(item.certification)facts.push(String(item.certification));if(item.runtime)facts.push(`${Math.round(Number(item.runtime))} min`);if(item.status)facts.push(String(item.status));if(item.network)facts.push(String(item.network));if(item.number_of_seasons)facts.push(`${item.number_of_seasons} season${Number(item.number_of_seasons)===1?'':'s'}`);if(item.number_of_episodes)facts.push(`${item.number_of_episodes} episodes`);if(item.language)facts.push(String(item.language).toUpperCase());if(item.rating)facts.push(`${Number(item.rating).toFixed(1)}/10`);return facts}
+function discoverPeople(title,rows,role=false){if(!(rows||[]).length)return '';return `<section class="discover-detail-section"><h3>${escapeHtml(title)}</h3><div class="discover-people">${rows.slice(0,16).map(x=>`<div class="${x.tmdb_id?'discover-person-link':''}" ${x.tmdb_id?`data-discover-person="${x.tmdb_id}"`:''}>${x.image_url?`<img loading="lazy" src="${escapeHtml(x.image_url)}" alt="">`:'<span><i class="ui-icon person" aria-hidden="true"></i></span>'}<strong>${escapeHtml(x.name||'')}</strong>${role&&x.role?`<small>${escapeHtml(x.role)}</small>`:x.character?`<small>${escapeHtml(x.character)}</small>`:''}</div>`).join('')}</div></section>`}
 function discoverAttribution(item){return `<div class="discover-attribution">Metadata and artwork provided by <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB.</div>`}
 function discoverDetailRecommendations(title,rows){if(!(rows||[]).length)return '';return `<section class="discover-detail-section"><h3>${escapeHtml(title)}</h3><div class="discover-row discover-detail-row">${rows.slice(0,12).map(discoverCard).join('')}</div></section>`}
 function discoverReleaseDates(item){const rows=[];if(item.digital_release_date)rows.push(`Digital ${autoFmtDate(item.digital_release_date)}`);if(item.physical_release_date)rows.push(`Physical ${autoFmtDate(item.physical_release_date)}`);if(item.theatrical_release_date)rows.push(`Theatrical ${autoFmtDate(item.theatrical_release_date)}`);return rows.length?`<p class="discover-small"><b>Release dates:</b> ${escapeHtml(rows.join(' • '))}</p>`:''}
 function renderDiscoverDetailPreview(item){state.discoverCurrentDetail=item;state.discoverPersonReturn=null;$('discoverDetailTitle').textContent=item.title||'Title';$('discoverDetailEyebrow').textContent=item.kind==='tv'?'TV SERIES • TMDB':'MOVIE • TMDB';$('discoverDetailMeta').textContent=[item.year||'',discoverRatingText(item),(item.genres||[]).slice(0,3).join(' • ')].filter(Boolean).join(' • ');const backdrop=$('discoverDetailBackdrop');backdrop.style.backgroundImage=item.backdrop_url?`linear-gradient(180deg,rgba(5,11,18,.12),rgba(5,11,18,.95)),url("${String(item.backdrop_url).replace(/"/g,'')}")`:'';backdrop.classList.toggle('empty',!item.backdrop_url);$('discoverDetailBody').innerHTML=`<div class="discover-detail-main"><div class="discover-detail-poster">${discoverPosterMarkup(item)}${discoverLibraryBadge(item)}</div><div class="discover-detail-copy"><div class="discover-facts">${discoverFacts(item).map(x=>`<span>${escapeHtml(x)}</span>`).join('')}</div><p class="discover-overview">${escapeHtml(item.overview||'Loading the full TMDB overview and title details…')}</p><div class="discover-loading discover-detail-enriching"><span></span><p>Refreshing cast, recommendations, release details, and links in the background…</p></div>${discoverAttribution(item)}</div></div>`}
-function renderDiscoverDetail(item,{focusAdd=false}={}){state.discoverCurrentDetail=item;state.discoverPersonReturn=null;$('discoverDetailTitle').textContent=item.title||'Title';$('discoverDetailEyebrow').textContent=item.kind==='tv'?'TV SERIES • TMDB':'MOVIE • TMDB';$('discoverDetailMeta').textContent=[item.year||'',discoverRatingText(item),(item.genres||[]).slice(0,3).join(' • ')].filter(Boolean).join(' • ');const backdrop=$('discoverDetailBackdrop');backdrop.style.backgroundImage=item.backdrop_url?`linear-gradient(180deg,rgba(5,11,18,.12),rgba(5,11,18,.95)),url("${String(item.backdrop_url).replace(/"/g,'')}")`:'';backdrop.classList.toggle('empty',!item.backdrop_url);const status=item.library_status||{};const roots=item.kind==='tv'?(state.automation?.config?.tv_roots||[]):state.automation?.config?.movie_roots||[];const profiles=state.automation?.profiles||[];const facts=discoverFacts(item);let actions='';if(status.in_library){actions=`<button class="primary-btn" id="discoverOpenLibrary">Open in Automation</button><button class="secondary-btn" id="discoverSearchNzb">⌕ Search NZB</button>`}else{actions=`<div class="discover-add-controls"><label>Root folder<select id="discoverAddRoot"><option value="">${roots.length?'Automatic • storage-aware':'Set up root later'}</option>${roots.map(r=>`<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}</select></label><label>Quality<select id="discoverAddProfile">${profiles.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('')}</select></label><label>Monitoring<select id="discoverAddMonitor" title="Choose what NewzDeck should automatically monitor">${automationMonitoringOptions(item.kind,item.kind==='movie'?'movie':'all')}</select></label></div><button class="primary-btn" id="discoverAddAutomation">＋ Add to Automation</button><button class="secondary-btn" id="discoverSearchNzb">⌕ Search NZB Now</button>`}
-  const next=item.next_episode?.date?`<p class="discover-small"><b>Next episode:</b> S${String(item.next_episode.season||0).padStart(2,'0')}E${String(item.next_episode.episode||0).padStart(2,'0')} • ${escapeHtml(item.next_episode.name||'')} • ${escapeHtml(autoFmtDate(item.next_episode.date))}</p>`:'';const extraLinks=[item.trailer_url?`<button class="secondary-btn" id="discoverTrailerBtn">▶ Trailer</button>`:'',item.official_site?`<button class="secondary-btn" id="discoverOfficialBtn">Official site ↗</button>`:''].join('');$('discoverDetailBody').innerHTML=`<div class="discover-detail-main"><div class="discover-detail-poster">${discoverPosterMarkup(item)}${discoverLibraryBadge(item)}</div><div class="discover-detail-copy"><div class="discover-facts">${facts.map(x=>`<span>${escapeHtml(x)}</span>`).join('')}</div><p class="discover-overview">${escapeHtml(item.overview||'No overview is available from TMDB.')}</p>${next}${discoverReleaseDates(item)}${(item.companies||[]).length?`<p class="discover-small"><b>Production:</b> ${escapeHtml(item.companies.join(', '))}</p>`:''}${(item.countries||[]).length?`<p class="discover-small"><b>Country:</b> ${escapeHtml(item.countries.join(', '))}</p>`:''}<div class="discover-detail-actions">${actions}${extraLinks}<button class="discover-like-action${item.liked?' active':''}" id="discoverLikeBtn">♥ More like this</button><button class="discover-hide-action" id="discoverHideBtn">Not interested</button></div>${discoverAttribution(item)}</div></div>${discoverPeople('Cast',item.cast||[])}${discoverPeople('Creators & Crew',item.crew||[],true)}${discoverDetailRecommendations('Recommended For You',item.recommendations||[])}${discoverDetailRecommendations('Similar Titles',item.similar||[])}`;
-  $('discoverOpenLibrary')?.addEventListener('click',()=>{const id=(item.library_status||{}).library_id;if(!id)return;state.automationTab=item.kind==='tv'?'tv':'movies';setMainView('automation');renderAutomation();setTimeout(()=>openAutomationItem(id),80)});$('discoverAddAutomation')?.addEventListener('click',()=>addDiscoverToAutomation(item));$('discoverSearchNzb')?.addEventListener('click',()=>openDiscoverReleaseSearch(item));$('discoverLikeBtn')?.addEventListener('click',async e=>{await discoverPreference('like',item,e.currentTarget);e.currentTarget.textContent='♥ More like this'});$('discoverHideBtn')?.addEventListener('click',async()=>{await discoverPreference('hide',item);$('discoverDetailModal').classList.add('hidden')});$('discoverTrailerBtn')?.addEventListener('click',()=>window.open(item.trailer_url,'_blank','noopener'));$('discoverOfficialBtn')?.addEventListener('click',()=>window.open(item.official_site,'_blank','noopener'));document.querySelectorAll('[data-discover-person]').forEach(el=>el.onclick=()=>openDiscoverPerson(el.dataset.discoverPerson));discoverWireCards();if(focusAdd)setTimeout(()=>$('discoverAddRoot')?.focus(),50)}
+function renderDiscoverDetail(item,{focusAdd=false}={}){state.discoverCurrentDetail=item;state.discoverPersonReturn=null;$('discoverDetailTitle').textContent=item.title||'Title';$('discoverDetailEyebrow').textContent=item.kind==='tv'?'TV SERIES • TMDB':'MOVIE • TMDB';$('discoverDetailMeta').textContent=[item.year||'',discoverRatingText(item),(item.genres||[]).slice(0,3).join(' • ')].filter(Boolean).join(' • ');const backdrop=$('discoverDetailBackdrop');backdrop.style.backgroundImage=item.backdrop_url?`linear-gradient(180deg,rgba(5,11,18,.12),rgba(5,11,18,.95)),url("${String(item.backdrop_url).replace(/"/g,'')}")`:'';backdrop.classList.toggle('empty',!item.backdrop_url);const status=item.library_status||{};const roots=item.kind==='tv'?(state.automation?.config?.tv_roots||[]):state.automation?.config?.movie_roots||[];const profiles=state.automation?.profiles||[];const facts=discoverFacts(item);let actions='';if(status.in_library){actions=`<button class="primary-btn" id="discoverOpenLibrary">Open in Automation</button><button class="secondary-btn" id="discoverSearchNzb" data-icon="search">Search NZB</button>`}else{actions=`<div class="discover-add-controls"><label>Root folder<select id="discoverAddRoot"><option value="">${roots.length?'Automatic • storage-aware':'Set up root later'}</option>${roots.map(r=>`<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}</select></label><label>Quality<select id="discoverAddProfile">${profiles.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('')}</select></label><label>Monitoring<select id="discoverAddMonitor" title="Choose what NewzDeck should automatically monitor">${automationMonitoringOptions(item.kind,item.kind==='movie'?'movie':'all')}</select></label></div><button class="primary-btn" id="discoverAddAutomation" data-icon="plus">Add to Automation</button><button class="secondary-btn" id="discoverSearchNzb" data-icon="search">Search NZB now</button>`}
+  const next=item.next_episode?.date?`<p class="discover-small"><b>Next episode:</b> S${String(item.next_episode.season||0).padStart(2,'0')}E${String(item.next_episode.episode||0).padStart(2,'0')} • ${escapeHtml(item.next_episode.name||'')} • ${escapeHtml(autoFmtDate(item.next_episode.date))}</p>`:'';const extraLinks=[item.trailer_url?`<button class="secondary-btn" id="discoverTrailerBtn" data-icon="play">Trailer</button>`:'',item.official_site?`<button class="secondary-btn" id="discoverOfficialBtn" data-icon="external">Official site</button>`:''].join('');$('discoverDetailBody').innerHTML=`<div class="discover-detail-main"><div class="discover-detail-poster">${discoverPosterMarkup(item)}${discoverLibraryBadge(item)}</div><div class="discover-detail-copy"><div class="discover-facts">${facts.map(x=>`<span>${escapeHtml(x)}</span>`).join('')}</div><p class="discover-overview">${escapeHtml(item.overview||'No overview is available from TMDB.')}</p>${next}${discoverReleaseDates(item)}${(item.companies||[]).length?`<p class="discover-small"><b>Production:</b> ${escapeHtml(item.companies.join(', '))}</p>`:''}${(item.countries||[]).length?`<p class="discover-small"><b>Country:</b> ${escapeHtml(item.countries.join(', '))}</p>`:''}<div class="discover-detail-actions">${actions}${extraLinks}<button class="discover-like-action${item.liked?' active':''}" id="discoverLikeBtn" data-icon="heart">More like this</button><button class="discover-hide-action" id="discoverHideBtn" data-icon="block">Not interested</button></div>${discoverAttribution(item)}</div></div>${discoverPeople('Cast',item.cast||[])}${discoverPeople('Creators & Crew',item.crew||[],true)}${discoverDetailRecommendations('Recommended For You',item.recommendations||[])}${discoverDetailRecommendations('Similar Titles',item.similar||[])}`;
+  $('discoverOpenLibrary')?.addEventListener('click',()=>{const id=(item.library_status||{}).library_id;if(!id)return;state.automationTab=item.kind==='tv'?'tv':'movies';setMainView('automation');renderAutomation();setTimeout(()=>openAutomationItem(id),80)});$('discoverAddAutomation')?.addEventListener('click',()=>addDiscoverToAutomation(item));$('discoverSearchNzb')?.addEventListener('click',()=>openDiscoverReleaseSearch(item));$('discoverLikeBtn')?.addEventListener('click',async e=>{await discoverPreference('like',item,e.currentTarget);e.currentTarget.textContent='More like this'});$('discoverHideBtn')?.addEventListener('click',async()=>{await discoverPreference('hide',item);$('discoverDetailModal').classList.add('hidden')});$('discoverTrailerBtn')?.addEventListener('click',()=>window.open(item.trailer_url,'_blank','noopener'));$('discoverOfficialBtn')?.addEventListener('click',()=>window.open(item.official_site,'_blank','noopener'));document.querySelectorAll('[data-discover-person]').forEach(el=>el.onclick=()=>openDiscoverPerson(el.dataset.discoverPerson));discoverWireCards();if(focusAdd)setTimeout(()=>$('discoverAddRoot')?.focus(),50)}
 async function openDiscoverDetail(item,opts={}){if(!item)return;const token=++state.discoverDetailToken;$('discoverDetailModal').classList.remove('hidden');const cached=discoverCachedDetail(item);if(cached&&state.automation)renderDiscoverDetail(cached,opts);else renderDiscoverDetailPreview(cached||item);try{const automationReady=state.automation?Promise.resolve(true):loadAutomation({quiet:true,render:false});const detailReady=cached?api('/api/discover/detail',discoverDetailRequestPayload(item,'open'),{timeoutMs:3500,timeoutMessage:'NewzDeck could not refresh this cached Discover view.'}).then(d=>d.item||cached).catch(()=>cached):fetchDiscoverDetail(item);const [,detail]=await Promise.all([automationReady,detailReady]);if(token!==state.discoverDetailToken||$('discoverDetailModal').classList.contains('hidden'))return;const value=detail||cached||item;state.discoverDetailCache[discoverDetailKey(item)]=value;state.discoverDetailCacheTs[discoverDetailKey(item)]=Date.now();renderDiscoverDetail(value,opts)}catch(e){if(token===state.discoverDetailToken)$('discoverDetailBody').innerHTML=discoverEmpty('Could not load title details',e.message)}}
-async function openDiscoverPerson(tmdbId){if(!tmdbId)return;state.discoverPersonReturn=state.discoverCurrentDetail;$('discoverDetailEyebrow').textContent='PERSON • TMDB';$('discoverDetailTitle').textContent='Loading…';$('discoverDetailMeta').textContent='';$('discoverDetailBackdrop').style.backgroundImage='';$('discoverDetailBackdrop').classList.add('empty');$('discoverDetailBody').innerHTML='<div class="discover-loading"><span></span><p>Loading person and filmography…</p></div>';try{const d=await metadataApi('/api/discover/person',{tmdb_id:tmdbId}),p=d.person||{};$('discoverDetailTitle').textContent=p.name||'Person';$('discoverDetailMeta').textContent=[p.department,p.birthday,p.place_of_birth].filter(Boolean).join(' • ');$('discoverDetailBody').innerHTML=`<div class="discover-detail-main"><div class="discover-person-profile">${p.profile_url?`<img src="${escapeHtml(p.profile_url)}" alt="">`:`<div class="discover-poster-fallback"><strong>${escapeHtml(p.name||'')}</strong></div>`}</div><div class="discover-detail-copy"><button class="secondary-btn compact" id="discoverPersonBack">← Back to title</button><p class="discover-overview discover-person-bio">${escapeHtml(p.biography||'No biography is available from TMDB.')}</p>${p.homepage?`<button class="secondary-btn" id="discoverPersonSite">Official site ↗</button>`:''}${discoverAttribution({})}</div></div><section class="discover-detail-section"><h3>Known For / Filmography</h3><div class="discover-grid discover-person-credits">${(p.credits||[]).slice(0,30).map(discoverCard).join('')}</div></section>`;$('discoverPersonBack').onclick=()=>{if(state.discoverPersonReturn)renderDiscoverDetail(state.discoverPersonReturn)};$('discoverPersonSite')?.addEventListener('click',()=>window.open(p.homepage,'_blank','noopener'));discoverWireCards()}catch(e){$('discoverDetailBody').innerHTML=discoverEmpty('Could not load person details',e.message)}}
+async function openDiscoverPerson(tmdbId){if(!tmdbId)return;state.discoverPersonReturn=state.discoverCurrentDetail;$('discoverDetailEyebrow').textContent='PERSON • TMDB';$('discoverDetailTitle').textContent='Loading…';$('discoverDetailMeta').textContent='';$('discoverDetailBackdrop').style.backgroundImage='';$('discoverDetailBackdrop').classList.add('empty');$('discoverDetailBody').innerHTML='<div class="discover-loading"><span></span><p>Loading person and filmography…</p></div>';try{const d=await metadataApi('/api/discover/person',{tmdb_id:tmdbId}),p=d.person||{};$('discoverDetailTitle').textContent=p.name||'Person';$('discoverDetailMeta').textContent=[p.department,p.birthday,p.place_of_birth].filter(Boolean).join(' • ');$('discoverDetailBody').innerHTML=`<div class="discover-detail-main"><div class="discover-person-profile">${p.profile_url?`<img src="${escapeHtml(p.profile_url)}" alt="">`:`<div class="discover-poster-fallback"><strong>${escapeHtml(p.name||'')}</strong></div>`}</div><div class="discover-detail-copy"><button class="secondary-btn compact" id="discoverPersonBack" data-icon="left">Back to title</button><p class="discover-overview discover-person-bio">${escapeHtml(p.biography||'No biography is available from TMDB.')}</p>${p.homepage?`<button class="secondary-btn" id="discoverPersonSite" data-icon="external">Official site</button>`:''}${discoverAttribution({})}</div></div><section class="discover-detail-section"><h3>Known For / Filmography</h3><div class="discover-grid discover-person-credits">${(p.credits||[]).slice(0,30).map(discoverCard).join('')}</div></section>`;$('discoverPersonBack').onclick=()=>{if(state.discoverPersonReturn)renderDiscoverDetail(state.discoverPersonReturn)};$('discoverPersonSite')?.addEventListener('click',()=>window.open(p.homepage,'_blank','noopener'));discoverWireCards()}catch(e){$('discoverDetailBody').innerHTML=discoverEmpty('Could not load person details',e.message)}}
 async function addDiscoverToAutomation(item){const b=$('discoverAddAutomation'),old=b?.textContent;if(b){b.disabled=true;b.textContent='Adding…'}try{const mode=$('discoverAddMonitor')?.value||automationMonitoringMode(item.kind),payload={provider:'tmdb',metadata_id:String(item.metadata_id||item.tmdb_id||''),tmdb_id:item.tmdb_id,kind:item.kind,title:item.title,year:item.year,poster_url:item.poster_url||'',overview:item.overview||'',genres:item.genres||[],rating:item.rating,network:item.network||'',monitored:mode!=='none',monitor_mode:mode,quality_profile_id:$('discoverAddProfile')?.value||'',root_folder:$('discoverAddRoot')?.value||''};const d=await api('/api/automation/media/add',payload);await loadAutomation({quiet:true});item.library_status={in_library:true,library_id:d.item.id,monitored:mode!=='none',wanted:false,has_file:false};toast(`${item.title} added • ${automationMonitoringChoices(item.kind).find(x=>x.value===mode)?.label||'Monitoring configured'}.`,'success');renderDiscoverDetail(item)}catch(e){toast(e.message,'error');if(b){b.disabled=false;b.textContent=old}}}
-function renderDiscoverReleaseRows(item,d){const rows=d.releases||[];$('releaseSearchTitle').textContent=item.title;$('releaseSearchSubtitle').textContent=`Discover search • ${Number(d.searched_indexers||0)} enabled indexer${Number(d.searched_indexers||0)===1?'':'s'} • Grab organizes once without adding to Automation`;$('releaseSearchBody').innerHTML=(d.errors||[]).map(x=>`<div class="release-indexer-error">${escapeHtml(x.indexer)}: ${escapeHtml(x.error)}</div>`).join('')+(rows.length?`<div class="release-table"><div class="release-row header"><span>Release</span><span>Quality</span><span>Size</span><span>Age</span><span>Score</span><span></span></div>${rows.map((r,i)=>{const age=r.published?Math.max(0,(Date.now()/1000-r.published)/86400):null;return `<div class="release-row ${r.accepted?'accepted':'rejected'}"><span><strong>${escapeHtml(r.title)}</strong><small>${escapeHtml(r.indexer||'')} • ${escapeHtml((r.reasons||[]).join(' • '))}</small></span><span>${escapeHtml(r.parsed?.quality||'Unknown')}<small>${r.current_quality&&r.current_quality!=='Unknown'?`Current: ${escapeHtml(r.current_quality)} → `:''}${escapeHtml([r.parsed?.codec,r.parsed?.hdr,r.parsed?.audio].filter(Boolean).join(' • '))}${r.automatic_eligible?' • AUTO OK':' • MANUAL ONLY'}</small></span><span>${r.size?formatBytes(r.size):'—'}</span><span>${age==null?'—':age<1?`${Math.max(1,Math.round(age*24))}h`:`${Math.round(age)}d`}</span><span><b class="release-score ${r.score>=0?'positive':'negative'}">${r.score>=0?'+':''}${r.score}</b></span><span><button class="primary-btn compact" data-grab-discover-release="${i}">Grab & Organize</button></span></div>`}).join('')}</div>`:automationEmpty('⌕','No releases found','Add or configure a Newznab indexer, or try again later.'));document.querySelectorAll('[data-grab-discover-release]').forEach(b=>b.onclick=()=>grabAutomationRelease(rows[Number(b.dataset.grabDiscoverRelease)],b))}
+function renderDiscoverReleaseRows(item,d){const rows=d.releases||[];$('releaseSearchTitle').textContent=item.title;$('releaseSearchSubtitle').textContent=`Discover search • ${Number(d.searched_indexers||0)} enabled indexer${Number(d.searched_indexers||0)===1?'':'s'} • Grab organizes once without adding to Automation`;$('releaseSearchBody').innerHTML=(d.errors||[]).map(x=>`<div class="release-indexer-error">${escapeHtml(x.indexer)}: ${escapeHtml(x.error)}</div>`).join('')+(rows.length?`<div class="release-table"><div class="release-row header"><span>Release</span><span>Quality</span><span>Size</span><span>Age</span><span>Score</span><span></span></div>${rows.map((r,i)=>{const age=r.published?Math.max(0,(Date.now()/1000-r.published)/86400):null;return `<div class="release-row ${r.accepted?'accepted':'rejected'}"><span><strong>${escapeHtml(r.title)}</strong><small>${escapeHtml(r.indexer||'')} • ${escapeHtml((r.reasons||[]).join(' • '))}</small></span><span>${escapeHtml(r.parsed?.quality||'Unknown')}<small>${r.current_quality&&r.current_quality!=='Unknown'?`Current: ${escapeHtml(r.current_quality)} → `:''}${escapeHtml([r.parsed?.codec,r.parsed?.hdr,r.parsed?.audio].filter(Boolean).join(' • '))}${r.automatic_eligible?' • AUTO OK':' • MANUAL ONLY'}</small></span><span>${r.size?formatBytes(r.size):'—'}</span><span>${age==null?'—':age<1?`${Math.max(1,Math.round(age*24))}h`:`${Math.round(age)}d`}</span><span><b class="release-score ${r.score>=0?'positive':'negative'}">${r.score>=0?'+':''}${r.score}</b></span><span><button class="secondary-btn compact" data-grab-discover-release="${i}">${r.accepted?'Grab & Organize':'Grab anyway'}</button></span></div>`}).join('')}</div>`:automationEmpty('⌕','No releases found','Add or configure a Newznab indexer, or try again later.'));document.querySelectorAll('[data-grab-discover-release]').forEach(b=>b.onclick=()=>grabAutomationRelease(rows[Number(b.dataset.grabDiscoverRelease)],b))}
 async function openDiscoverReleaseSearch(item){const libraryId=(item.library_status||{}).library_id;if(libraryId){$('discoverDetailModal').classList.add('hidden');return openReleaseSearch(libraryId)}$('releaseSearchTitle').textContent=item.title;$('releaseSearchSubtitle').textContent='Searching enabled Newznab indexers from Discover…';$('releaseSearchBody').innerHTML='<div class="release-loading">Searching indexers and scoring releases…</div>';$('releaseSearchModal').classList.remove('hidden');try{const d=await metadataApi('/api/discover/releases/search',{kind:item.kind,title:item.title,year:item.year,tmdb_id:item.tmdb_id||item.metadata_id||'',metadata_id:item.metadata_id||item.tmdb_id||'',provider:item.provider||item.metadata_provider||'tmdb',root_folder:$('discoverAddRoot')?.value||'',quality_profile_id:$('discoverAddProfile')?.value||''});renderDiscoverReleaseRows(item,d)}catch(e){$('releaseSearchBody').innerHTML=automationEmpty('!','Search failed',e.message)}}
 
 
@@ -3821,7 +6400,7 @@ function updateAutomationLiveIndicators(){
     if(status){
       const enabled=!!c.automatic_grab_enabled;
       status.className=`setup-status ${enabled?(q.active?'warning':'good'):''}`;
-      status.textContent=enabled?(q.active?`◷ Quiet hours • resumes ${q.resume_ts?new Date(Number(q.resume_ts)*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):c.automatic_quiet_end}`:(a.running?`● ${automationRunDetail(a)}`:'✓ Continuous Automation enabled')):'Continuous Automation is off';
+      status.textContent=enabled?(q.active?`Quiet hours • resumes ${q.resume_ts?new Date(Number(q.resume_ts)*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):c.automatic_quiet_end}`:(a.running?`${automationRunDetail(a)}`:'Continuous Automation enabled')):'Continuous Automation is off';
     }
     const runtime=$('automationContent')?.querySelector('.continuous-runtime-strip');
     if(runtime){const cells=runtime.querySelectorAll('b');if(cells[0])cells[0].textContent=c.automatic_feed_enabled?`${Number(a.last_feed_count||0)} recent`:'Off';if(cells[1])cells[1].textContent=String(Number(a.last_feed_matches||0));if(cells[2])cells[2].textContent=String(Number(a.active_targets||0));if(cells[3])cells[3].textContent=autoTimeUntil(a.next_cycle_ts)}
@@ -3891,11 +6470,12 @@ function primeAutomationSidebarCounts(){
   // summary is loaded. Positive sidebar counts remain protected during startup.
   for(const delay of [500,5000,15000])setTimeout(()=>{if(!state.automation)void loadAutomation({quiet:true,render:false,background:true})},delay);
 }
-async function activateAutomationTab(tab){state.automationTab=tab||'tv';document.querySelectorAll('#automationTabs [data-auto-tab]').forEach(b=>b.classList.toggle('active',b.dataset.autoTab===state.automationTab));document.querySelectorAll('.sidebar [data-auto-tab]').forEach(b=>b.classList.toggle('active',state.activeView==='automation'&&b.dataset.autoTab===state.automationTab));if(state.activeView!=='automation')setMainView('automation');if(!state.automation){$('automationContent').innerHTML=automationEmpty('◌','Loading automation…','Reading your media automation configuration.');await loadAutomation({quiet:false});}renderAutomation();}
+async function activateAutomationTab(tab){const tabChanged=state.automationTab!==(tab||'tv');state.automationTab=tab||'tv';if(state.automationTab==='health')state.healthTab='automation';if(tabChanged&&els.automationView)els.automationView.scrollTop=0;document.querySelectorAll('#automationTabs [data-auto-tab]').forEach(b=>b.classList.toggle('active',b.dataset.autoTab===state.automationTab));updateAutomationNav();if(state.activeView!=='automation')setMainView('automation');if(!state.automation){$('automationContent').innerHTML=automationEmpty('◌','Loading automation…','Reading your media automation configuration.');await loadAutomation({quiet:false});}renderAutomation();if(tabChanged&&els.automationView)els.automationView.scrollTop=0;}
 function setAutomationTab(tab){void activateAutomationTab(tab)}
 function openAutomationSetup(){void activateAutomationTab('setup')}
 function openAutomationIndexers(){void activateAutomationTab('indexers')}
-function automationEmpty(icon,title,text,button=''){return `<div class="automation-empty"><span>${icon}</span><h3>${escapeHtml(title)}</h3><p>${escapeHtml(text)}</p>${button}</div>`}
+const EMPTY_ICONS={'◌':'loading','▣':'tv','◈':'film','★':'star','✓':'check','▦':'grid','◷':'clock','◇':'folder','⌁':'empty','⌕':'search','!':'alert'};
+function automationEmpty(icon,title,text,button=''){return `<div class="automation-empty"><span><i class="ui-icon ${EMPTY_ICONS[icon]||icon}" aria-hidden="true"></i></span><h3>${escapeHtml(title)}</h3><p>${escapeHtml(text)}</p>${button}</div>`}
 function automationLibraryCard(item){
   let status='';let missing=0,total=0,have=0;
   if(item.kind==='tv'){for(const s of item.seasons||[])for(const ep of s.episodes||[]){total++;if(ep.has_file)have++;else if(ep.monitored!==false&&ep.air_date&&ep.air_date<=new Date().toISOString().slice(0,10))missing++}status=`${have}/${total} episodes${missing?` • ${missing} missing`:''}`}
@@ -3908,8 +6488,8 @@ function automationLibraryCard(item){
 function automationLibrarySortLabel(item){return String(item?.title||item?.library_title||'').trim()}
 function automationLibrarySortKey(item){const label=automationLibrarySortLabel(item),withoutArticle=label.replace(/^(?:the|an|a)\s+/i,'').trim();return withoutArticle||label}
 function compareAutomationLibraryItems(a,b){const options={sensitivity:'base',numeric:true},keyOrder=automationLibrarySortKey(a).localeCompare(automationLibrarySortKey(b),undefined,options);if(keyOrder)return keyOrder;const titleOrder=automationLibrarySortLabel(a).localeCompare(automationLibrarySortLabel(b),undefined,options);if(titleOrder)return titleOrder;const yearOrder=Number(a?.year||0)-Number(b?.year||0);if(yearOrder)return yearOrder;return String(a?.id||'').localeCompare(String(b?.id||''),undefined,options)}
-function renderAutomationLibrary(kind){const items=(state.automation?.library||[]).filter(x=>x.kind===kind).slice().sort(compareAutomationLibraryItems);$('automationTitle').textContent=kind==='tv'?'TV Library':'Movie Library';$('automationSubtitle').textContent=kind==='tv'?'Monitor series, seasons, and individual episodes.':'Monitor movies and identify missing or upgradeable files.';$('automationAddBtn').classList.remove('hidden');$('automationScanBtn').classList.remove('hidden');$('automationContent').innerHTML=items.length?`<div class="automation-library-grid">${items.map(automationLibraryCard).join('')}</div>`:automationEmpty(kind==='tv'?'▣':'◈',kind==='tv'?'No TV series yet':'No movies yet',`Add your first ${kind==='tv'?'series':'movie'} to begin monitoring.`,`<button class="primary-btn" id="autoEmptyAdd">＋ Add ${kind==='tv'?'series':'movie'}</button>`);$('autoEmptyAdd')?.addEventListener('click',openAutomationAdd);document.querySelectorAll('[data-open-auto]').forEach(b=>b.onclick=e=>{e.stopPropagation();openAutomationItem(b.dataset.openAuto)});document.querySelectorAll('[data-auto-item]').forEach(c=>c.onclick=()=>openAutomationItem(c.dataset.autoItem))}
-function wantedRow(x,type){const current=type==='upgrade'?`<span class="wanted-current">${escapeHtml(x.upgrade_path||`Current: ${x.current_quality||'Unknown'} → ${x.cutoff||'cutoff'}`)}</span>`:'';const auto=(state.automation?.automatic?.target_states||{})[x.target_key||'']||{},policy=x.automation_policy||{};const labels={queued:'QUEUED',grabbed:'QUEUED',queueing:'QUEUEING',searching:'SEARCHING',waiting:'WAITING',needs_root:'ROOT OFFLINE',error:'RETRYING',retrying:'RETRYING',downloading:'DOWNLOADING',processing:'PROCESSING',cancelling:'CANCELLING',release_detected:'RELEASE FOUND',quiet_hours:'QUIET',imported:'IMPORTED'};const pct=Number(auto.progress||0)>0?` ${Math.round(Number(auto.progress))}%`:'';const ast=labels[auto.status]?`<span class="wanted-pill auto ${escapeHtml(auto.status)}" title="${escapeHtml(auto.message||'')}">${labels[auto.status]}${pct}</span>`:'';const pst=policy.label?`<span class="wanted-pill policy ${escapeHtml(policy.status||'')}" title="${escapeHtml(policy.message||'')}">${escapeHtml(policy.label)}</span>`:'';const availability=x.kind==='movie'&&x.availability?` • ${x.availability==='home'?'Digital/physical release':x.availability==='assumed_home'?'Home-release fallback':'Theatrical release'}`:'';const why=`<span class="wanted-why"><b>${escapeHtml(x.reason_label|| (type==='upgrade'?'Quality upgrade wanted':'Missing file'))}</b><small>${escapeHtml(x.reason_detail||'')}${policy.message?` • ${escapeHtml(policy.message)}`:''}${auto.last_selection_reason?` • Last choice: ${escapeHtml(auto.last_selection_reason)}`:''}</small></span>`;return `<div class="wanted-row ${policy.status&&policy.status!=='eligible'&&policy.status!=='manual'?'policy-paused':''}"><div><strong>${escapeHtml(x.label)}</strong><small>${escapeHtml(x.episode_name||'')}${x.date?` • ${autoFmtDate(x.date)}`:''}${availability}${auto.message?` • ${escapeHtml(auto.message)}`:''}</small></div>${why}${current}<span class="wanted-pill ${type}">${type==='upgrade'?'UPGRADE':'MISSING'}</span>${pst}${ast}<button class="primary-btn compact" data-release-search="${escapeHtml(x.item_id)}" data-season="${x.season??''}" data-episode="${x.episode??''}">Search releases</button></div>`}
+function renderAutomationLibrary(kind){const items=(state.automation?.library||[]).filter(x=>x.kind===kind).slice().sort(compareAutomationLibraryItems);$('automationTitle').textContent=kind==='tv'?'TV Library':'Movie Library';$('automationSubtitle').textContent=kind==='tv'?'Monitor series, seasons, and individual episodes.':'Monitor movies and identify missing or upgradeable files.';$('automationAddBtn').classList.remove('hidden');$('automationScanBtn').classList.remove('hidden');$('automationContent').innerHTML=items.length?`<div class="automation-library-grid">${items.map(automationLibraryCard).join('')}</div>`:automationEmpty(kind==='tv'?'▣':'◈',kind==='tv'?'No TV series yet':'No movies yet',`Add your first ${kind==='tv'?'series':'movie'} to begin monitoring.`,`<button class="secondary-btn" id="autoEmptyAdd" data-icon="plus">Add ${kind==='tv'?'series':'movie'}</button>`);$('autoEmptyAdd')?.addEventListener('click',openAutomationAdd);document.querySelectorAll('[data-open-auto]').forEach(b=>b.onclick=e=>{e.stopPropagation();openAutomationItem(b.dataset.openAuto)});document.querySelectorAll('[data-auto-item]').forEach(c=>c.onclick=()=>openAutomationItem(c.dataset.autoItem))}
+function wantedRow(x,type){const current=type==='upgrade'?`<span class="wanted-current">${escapeHtml(x.upgrade_path||`Current: ${x.current_quality||'Unknown'} → ${x.cutoff||'cutoff'}`)}</span>`:'';const auto=(state.automation?.automatic?.target_states||{})[x.target_key||'']||{},policy=x.automation_policy||{};const labels={queued:'QUEUED',grabbed:'QUEUED',queueing:'QUEUEING',searching:'SEARCHING',waiting:'WAITING',needs_root:'ROOT OFFLINE',error:'RETRYING',retrying:'RETRYING',downloading:'DOWNLOADING',processing:'PROCESSING',cancelling:'CANCELLING',release_detected:'RELEASE FOUND',quiet_hours:'QUIET',imported:'IMPORTED'};const pct=Number(auto.progress||0)>0?` ${Math.round(Number(auto.progress))}%`:'';const ast=labels[auto.status]?`<span class="wanted-pill auto ${escapeHtml(auto.status)}" title="${escapeHtml(auto.message||'')}">${labels[auto.status]}${pct}</span>`:'';const pst=policy.label?`<span class="wanted-pill policy ${escapeHtml(policy.status||'')}" title="${escapeHtml(policy.message||'')}">${escapeHtml(policy.label)}</span>`:'';const availability=x.kind==='movie'&&x.availability?` • ${x.availability==='home'?'Digital/physical release':x.availability==='assumed_home'?'Home-release fallback':'Theatrical release'}`:'';const why=`<span class="wanted-why"><b>${escapeHtml(x.reason_label|| (type==='upgrade'?'Quality upgrade wanted':'Missing file'))}</b><small>${escapeHtml(x.reason_detail||'')}${policy.message?` • ${escapeHtml(policy.message)}`:''}${auto.last_selection_reason?` • Last choice: ${escapeHtml(auto.last_selection_reason)}`:''}</small></span>`;return `<div class="wanted-row ${policy.status&&policy.status!=='eligible'&&policy.status!=='manual'?'policy-paused':''}"><div><strong>${escapeHtml(x.label)}</strong><small>${escapeHtml(x.episode_name||'')}${x.date?` • ${autoFmtDate(x.date)}`:''}${availability}${auto.message?` • ${escapeHtml(auto.message)}`:''}</small></div><div class="wanted-detail">${why}${current}</div><span class="wanted-pills"><span class="wanted-pill ${type}">${type==='upgrade'?'UPGRADE':'MISSING'}</span>${pst}${ast}</span><button class="secondary-btn compact" data-release-search="${escapeHtml(x.item_id)}" data-season="${x.season??''}" data-episode="${x.episode??''}" data-icon="search">Search releases</button></div>`}
 function autoTimeUntil(ts){const n=Number(ts||0);if(!n)return '—';const sec=Math.round(n-Date.now()/1000);if(sec<=0)return 'Due now';if(sec<90)return `${sec}s`;const m=Math.round(sec/60);if(m<90)return `${m} min`;const h=Math.round(m/60);return `${h} hr`}
 function automationRunDetail(a){
   if(!a?.running)return '';
@@ -3928,7 +6508,7 @@ function renderAutomationWanted(){
   const banner=`<div class="automation-card continuous-automation-banner"><div class="automation-card-head"><div><b>${c.automatic_grab_enabled?'Continuous Automation':'Automatic Downloads OFF'}</b><small>${!c.automatic_grab_enabled?'Enable Continuous Automation in Setup to search and grab monitored releases automatically.':q.active?`New grabs are deferred until ${new Date(Number(q.resume_ts||0)*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}. RSS monitoring continues in the background.`:(a.running?automationRunDetail(a):a.last_result||'NewzDeck is monitoring the Wanted list in the background.')}</small></div><span class="setup-status ${modeClass}">${mode}</span></div>${c.automatic_grab_enabled?`<div class="continuous-status-grid"><div><span>RELEASE FEED</span><strong>${c.automatic_feed_enabled?`${Number(a.last_feed_count||0)} recent`:'OFF'}</strong><small>${c.automatic_feed_enabled?`next poll ${autoTimeUntil(a.next_feed_poll_ts)}`:'Enable in Setup'}</small></div><div><span>LAST MATCHES</span><strong>${Number(a.last_feed_matches||0)}</strong><small>RSS/new-release candidates</small></div><div><span>ACTIVE TARGETS</span><strong>${Number(a.active_targets||0)}</strong><small>queued / downloading / processing</small></div><div><span>NEXT CYCLE</span><strong>${a.running?'In progress':autoTimeUntil(a.next_cycle_ts)}</strong><small>${a.running&&Number(a.running_seconds||0)>0?`${Math.max(1,Math.round(Number(a.running_seconds)/60))} min elapsed`:a.smart_retry_enabled?'smart retry active':'fixed retry schedule'}</small></div></div>`:''}</div>`;
   const pc=w.policy_counts||{},backlogPaused=Number(pc.backlog_paused||0),upgradesPaused=Number(pc.upgrades_paused||0),pausedTotal=backlogPaused+upgradesPaused;
   const policyCallout=c.automatic_grab_enabled&&pausedTotal?`<div class="wanted-policy-callout"><div><b>${pausedTotal} Wanted item${pausedTotal===1?' is':'s are'} paused by Automation settings</b><small>${backlogPaused?`${backlogPaused} existing backlog item${backlogPaused===1?'':'s'} will stay visible here but will not be searched automatically while <strong>Search existing missing backlog</strong> is off.`:''}${backlogPaused&&upgradesPaused?' ':''}${upgradesPaused?`${upgradesPaused} quality upgrade${upgradesPaused===1?' is':'s are'} waiting because <strong>Automatically grab quality upgrades</strong> is off.`:''} Manual <strong>Search releases</strong> always remains available.</small></div><button class="secondary-btn compact" id="wantedPolicySetupBtn">Review Automation settings</button></div>`:'';
-  $('automationContent').innerHTML=banner+policyCallout+`<div class="wanted-section"><div class="automation-section-head"><div><div class="eyebrow">MISSING</div><h2>${w.missing.length} item${w.missing.length===1?'':'s'}</h2></div></div>${w.missing.length?w.missing.map(x=>wantedRow(x,'missing')).join(''):automationEmpty('✓','Nothing missing','All released monitored media is present.')}</div><div class="wanted-section"><div class="automation-section-head"><div><div class="eyebrow">QUALITY UPGRADES</div><h2>${w.upgrades.length} item${w.upgrades.length===1?'':'s'}</h2></div></div>${w.upgrades.length?w.upgrades.map(x=>wantedRow(x,'upgrade')).join(''):automationEmpty('★','No upgrades wanted','Everything currently meets its profile cutoff.')}</div>`;$('wantedPolicySetupBtn')?.addEventListener('click',()=>setAutomationTab('setup'));wireReleaseSearchButtons()
+  $('automationContent').innerHTML=banner+policyCallout+`<div class="wanted-section"><div class="automation-section-head"><div><h2>Missing <small>${w.missing.length}</small></h2></div></div>${w.missing.length?w.missing.map(x=>wantedRow(x,'missing')).join(''):automationEmpty('✓','Nothing missing','All released monitored media is present.')}</div><div class="wanted-section"><div class="automation-section-head"><div><h2>Quality upgrades <small>${w.upgrades.length}</small></h2></div></div>${w.upgrades.length?w.upgrades.map(x=>wantedRow(x,'upgrade')).join(''):automationEmpty('★','No upgrades wanted','Everything currently meets its profile cutoff.')}</div>`;$('wantedPolicySetupBtn')?.addEventListener('click',()=>setAutomationTab('setup'));wireReleaseSearchButtons()
 }
 function calendarLocalDate(d=new Date()){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${day}`}
 function calendarDateObj(value){const m=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?new Date(Number(m[1]),Number(m[2])-1,Number(m[3]),12,0,0):new Date(value)}
@@ -3939,19 +6519,21 @@ function calendarFilteredEvents(){let events=[...(state.automation?.calendar||[]
 function calendarEventPoster(e,cls=''){return e.poster_url?`<img class="${cls}" src="${escapeHtml(e.poster_url)}" alt="" loading="lazy">`:`<div class="calendar-poster-placeholder ${cls}">${e.kind==='tv'?'TV':'MOVIE'}</div>`}
 function calendarEventTitle(e){return e.kind==='tv'?`${escapeHtml(e.label||'')} <span>${escapeHtml(e.subtitle||'')}</span>`:`${escapeHtml(e.label||'')} <span>${escapeHtml(e.subtitle||'')}</span>`}
 function calendarOpenItem(id){if(id)openAutomationItem(id)}
-function calendarSetView(view){state.automationCalendarView=view==='month'?'month':'guide';localStorage.setItem('newzdeckAutomationCalendarView',state.automationCalendarView);renderAutomationCalendar()}
+function calendarSetView(view){state.automationCalendarView=view==='month'?'month':'guide';writeBrowserPreference('newzdeckAutomationCalendarView',state.automationCalendarView);renderAutomationCalendar()}
 function calendarSetMonth(offset=0){let d;if(state.automationCalendarMonth){const [y,m]=state.automationCalendarMonth.split('-').map(Number);d=new Date(y,m-1,1)}else d=new Date(new Date().getFullYear(),new Date().getMonth(),1);d.setMonth(d.getMonth()+offset);state.automationCalendarMonth=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;state.automationCalendarSelectedDate=`${state.automationCalendarMonth}-01`;renderAutomationCalendar()}
 function calendarJumpToday(){const d=new Date();state.automationCalendarMonth=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;state.automationCalendarSelectedDate=calendarLocalDate(d);renderAutomationCalendar()}
-function calendarWireControls(){document.querySelectorAll('[data-cal-view]').forEach(b=>b.onclick=()=>calendarSetView(b.dataset.calView));$('calendarKindFilter')?.addEventListener('change',e=>{state.automationCalendarKind=e.target.value;localStorage.setItem('newzdeckAutomationCalendarKind',e.target.value);renderAutomationCalendar()});$('calendarStatusFilter')?.addEventListener('change',e=>{state.automationCalendarStatus=e.target.value;localStorage.setItem('newzdeckAutomationCalendarStatus',e.target.value);renderAutomationCalendar()});$('calendarRangeFilter')?.addEventListener('change',e=>{state.automationCalendarRange=Number(e.target.value||30);localStorage.setItem('newzdeckAutomationCalendarRange',String(state.automationCalendarRange));renderAutomationCalendar()});$('calendarPrevMonth')?.addEventListener('click',()=>calendarSetMonth(-1));$('calendarNextMonth')?.addEventListener('click',()=>calendarSetMonth(1));$('calendarTodayBtn')?.addEventListener('click',calendarJumpToday);document.querySelectorAll('[data-cal-date]').forEach(b=>b.onclick=()=>{state.automationCalendarSelectedDate=b.dataset.calDate;renderAutomationCalendar()});document.querySelectorAll('[data-open-calendar-item]').forEach(b=>b.onclick=e=>{e.stopPropagation();calendarOpenItem(b.dataset.openCalendarItem)})}
+function calendarWireControls(){document.querySelectorAll('[data-cal-view]').forEach(b=>b.onclick=()=>calendarSetView(b.dataset.calView));$('calendarKindFilter')?.addEventListener('change',e=>{state.automationCalendarKind=e.target.value;writeBrowserPreference('newzdeckAutomationCalendarKind',e.target.value);renderAutomationCalendar()});$('calendarStatusFilter')?.addEventListener('change',e=>{state.automationCalendarStatus=e.target.value;writeBrowserPreference('newzdeckAutomationCalendarStatus',e.target.value);renderAutomationCalendar()});$('calendarRangeFilter')?.addEventListener('change',e=>{state.automationCalendarRange=Number(e.target.value||30);writeBrowserPreference('newzdeckAutomationCalendarRange',String(state.automationCalendarRange));renderAutomationCalendar()});$('calendarPrevMonth')?.addEventListener('click',()=>calendarSetMonth(-1));$('calendarNextMonth')?.addEventListener('click',()=>calendarSetMonth(1));$('calendarTodayBtn')?.addEventListener('click',calendarJumpToday);document.querySelectorAll('[data-cal-date]').forEach(b=>b.onclick=()=>{state.automationCalendarSelectedDate=b.dataset.calDate;renderAutomationCalendar()});document.querySelectorAll('[data-open-calendar-item]').forEach(b=>b.onclick=e=>{e.stopPropagation();calendarOpenItem(b.dataset.openCalendarItem)})}
 function calendarSummary(events){const today=calendarLocalDate(),todayObj=calendarDateObj(today),weekEnd=new Date(todayObj);weekEnd.setDate(weekEnd.getDate()+6);const weekEndS=calendarLocalDate(weekEnd),month=today.slice(0,7);const thisWeek=events.filter(e=>e.date>=today&&e.date<=weekEndS).length,needs=events.filter(e=>e.status==='missing'||e.status==='upgrade').length,thisMonth=events.filter(e=>String(e.date||'').slice(0,7)===month).length,imported=events.filter(e=>e.status==='imported').length;return {thisWeek,needs,thisMonth,imported}}
-function renderCalendarHero(allEvents){const stats=calendarSummary(allEvents),continuous=!!state.automation?.config?.automatic_grab_enabled,next=allEvents.find(e=>e.date>=calendarLocalDate()&&(e.status==='upcoming'||e.status==='today'))||allEvents.find(e=>e.date>=calendarLocalDate());return `<section class="release-calendar-hero"><div class="calendar-hero-copy"><div class="eyebrow">RELEASE PLANNER</div><h2>${next?'Next up':'Your monitored schedule'}</h2>${next?`<div class="calendar-next-up">${calendarEventPoster(next,'calendar-next-poster')}<div><strong>${escapeHtml(next.label||'')}</strong><span>${escapeHtml(next.subtitle||'')}</span><small>${calendarDayLabel(next.date)} • ${escapeHtml(calendarStatusLabel(next))}</small></div></div>`:`<p>Upcoming TV episodes and movie releases will appear here as NewzDeck refreshes metadata.</p>`}</div><div class="calendar-hero-stats"><div><span>THIS WEEK</span><b>${stats.thisWeek}</b><small>monitored releases</small></div><div class="${stats.needs?'attention':''}"><span>NEEDS ACTION</span><b>${stats.needs}</b><small>missing / upgrades</small></div><div><span>THIS MONTH</span><b>${stats.thisMonth}</b><small>calendar events</small></div><div class="${continuous?'live':''}"><span>AUTOMATION</span><b>${continuous?'WATCHING':'MANUAL'}</b><small>${continuous?'Continuous monitoring active':'Enable in Setup'}</small></div></div></section>`}
-function renderCalendarToolbar(){const view=state.automationCalendarView||'guide';return `<div class="release-calendar-toolbar"><div class="calendar-view-switch" role="group" aria-label="Calendar view"><button class="${view==='guide'?'active':''}" data-cal-view="guide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 12h14M5 19h14"></path><circle cx="2.5" cy="5" r=".5"></circle><circle cx="2.5" cy="12" r=".5"></circle><circle cx="2.5" cy="19" r=".5"></circle></svg>Guide</button><button class="${view==='month'?'active':''}" data-cal-view="month"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M7 3v4M17 3v4M3 10h18"></path></svg>Calendar</button></div><div class="calendar-filter-strip"><label>Media<select id="calendarKindFilter"><option value="all" ${state.automationCalendarKind==='all'?'selected':''}>All media</option><option value="tv" ${state.automationCalendarKind==='tv'?'selected':''}>TV shows</option><option value="movie" ${state.automationCalendarKind==='movie'?'selected':''}>Movies</option></select></label><label>Status<select id="calendarStatusFilter"><option value="all" ${state.automationCalendarStatus==='all'?'selected':''}>All status</option><option value="upcoming" ${state.automationCalendarStatus==='upcoming'?'selected':''}>Upcoming</option><option value="action" ${state.automationCalendarStatus==='action'?'selected':''}>Needs action</option><option value="imported" ${state.automationCalendarStatus==='imported'?'selected':''}>Imported</option></select></label>${view==='guide'?`<label>Range<select id="calendarRangeFilter"><option value="7" ${state.automationCalendarRange===7?'selected':''}>Next 7 days</option><option value="14" ${state.automationCalendarRange===14?'selected':''}>Next 14 days</option><option value="30" ${state.automationCalendarRange===30?'selected':''}>Next 30 days</option><option value="90" ${state.automationCalendarRange===90?'selected':''}>Next 90 days</option></select></label>`:''}<button class="secondary-btn compact calendar-today-button" id="calendarTodayBtn">Today</button></div></div>`}
+function renderCalendarHero(allEvents){const stats=calendarSummary(allEvents),continuous=!!state.automation?.config?.automatic_grab_enabled,next=allEvents.find(e=>e.date>=calendarLocalDate()&&(e.status==='upcoming'||e.status==='today'))||allEvents.find(e=>e.date>=calendarLocalDate());return `<section class="release-calendar-hero"><div class="calendar-hero-copy"><h2>${next?'Next up':'Your monitored schedule'}</h2>${next?`<div class="calendar-next-up">${calendarEventPoster(next,'calendar-next-poster')}<div><strong>${escapeHtml(next.label||'')}</strong><span>${escapeHtml(next.subtitle||'')}</span><small>${calendarDayLabel(next.date)} • ${escapeHtml(calendarStatusLabel(next))}</small></div></div>`:`<p>Upcoming TV episodes and movie releases will appear here as NewzDeck refreshes metadata.</p>`}</div><div class="calendar-hero-stats"><div><span>THIS WEEK</span><b>${stats.thisWeek}</b><small>monitored releases</small></div><div class="${stats.needs?'attention':''}"><span>NEEDS ACTION</span><b>${stats.needs}</b><small>missing / upgrades</small></div><div><span>THIS MONTH</span><b>${stats.thisMonth}</b><small>calendar events</small></div><div class="${continuous?'live':''}"><span>AUTOMATION</span><b>${continuous?'WATCHING':'MANUAL'}</b><small>${continuous?'Continuous monitoring active':'Enable in Setup'}</small></div></div></section>`}
+function renderCalendarToolbar(){const view=narrowCalendar.matches?'guide':state.automationCalendarView||'guide';return `<div class="release-calendar-toolbar"><div class="calendar-view-switch" role="group" aria-label="Calendar view"><button class="${view==='guide'?'active':''}" data-cal-view="guide" data-icon="list">Guide</button><button class="${view==='month'?'active':''}" data-cal-view="month" data-icon="calendar">Calendar</button></div><div class="calendar-filter-strip"><label>Media<select id="calendarKindFilter"><option value="all" ${state.automationCalendarKind==='all'?'selected':''}>All media</option><option value="tv" ${state.automationCalendarKind==='tv'?'selected':''}>TV shows</option><option value="movie" ${state.automationCalendarKind==='movie'?'selected':''}>Movies</option></select></label><label>Status<select id="calendarStatusFilter"><option value="all" ${state.automationCalendarStatus==='all'?'selected':''}>All status</option><option value="upcoming" ${state.automationCalendarStatus==='upcoming'?'selected':''}>Upcoming</option><option value="action" ${state.automationCalendarStatus==='action'?'selected':''}>Needs action</option><option value="imported" ${state.automationCalendarStatus==='imported'?'selected':''}>Imported</option></select></label>${view==='guide'?`<label>Range<select id="calendarRangeFilter"><option value="7" ${state.automationCalendarRange===7?'selected':''}>Next 7 days</option><option value="14" ${state.automationCalendarRange===14?'selected':''}>Next 14 days</option><option value="30" ${state.automationCalendarRange===30?'selected':''}>Next 30 days</option><option value="90" ${state.automationCalendarRange===90?'selected':''}>Next 90 days</option></select></label>`:''}<button class="secondary-btn compact calendar-today-button" id="calendarTodayBtn">Today</button></div></div>`}
 function renderCalendarGuide(events){const today=calendarLocalDate(),startObj=calendarDateObj(today);startObj.setDate(startObj.getDate()-7);const start=calendarLocalDate(startObj),endObj=calendarDateObj(today);endObj.setDate(endObj.getDate()+Math.max(7,Number(state.automationCalendarRange||30)));const end=calendarLocalDate(endObj);events=events.filter(e=>e.date>=start&&e.date<=end);const groups=new Map();for(const e of events){if(!groups.has(e.date))groups.set(e.date,[]);groups.get(e.date).push(e)}if(!events.length)return automationEmpty('▦','Nothing in this range','Try a wider date range or different Calendar filters.');return `<div class="calendar-guide">${[...groups].map(([date,rows])=>`<section class="calendar-guide-day ${date===today?'is-today':''}"><header><div><span>${calendarDateObj(date).toLocaleDateString([],{weekday:'short'}).toUpperCase()}</span><b>${calendarDateObj(date).getDate()}</b></div><div><strong>${calendarDayLabel(date)}</strong><small>${rows.length} release${rows.length===1?'':'s'}</small></div></header><div class="calendar-guide-events">${rows.map(e=>`<article class="calendar-guide-event status-${calendarStatusClass(e)}" data-open-calendar-item="${escapeHtml(e.item_id)}">${calendarEventPoster(e,'calendar-guide-poster')}<div class="calendar-guide-time"><b>${e.kind==='tv'?'EPISODE':'MOVIE'}</b><span>${escapeHtml(e.network||e.availability_label||'Release')}</span></div><div class="calendar-guide-main"><div class="calendar-guide-title"><strong>${escapeHtml(e.label||'')}</strong><span>${escapeHtml(e.subtitle||'')}</span></div><div class="calendar-guide-meta"><span class="calendar-kind ${e.kind}">${e.kind==='tv'?'TV':'MOVIE'}</span>${e.quality?`<span>${escapeHtml(e.quality)}</span>`:''}<span>${escapeHtml(e.network||e.availability_label||'')}</span></div></div><span class="calendar-status-badge ${calendarStatusClass(e)}">${escapeHtml(calendarStatusLabel(e))}</span><button class="calendar-open-button" data-open-calendar-item="${escapeHtml(e.item_id)}">Details</button></article>`).join('')}</div></section>`).join('')}</div>`}
-function renderCalendarMonth(events){if(!state.automationCalendarMonth){const d=new Date();state.automationCalendarMonth=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`};const [year,month]=state.automationCalendarMonth.split('-').map(Number),first=new Date(year,month-1,1,12),gridStart=new Date(first);gridStart.setDate(1-first.getDay());const selected=state.automationCalendarSelectedDate||calendarLocalDate();const monthLabel=first.toLocaleDateString([],{month:'long',year:'numeric'}),cells=[];for(let i=0;i<42;i++){const d=new Date(gridStart);d.setDate(gridStart.getDate()+i);const ds=calendarLocalDate(d),rows=events.filter(e=>e.date===ds),inMonth=d.getMonth()===month-1,isToday=ds===calendarLocalDate();cells.push(`<button class="calendar-month-cell ${inMonth?'':'outside'} ${isToday?'today':''} ${selected===ds?'selected':''}" data-cal-date="${ds}"><div class="calendar-month-date"><span>${d.getDate()}</span>${rows.length?`<b>${rows.length}</b>`:''}</div><div class="calendar-month-events">${rows.slice(0,3).map(e=>`<span class="calendar-month-event ${calendarStatusClass(e)} ${e.kind}" data-open-calendar-item="${escapeHtml(e.item_id)}"><i></i><em>${escapeHtml(e.kind==='tv'?(e.subtitle||e.label):(e.label||''))}</em></span>`).join('')}${rows.length>3?`<small>+${rows.length-3} more</small>`:''}</div></button>`)}const selectedRows=events.filter(e=>e.date===selected);return `<div class="calendar-month-layout"><div class="calendar-month-main"><div class="calendar-month-nav"><button class="ghost-btn" id="calendarPrevMonth" title="Previous month">‹</button><div><strong>${monthLabel}</strong><span>${events.filter(e=>String(e.date||'').slice(0,7)===state.automationCalendarMonth).length} monitored release${events.filter(e=>String(e.date||'').slice(0,7)===state.automationCalendarMonth).length===1?'':'s'}</span></div><button class="ghost-btn" id="calendarNextMonth" title="Next month">›</button></div><div class="calendar-weekdays">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(x=>`<span>${x}</span>`).join('')}</div><div class="calendar-month-grid">${cells.join('')}</div></div><aside class="calendar-day-panel"><div class="eyebrow">DAY DETAILS</div><h3>${calendarDayLabel(selected)}</h3><p>${selectedRows.length?`${selectedRows.length} monitored release${selectedRows.length===1?'':'s'}`:'Nothing scheduled'}</p><div class="calendar-day-panel-list">${selectedRows.length?selectedRows.map(e=>`<button class="calendar-day-panel-event status-${calendarStatusClass(e)}" data-open-calendar-item="${escapeHtml(e.item_id)}">${calendarEventPoster(e,'calendar-day-panel-poster')}<span><b>${escapeHtml(e.label||'')}</b><small>${escapeHtml(e.subtitle||e.availability_label||'')}</small><em>${escapeHtml(calendarStatusLabel(e))}</em></span></button>`).join(''):`<div class="calendar-day-empty"><span>○</span><b>Clear day</b><small>Select another date to see its monitored releases.</small></div>`}</div></aside></div>`}
-function renderAutomationCalendar(){const all=state.automation?.calendar||[],events=calendarFilteredEvents(),continuous=!!state.automation?.config?.automatic_grab_enabled;$('automationTitle').textContent='Release Calendar';$('automationSubtitle').textContent=continuous?'Your monitored release schedule, with Continuous Automation status built in.':'Plan upcoming TV episodes and movie releases in Guide or Calendar view.';$('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');$('automationContent').innerHTML=`<div class="release-calendar-shell">${renderCalendarHero(all)}${renderCalendarToolbar()}<section class="release-calendar-surface">${state.automationCalendarView==='month'?renderCalendarMonth(events):renderCalendarGuide(events)}</section><div class="calendar-legend"><span><i class="upcoming"></i>Upcoming</span><span><i class="today"></i>Today</span><span><i class="missing"></i>Missing</span><span><i class="upgrade"></i>Upgrade</span><span><i class="imported"></i>Imported</span></div></div>`;calendarWireControls()}
+function renderCalendarMonth(events){if(!state.automationCalendarMonth){const d=new Date();state.automationCalendarMonth=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`};const [year,month]=state.automationCalendarMonth.split('-').map(Number),first=new Date(year,month-1,1,12),gridStart=new Date(first);gridStart.setDate(1-first.getDay());const selected=state.automationCalendarSelectedDate||calendarLocalDate();const monthLabel=first.toLocaleDateString([],{month:'long',year:'numeric'}),cells=[];for(let i=0;i<42;i++){const d=new Date(gridStart);d.setDate(gridStart.getDate()+i);const ds=calendarLocalDate(d),rows=events.filter(e=>e.date===ds),inMonth=d.getMonth()===month-1,isToday=ds===calendarLocalDate();cells.push(`<button class="calendar-month-cell ${inMonth?'':'outside'} ${isToday?'today':''} ${selected===ds?'selected':''}" data-cal-date="${ds}"><div class="calendar-month-date"><span>${d.getDate()}</span>${rows.length?`<b>${rows.length}</b>`:''}</div><div class="calendar-month-events">${rows.slice(0,3).map(e=>`<span class="calendar-month-event ${calendarStatusClass(e)} ${e.kind}" data-open-calendar-item="${escapeHtml(e.item_id)}"><i></i><em>${escapeHtml(e.kind==='tv'?(e.subtitle||e.label):(e.label||''))}</em></span>`).join('')}${rows.length>3?`<small>+${rows.length-3} more</small>`:''}</div></button>`)}const selectedRows=events.filter(e=>e.date===selected);return `<div class="calendar-month-layout"><div class="calendar-month-main"><div class="calendar-month-nav"><button class="ghost-btn" id="calendarPrevMonth" aria-label="Previous month" title="Previous month"><i class="ui-icon left" aria-hidden="true"></i></button><div><strong>${monthLabel}</strong><span>${events.filter(e=>String(e.date||'').slice(0,7)===state.automationCalendarMonth).length} monitored release${events.filter(e=>String(e.date||'').slice(0,7)===state.automationCalendarMonth).length===1?'':'s'}</span></div><button class="ghost-btn" id="calendarNextMonth" aria-label="Next month" title="Next month"><i class="ui-icon right" aria-hidden="true"></i></button></div><div class="calendar-weekdays">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(x=>`<span>${x}</span>`).join('')}</div><div class="calendar-month-grid">${cells.join('')}</div></div><aside class="calendar-day-panel"><div class="eyebrow">DAY DETAILS</div><h3>${calendarDayLabel(selected)}</h3><p>${selectedRows.length?`${selectedRows.length} monitored release${selectedRows.length===1?'':'s'}`:'Nothing scheduled'}</p><div class="calendar-day-panel-list">${selectedRows.length?selectedRows.map(e=>`<button class="calendar-day-panel-event status-${calendarStatusClass(e)}" data-open-calendar-item="${escapeHtml(e.item_id)}">${calendarEventPoster(e,'calendar-day-panel-poster')}<span><b>${escapeHtml(e.label||'')}</b><small>${escapeHtml(e.subtitle||e.availability_label||'')}</small><em>${escapeHtml(calendarStatusLabel(e))}</em></span></button>`).join(''):`<div class="calendar-day-empty"><span><i class="ui-icon check" aria-hidden="true"></i></span><b>Clear day</b><small>Select another date to see its monitored releases.</small></div>`}</div></aside></div>`}
+const narrowCalendar=window.matchMedia?.('(max-width:900px)')||{matches:false};
+narrowCalendar.addEventListener?.('change',()=>{if(state.activeView==='automation'&&state.automationTab==='calendar'&&state.automation)renderAutomationCalendar()});
+function renderAutomationCalendar(){const all=state.automation?.calendar||[],events=calendarFilteredEvents(),continuous=!!state.automation?.config?.automatic_grab_enabled;$('automationTitle').textContent='Release Calendar';$('automationSubtitle').textContent=continuous?'Your monitored release schedule, with Continuous Automation status built in.':'Plan upcoming TV episodes and movie releases in Guide or Calendar view.';$('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');$('automationContent').innerHTML=`<div class="release-calendar-shell">${renderCalendarHero(all)}${renderCalendarToolbar()}<section class="release-calendar-surface">${state.automationCalendarView==='month'&&!narrowCalendar.matches?renderCalendarMonth(events):renderCalendarGuide(events)}</section><div class="calendar-legend"><span><i class="upcoming"></i>Upcoming</span><span><i class="today"></i>Today</span><span><i class="missing"></i>Missing</span><span><i class="upgrade"></i>Upgrade</span><span><i class="imported"></i>Imported</span></div></div>`;calendarWireControls()}
 
 function automationHistoryLabel(r){const kind=String(r.kind||'activity').replace(/[-_]/g,' ');return kind.replace(/\b\w/g,m=>m.toUpperCase())}
-function renderAutomationHistory(){const rows=state.automation?.history||state.automation?.activity||[];$('automationTitle').textContent='Automation History';$('automationSubtitle').textContent='A local audit trail of metadata refreshes, library reconciliation, grabs, downloads, imports, and recovery events.';$('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');$('automationContent').innerHTML=rows.length?`<div class="automation-history">${rows.map(r=>{const d=r.details||{},when=new Date(Number(r.ts||0)*1000);const size=Number(d.file_size||d.release_size||0);const detail=[d.quality,d.from_quality&&d.to_quality?`${d.from_quality} → ${d.to_quality}`:'',d.selection_source==='feed'?'RSS/new-release feed':d.selection_source==='scheduled-search'?'Scheduled Wanted search':'',d.indexer||'',size?formatBytes(size):'',d.destination||d.path||'',d.root||''].filter(Boolean).join(' • ');const release=d.release_title?`<small class="history-release" title="${escapeHtml(d.release_title)}">Release: ${escapeHtml(d.release_title)}</small>`:'';return `<article class="history-row history-${escapeHtml(r.kind||'activity')}"><div class="history-dot"></div><div><div class="history-head"><strong>${escapeHtml(automationHistoryLabel(r))}</strong><time>${Number.isNaN(when.getTime())?'':when.toLocaleString()}</time></div><p>${escapeHtml(r.message||'Automation event')}</p>${release}${detail?`<small>${escapeHtml(detail)}</small>`:''}${d.item_id?`<button class="history-open" data-open-auto="${escapeHtml(d.item_id)}">Open title</button>`:''}</div></article>`}).join('')}</div>`:automationEmpty('◷','No Automation history yet','Library scans, metadata updates, automatic grabs, and imports will appear here.');document.querySelectorAll('[data-open-auto]').forEach(b=>b.onclick=()=>openAutomationItem(b.dataset.openAuto))}
+function renderAutomationHistory(){const rows=state.automation?.history||state.automation?.activity||[];$('automationTitle').textContent='Automation History';$('automationSubtitle').textContent='A local audit trail of metadata refreshes, library reconciliation, grabs, downloads, imports, and recovery events.';$('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');const failedKind=kind=>/fail|error|blacklist|reject|stalled/i.test(String(kind||''));$('automationContent').innerHTML=rows.length?`<div class="automation-history">${rows.map(r=>{const d=r.details||{},when=new Date(Number(r.ts||0)*1000);const size=Number(d.file_size||d.release_size||0);const detail=[d.quality,d.from_quality&&d.to_quality?`${d.from_quality} → ${d.to_quality}`:'',d.selection_source==='feed'?'RSS/new-release feed':d.selection_source==='scheduled-search'?'Scheduled Wanted search':'',d.indexer||'',size?formatBytes(size):'',d.destination||d.path||'',d.root||''].filter(Boolean).join(' • ');const release=d.release_title?`<small class="history-release" title="${escapeHtml(d.release_title)}">Release: ${escapeHtml(d.release_title)}</small>`:'';return `<article class="history-row history-${escapeHtml(r.kind||'activity')} ${failedKind(r.kind)?'is-failed':''}"><div class="history-dot"></div><div><div class="history-head"><strong>${escapeHtml(automationHistoryLabel(r))}${failedKind(r.kind)?' <em class="history-failed">Failed</em>':''}</strong><time>${Number.isNaN(when.getTime())?'':when.toLocaleString()}</time></div><p>${escapeHtml(r.message||'Automation event')}</p>${release}${detail?`<small class="history-detail">${escapeHtml(detail)}</small>`:''}${d.item_id?`<button class="history-open secondary-btn compact" data-open-auto="${escapeHtml(d.item_id)}">Open title</button>`:''}</div></article>`}).join('')}</div>`:automationEmpty('◷','No Automation history yet','Library scans, metadata updates, automatic grabs, and imports will appear here.');document.querySelectorAll('[data-open-auto]').forEach(b=>b.onclick=()=>openAutomationItem(b.dataset.openAuto))}
 async function clearAutomationBlacklist(targetKey,guid=''){
   try{
     const r=await api('/api/automation/blacklist/clear',{target_key:targetKey,guid});
@@ -3961,8 +6543,8 @@ async function clearAutomationBlacklist(targetKey,guid=''){
 }
 function renderAutomationHealth(){
   const h=state.automation?.health||{},a=state.automation?.automatic||{},roots=h.roots||[],bl=h.blacklists||[],holds=h.integrity_holds||[],ih=h.indexer_health||[];
-  $('automationTitle').textContent='Automation Health';
-  $('automationSubtitle').textContent='Live readiness, Root Folder availability, release recovery, and indexer reliability for unattended Automation.';
+  $('automationTitle').textContent='Health';
+  $('automationSubtitle').textContent='What automation needs to run, and anything that needs you.';
   $('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');
   const metadataStatus=String(h.metadata?.status||'ready');
   const rootOffline=roots.filter(x=>!x.online).length;
@@ -3972,7 +6554,7 @@ function renderAutomationHealth(){
       <article class="automation-health-card ${rootOffline?'warning':'good'}"><span>ROOT FOLDERS</span><strong>${Number(h.roots_online||0)}/${Number(h.roots_total||0)}</strong><small>${rootOffline?`${rootOffline} offline`:'All configured roots online'}</small></article>
       <article class="automation-health-card ${Number(h.indexers_enabled||0)?'good':'warning'}"><span>INDEXERS</span><strong>${Number(h.indexers_enabled||0)}/${Number(h.indexers_total||0)}</strong><small>enabled</small></article>
       <article class="automation-health-card"><span>MONITORED</span><strong>${Number(h.monitored_tv||0)+Number(h.monitored_movies||0)}</strong><small>${Number(h.monitored_tv||0)} TV • ${Number(h.monitored_movies||0)} movies</small></article>
-      <article class="automation-health-card ${Number(h.wanted_missing||0)+Number(h.wanted_upgrades||0)?'attention':'good'}"><span>WANTED</span><strong>${Number(h.wanted_missing||0)+Number(h.wanted_upgrades||0)}</strong><small>${Number(h.wanted_missing||0)} missing • ${Number(h.wanted_upgrades||0)} upgrades</small></article>
+      <article class="automation-health-card ${Number(h.wanted_missing||0)+Number(h.wanted_upgrades||0)?'attention':'good'}"><span>WANTED</span><strong>${Number(h.wanted_missing||0)+Number(h.wanted_upgrades||0)}</strong><small>${Number(h.wanted_missing||0)} missing • ${Number(h.wanted_upgrades||0)} upgrade${Number(h.wanted_upgrades||0)===1?'':'s'}</small></article>
       <article class="automation-health-card ${Number(h.blacklist_count||0)?'attention':'good'}"><span>FAILED RELEASES</span><strong>${Number(h.blacklist_count||0)}</strong><small>${Number(h.blacklist_count||0)?'automatically blacklisted':'No bad releases retained'}</small></article>
       <article class="automation-health-card ${Number(h.needs_attention_count||0)?'warning':'good'}"><span>NEEDS ATTENTION</span><strong>${Number(h.needs_attention_count||0)}</strong><small>${Number(h.needs_attention_count||0)?'preserved imports or integrity holds waiting for action':'No blocked imports'}</small></article>
       <article class="automation-health-card ${holds.length?'attention':'good'}"><span>INTEGRITY HOLDS</span><strong>${holds.length}</strong><small>${holds.length?'automatic search paused for manual review':'No repeated duplicate-media targets'}</small></article>
@@ -3980,16 +6562,16 @@ function renderAutomationHealth(){
       <article class="automation-health-card ${h.quiet_hours?.active?'warning':h.quiet_hours?.enabled?'good':''}"><span>QUIET HOURS</span><strong>${h.quiet_hours?.active?'ACTIVE':h.quiet_hours?.enabled?'READY':'OFF'}</strong><small>${h.quiet_hours?.enabled?`${escapeHtml(h.quiet_hours.start||'')} – ${escapeHtml(h.quiet_hours.end||'')}`:'No automatic grab blackout window'}</small></article>
     </div>
     <div class="automation-health-columns">
-      <section class="automation-health-panel"><div class="automation-section-head"><div><div class="eyebrow">STORAGE</div><h2>Root Folders</h2></div></div>
+      <section class="automation-health-panel"><div class="automation-section-head"><div><h2>Root folders</h2></div></div>
         ${roots.length?roots.map(r=>`<div class="automation-health-row"><span class="health-dot ${r.online?'good':'bad'}"></span><div><strong>${escapeHtml(r.kind)}</strong><small>${escapeHtml(r.path)}</small></div><b>${r.online?'ONLINE':'OFFLINE'}</b></div>`).join(''):automationEmpty('◇','No Root Folders','Configure TV and Movie Root Folders in Setup.')}
       </section>
-      <section class="automation-health-panel"><div class="automation-section-head"><div><div class="eyebrow">RELEASE SOURCES</div><h2>Indexer Reliability</h2></div></div>
+      <section class="automation-health-panel"><div class="automation-section-head"><div><h2>Indexer reliability</h2></div></div>
         ${ih.length?ih.map(x=>`<div class="automation-health-row"><span class="health-dot ${Number(x.penalty||0)>=36?'bad':Number(x.penalty||0)>0?'warn':'good'}"></span><div><strong>${escapeHtml(x.name)}</strong><small>${Number(x.recent_successes||0)} successful • ${Number(x.recent_failures||0)} failed in 24h</small></div><b>${Number(x.penalty||0)?`-${Number(x.penalty)} score`:'HEALTHY'}</b></div>`).join(''):`<div class="automation-health-empty">Indexer reliability starts learning after automatic downloads complete or fail.</div>`}
       </section>
     </div>
-    ${holds.length?`<section class="automation-health-panel automation-blacklist-panel"><div class="automation-section-head"><div><div class="eyebrow">INTEGRITY HOLD</div><h2>Automatic Search Paused</h2><p>Two or more distinct releases produced the same conflicting media fingerprint. NewzDeck stopped unattended retries to avoid wasting bandwidth. Review the existing episode and use Interactive Search or Retry Import after correcting the source/library state.</p></div></div><div class="automation-blacklist-list">${holds.map(x=>`<div class="automation-blacklist-row"><div><strong>${escapeHtml(x.target_label||x.target_key||'Automation target')}</strong><span>${escapeHtml(x.message||'Repeated duplicate-media conflict')}</span><small>${Number(x.distinct_releases||0)} distinct releases • fingerprint ${escapeHtml(x.fingerprint||'unknown')} • ${x.updated_ts?new Date(Number(x.updated_ts)*1000).toLocaleString():''}</small></div></div>`).join('')}</div></section>`:''}
-    ${(h.needs_attention||[]).length?`<section class="automation-health-panel automation-blacklist-panel"><div class="automation-section-head"><div><div class="eyebrow">PRESERVED DOWNLOADS</div><h2>Imports Needing Attention</h2><p>Downloaded files are preserved. Fix the Root Folder/storage issue, then retry without downloading the NZB again.</p></div></div><div class="automation-blacklist-list">${(h.needs_attention||[]).map((x,i)=>`<div class="automation-blacklist-row"><div><strong>${escapeHtml(x.name||'Automation package')}</strong><span>${escapeHtml(x.message||'Import needs attention')}</span></div><button class="primary-btn compact" data-retry-import="${i}">Retry import</button></div>`).join('')}</div></section>`:''}
-    <section class="automation-health-panel automation-blacklist-panel"><div class="automation-section-head"><div><div class="eyebrow">SELF-HEALING</div><h2>Failed Release Blacklist</h2><p>NewzDeck automatically skips these exact NZBs and tries the next-best qualifying release.</p></div>${bl.length?'<button class="secondary-btn compact" id="clearAllReleaseBlacklist">Clear all</button>':''}</div>
+    ${holds.length?`<section class="automation-health-panel automation-blacklist-panel"><div class="automation-section-head"><div><h2>Automatic search paused</h2><p>Two or more distinct releases produced the same conflicting media fingerprint. NewzDeck stopped unattended retries to avoid wasting bandwidth. Review the existing episode and use Interactive Search or Retry Import after correcting the source/library state.</p></div></div><div class="automation-blacklist-list">${holds.map(x=>`<div class="automation-blacklist-row"><div><strong>${escapeHtml(x.target_label||x.target_key||'Automation target')}</strong><span>${escapeHtml(x.message||'Repeated duplicate-media conflict')}</span><small>${Number(x.distinct_releases||0)} distinct releases • fingerprint ${escapeHtml(x.fingerprint||'unknown')} • ${x.updated_ts?new Date(Number(x.updated_ts)*1000).toLocaleString():''}</small></div></div>`).join('')}</div></section>`:''}
+    ${(h.needs_attention||[]).length?`<section class="automation-health-panel automation-blacklist-panel"><div class="automation-section-head"><div><h2>Imports needing attention</h2><p>Downloaded files are preserved. Fix the Root Folder/storage issue, then retry without downloading the NZB again.</p></div></div><div class="automation-blacklist-list">${(h.needs_attention||[]).map((x,i)=>`<div class="automation-blacklist-row"><div><strong>${escapeHtml(x.name||'Automation package')}</strong><span>${escapeHtml(x.message||'Import needs attention')}</span></div><button class="secondary-btn compact" data-retry-import="${i}">Retry import</button></div>`).join('')}</div></section>`:''}
+    <section class="automation-health-panel automation-blacklist-panel"><div class="automation-section-head"><div><h2>Failed release blacklist</h2><p>NewzDeck automatically skips these exact NZBs and tries the next-best qualifying release.</p></div>${bl.length?'<button class="secondary-btn compact" id="clearAllReleaseBlacklist">Clear all</button>':''}</div>
       ${bl.length?`<div class="automation-blacklist-list">${bl.map((x,i)=>`<div class="automation-blacklist-row"><div><strong>${escapeHtml(x.target_label||x.target_key||'Automation target')}</strong><span>${escapeHtml(x.title||'Unknown release')}</span><small>${escapeHtml(x.indexer||'Unknown indexer')} • ${escapeHtml(x.reason||'Download failed')} • ${x.failed_ts?new Date(Number(x.failed_ts)*1000).toLocaleString():''}</small></div><button class="secondary-btn compact" data-clear-blacklist="${i}">Retry release</button></div>`).join('')}</div>`:automationEmpty('✓','No failed releases blacklisted','Automatic failures will appear here. NewzDeck will immediately search for another candidate.')}
     </section>`;
   document.querySelectorAll('[data-retry-import]').forEach(b=>b.onclick=()=>{const x=(h.needs_attention||[])[Number(b.dataset.retryImport)];if(x)retryAutomationImport(x.collection_id,b)});
@@ -4041,7 +6623,7 @@ function refreshQualityCutoff(selected=''){
 }
 function renderQualityLadder(selectedCutoff=''){
   const list=$('qualityProfileQualityList');if(!list)return;
-  list.innerHTML=qualityProfileDraftQualities.length?qualityProfileDraftQualities.map((q,i)=>`<div class="quality-ladder-row"><span class="quality-rank">${i+1}</span><strong>${escapeHtml(q)}</strong><div class="quality-ladder-actions"><button class="ghost-btn compact" type="button" data-quality-up="${i}" ${i===0?'disabled':''} title="Move up">↑</button><button class="ghost-btn compact" type="button" data-quality-down="${i}" ${i===qualityProfileDraftQualities.length-1?'disabled':''} title="Move down">↓</button><button class="ghost-btn compact danger-soft" type="button" data-quality-remove="${i}" title="Remove quality">×</button></div></div>`).join(''):'<div class="quality-ladder-empty">Add at least one acceptable quality.</div>';
+  list.innerHTML=qualityProfileDraftQualities.length?qualityProfileDraftQualities.map((q,i)=>`<div class="quality-ladder-row"><span class="quality-rank">${i+1}</span><strong>${escapeHtml(q)}</strong><div class="quality-ladder-actions"><button class="ghost-btn compact" type="button" data-quality-up="${i}" ${i===0?'disabled':''} aria-label="Move up" title="Move up"><i class="ui-icon up" aria-hidden="true"></i></button><button class="ghost-btn compact" type="button" data-quality-down="${i}" ${i===qualityProfileDraftQualities.length-1?'disabled':''} aria-label="Move down" title="Move down"><i class="ui-icon down" aria-hidden="true"></i></button><button class="ghost-btn compact danger-soft" type="button" data-quality-remove="${i}" aria-label="Remove quality" title="Remove quality"><i class="ui-icon close" aria-hidden="true"></i></button></div></div>`).join(''):'<div class="quality-ladder-empty">Add at least one acceptable quality.</div>';
   const add=$('qualityProfileAddQuality');if(add){const available=QUALITY_CATALOG.filter(q=>!qualityProfileDraftQualities.includes(q));add.innerHTML=available.map(q=>`<option value="${escapeHtml(q)}">${escapeHtml(q)}</option>`).join('');$('qualityProfileAddQualityBtn').disabled=!available.length}
   refreshQualityCutoff(selectedCutoff);
   list.querySelectorAll('[data-quality-up]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.qualityUp),cut=$('qualityProfileCutoff')?.value||'';[qualityProfileDraftQualities[i-1],qualityProfileDraftQualities[i]]=[qualityProfileDraftQualities[i],qualityProfileDraftQualities[i-1]];renderQualityLadder(cut);updateQualityProfileSummary()});
@@ -4078,7 +6660,7 @@ async function saveQualityProfile(){
   try{await api('/api/automation/profile/save',payload);await loadAutomation({quiet:true,render:false});$('qualityProfileModal').classList.add('hidden');if(state.activeView==='automation'&&state.automationTab==='profiles')renderAutomation({animate:false});toast('Quality profile saved.','success')}catch(e){toast(e.message,'error')}finally{if(button?.isConnected){button.disabled=false;button.textContent=old}}
 }
 async function deleteQualityProfile(){
-  const id=$('qualityProfileId')?.value||'';if(!id)return;const name=$('qualityProfileName')?.value.trim()||'this quality profile';if(!confirm(`Delete ${name}? Existing library items keep their current profile assignment until you choose another profile.`))return;
+  const id=$('qualityProfileId')?.value||'';if(!id)return;const name=$('qualityProfileName')?.value.trim()||'this quality profile';if(!await confirmAction({title:`Delete ${name}?`,message:'Titles that use this profile keep it until you choose another one.',confirmLabel:'Delete profile',cancelLabel:'Keep profile',danger:true}))return;
   const button=$('qualityProfileDelete'),old=button?.textContent||'Delete';if(button){button.disabled=true;button.textContent='Deleting…'}
   try{await api('/api/automation/profile/delete',{id});await loadAutomation({quiet:true,render:false});$('qualityProfileModal').classList.add('hidden');if(state.activeView==='automation'&&state.automationTab==='profiles')renderAutomation({animate:false});toast('Quality profile deleted.','success')}catch(e){toast(e.message,'error')}finally{if(button?.isConnected){button.disabled=false;button.textContent=old}}
 }
@@ -4139,7 +6721,7 @@ async function testIndexer(){
 async function deleteIndexer(){
   const id=$('indexerId')?.value||'';if(!id)return;
   const name=$('indexerName')?.value.trim()||'this indexer';
-  if(!confirm(`Delete ${name}?`))return;
+  if(!await confirmAction({title:`Delete ${name}?`,confirmLabel:'Delete indexer',cancelLabel:'Keep indexer',danger:true}))return;
   const button=$('indexerDelete'),old=button?.textContent||'Delete';
   if(button){button.disabled=true;button.textContent='Deleting…'}
   try{
@@ -4152,21 +6734,21 @@ async function deleteIndexer(){
   finally{if(button?.isConnected){button.disabled=false;button.textContent=old}}
 }
 
-function renderAutomationProfiles(){const ps=state.automation?.profiles||[];$('automationTitle').textContent='Quality Profiles';$('automationSubtitle').textContent='Define acceptable qualities, upgrade cutoffs, and preferred release terms.';$('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');$('automationContent').innerHTML=`<div class="automation-section-head"><div><div class="eyebrow">DECISION ENGINE</div><h2>${ps.length} quality profile${ps.length===1?'':'s'}</h2></div><button class="primary-btn" id="newQualityProfileBtn">＋ New profile</button></div><div class="profile-grid">${ps.map(p=>`<article class="profile-card" data-profile="${escapeHtml(p.id)}"><div><h3>${escapeHtml(p.name)}</h3><p>Cutoff: <b>${escapeHtml(p.cutoff||'—')}</b></p></div><ol>${(p.qualities||[]).slice(0,8).map(q=>`<li class="${q===p.cutoff?'cutoff':''}">${escapeHtml(q)}${q===p.cutoff?' <span>cutoff</span>':''}</li>`).join('')}</ol><div class="profile-formats">${(()=>{const tp=normalizedTraitPolicies(p),tags=[];Object.entries(tp.dynamic_range||{}).forEach(([k,v])=>{if(v==='prefer'||v==='require')tags.push(`${k.replaceAll('_',' ')} • ${v}`)});Object.entries(tp.video_codec||{}).forEach(([k,v])=>{if(v==='prefer'||v==='require')tags.push(`${k.toUpperCase()} • ${v}`)});Object.entries(tp.audio||{}).forEach(([k,v])=>{if(v==='prefer'||v==='require')tags.push(`${k.replaceAll('_',' ')} • ${v}`)});return tags.slice(0,5).map(x=>`<span>${escapeHtml(x)}</span>`).join('')})()}${(p.custom_formats||[]).map(f=>`<span>${escapeHtml(f.name)} ${Number(f.score||0)>=0?'+':''}${Number(f.score||0)}</span>`).join('')}${Number(p.min_size_mb||0)?`<span>Min ${Number(p.min_size_mb)} MB</span>`:''}${Number(p.max_size_gb||0)?`<span>Max ${Number(p.max_size_gb)} GB</span>`:''}${(p.preferred_groups||[]).length?`<span>${(p.preferred_groups||[]).length} preferred group${p.preferred_groups.length===1?'':'s'}</span>`:''}${(p.reject_terms||[]).length?`<span>${(p.reject_terms||[]).length} reject term${p.reject_terms.length===1?'':'s'}</span>`:''}</div><button class="secondary-btn" data-edit-profile="${escapeHtml(p.id)}">Edit profile</button></article>`).join('')}</div>`;$('newQualityProfileBtn').onclick=()=>openQualityProfile();document.querySelectorAll('[data-edit-profile]').forEach(b=>b.onclick=()=>openQualityProfile(b.dataset.editProfile))}
-function renderAutomationIndexers(){const idx=state.automation?.indexers||[];$('automationTitle').textContent='Indexers';$('automationSubtitle').textContent='Connect Newznab indexers for interactive and automatic TV/movie release searches.';$('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');$('automationContent').innerHTML=`<div class="automation-section-head"><div><div class="eyebrow">NEWZNAB</div><h2>${idx.length} indexer${idx.length===1?'':'s'}</h2></div><button class="primary-btn" id="newIndexerBtn">＋ Add indexer</button></div>${idx.length?`<div class="indexer-list">${idx.map(x=>`<div class="indexer-row"><span class="indexer-state ${x.enabled?'on':'off'}"></span><div><strong>${escapeHtml(x.name)}</strong><small>${escapeHtml(x.url)} • TV ${escapeHtml(x.categories_tv||'5000')} • Movies ${escapeHtml(x.categories_movies||'2000')}</small></div><span class="indexer-key">${x.api_key_configured?'API key saved':'No API key'}</span><button class="secondary-btn compact" data-edit-indexer="${escapeHtml(x.id)}">Edit</button></div>`).join('')}</div>`:automationEmpty('⌁','No indexers configured','Add a Newznab-compatible indexer to search for TV and movie releases.')}`;$('newIndexerBtn').onclick=()=>openIndexerModal();document.querySelectorAll('[data-edit-indexer]').forEach(b=>b.onclick=()=>openIndexerModal(b.dataset.editIndexer))}
-function rootRows(kind,roots){const label=kind==='tv'?'TV':'Movie';return `<div class="automation-root-list" data-root-kind="${kind}">${roots.length?roots.map((r,i)=>`<div><strong title="${escapeHtml(r)}">${escapeHtml(r)}</strong><button type="button" class="danger-lite" data-remove-root="${kind}" data-root-index="${i}">Remove</button></div>`).join(''):'<p>No root folders configured.</p>'}</div><div class="automation-root-actions"><button type="button" class="secondary-btn" data-add-root="${kind}">＋ Add root folder</button><div class="automation-root-path-row"><input data-root-path="${kind}" placeholder="Or enter a full ${label} folder path…"><button type="button" class="secondary-btn" data-add-root-path="${kind}">Add path</button></div></div><small class="metadata-provider-note">${roots.length} configured root${roots.length===1?'':'s'} • Multiple drives and UNC paths are supported.</small>`}
+function renderAutomationProfiles(){const ps=state.automation?.profiles||[];$('automationTitle').textContent='Quality Profiles';$('automationSubtitle').textContent='Define acceptable qualities, upgrade cutoffs, and preferred release terms.';$('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');$('automationContent').innerHTML=`<div class="automation-section-head"><div><h2>${ps.length} quality profile${ps.length===1?'':'s'}</h2></div><button class="primary-btn" id="newQualityProfileBtn" data-icon="plus">New profile</button></div><div class="profile-grid">${ps.map(p=>`<article class="profile-card" data-profile="${escapeHtml(p.id)}"><div><h3>${escapeHtml(p.name)}</h3><p>Cutoff: <b>${escapeHtml(p.cutoff||'—')}</b></p></div><ol>${(p.qualities||[]).slice(0,8).map(q=>`<li class="${q===p.cutoff?'cutoff':''}">${escapeHtml(q)}${q===p.cutoff?' <span>cutoff</span>':''}</li>`).join('')}</ol><div class="profile-formats">${(()=>{const tp=normalizedTraitPolicies(p),tags=[];Object.entries(tp.dynamic_range||{}).forEach(([k,v])=>{if(v==='prefer'||v==='require')tags.push(`${k.replaceAll('_',' ')} • ${v}`)});Object.entries(tp.video_codec||{}).forEach(([k,v])=>{if(v==='prefer'||v==='require')tags.push(`${k.toUpperCase()} • ${v}`)});Object.entries(tp.audio||{}).forEach(([k,v])=>{if(v==='prefer'||v==='require')tags.push(`${k.replaceAll('_',' ')} • ${v}`)});return tags.slice(0,5).map(x=>`<span>${escapeHtml(x)}</span>`).join('')})()}${(p.custom_formats||[]).map(f=>`<span>${escapeHtml(f.name)} ${Number(f.score||0)>=0?'+':''}${Number(f.score||0)}</span>`).join('')}${Number(p.min_size_mb||0)?`<span>Min ${Number(p.min_size_mb)} MB</span>`:''}${Number(p.max_size_gb||0)?`<span>Max ${Number(p.max_size_gb)} GB</span>`:''}${(p.preferred_groups||[]).length?`<span>${(p.preferred_groups||[]).length} preferred group${p.preferred_groups.length===1?'':'s'}</span>`:''}${(p.reject_terms||[]).length?`<span>${(p.reject_terms||[]).length} reject term${p.reject_terms.length===1?'':'s'}</span>`:''}</div><button class="icon-only secondary-btn" data-edit-profile="${escapeHtml(p.id)}" title="Edit profile" data-icon="pencil">Edit profile</button></article>`).join('')}</div>`;$('newQualityProfileBtn').onclick=()=>openQualityProfile();document.querySelectorAll('[data-edit-profile]').forEach(b=>b.onclick=()=>openQualityProfile(b.dataset.editProfile))}
+function renderAutomationIndexers(){const idx=state.automation?.indexers||[];$('automationTitle').textContent='Indexers';$('automationSubtitle').textContent='Connect Newznab indexers for interactive and automatic TV/movie release searches.';$('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');$('automationContent').innerHTML=`<div class="automation-section-head"><div><h2>${idx.length} indexer${idx.length===1?'':'s'}</h2></div><button class="primary-btn" id="newIndexerBtn" data-icon="plus">Add indexer</button></div>${idx.length?`<div class="indexer-list">${idx.map(x=>`<div class="indexer-row"><span class="indexer-state ${x.enabled?'on':'off'}">${x.enabled?'On':'Off'}</span><div><strong>${escapeHtml(x.name)}</strong><small>${escapeHtml(x.url)} • TV ${escapeHtml(x.categories_tv||'5000')} • Movies ${escapeHtml(x.categories_movies||'2000')}</small></div><span class="indexer-key">${x.api_key_configured?'API key saved':'No API key'}</span><button class="icon-only secondary-btn compact" data-edit-indexer="${escapeHtml(x.id)}" title="Edit indexer" data-icon="pencil">Edit</button></div>`).join('')}</div>`:automationEmpty('⌁','No indexers configured','Add a Newznab-compatible indexer to search for TV and movie releases.')}`;$('newIndexerBtn').onclick=()=>openIndexerModal();document.querySelectorAll('[data-edit-indexer]').forEach(b=>b.onclick=()=>openIndexerModal(b.dataset.editIndexer))}
+function rootRows(kind,roots){const label=kind==='tv'?'TV':'Movie';return `<div class="automation-root-list" data-root-kind="${kind}">${roots.length?roots.map((r,i)=>`<div><strong title="${escapeHtml(r)}">${escapeHtml(r)}</strong><button type="button" class="icon-only danger-lite" data-remove-root="${kind}" data-root-index="${i}" title="Remove root folder" data-icon="trash">Remove</button></div>`).join(''):'<p>No root folders configured.</p>'}</div><div class="automation-root-actions"><button type="button" class="secondary-btn" data-add-root="${kind}" data-icon="folder-plus">Add root folder</button><div class="automation-root-path-row"><input data-root-path="${kind}" aria-label="${label} folder path" placeholder="Or enter a full ${label} folder path…"><button type="button" class="secondary-btn" data-add-root-path="${kind}">Add path</button></div></div><small class="metadata-provider-note">${roots.length} configured root${roots.length===1?'':'s'} • Multiple drives and UNC paths are supported.</small>`}
 function automationStorageSetupCard(){
   const storage=state.automation?.storage||{},roots=Array.isArray(storage.roots)?storage.roots:[],lowRoots=Array.isArray(storage.low_roots)?storage.low_roots:[];
   const reserveGb=Number(storage.reserve_gb??state.automation?.config?.automatic_storage_reserve_gb??5),reservePercent=Number(storage.reserve_percent??state.automation?.config?.automatic_storage_reserve_percent??5);
-  const summary=lowRoots.length?`⚠ ${lowRoots.length} media root${lowRoots.length===1?' is':'s are'} below the configured reserve`:roots.length?'✓ All online media roots meet the configured reserve':'No media roots configured';
+  const summary=lowRoots.length?`${lowRoots.length} media root${lowRoots.length===1?' is':'s are'} below the configured reserve`:roots.length?'All online media roots meet the configured reserve':'No media roots configured';
   const rows=roots.length?roots.map(r=>{const online=!!r.online,reserveOk=!!r.reserve_ok,status=!online?'OFFLINE':reserveOk?'RESERVE OK':'BELOW RESERVE',kind=String(r.kind||'media').toUpperCase(),free=Number(r.free||0),freePercent=Number(r.free_percent||0),reserve=Number(r.reserve||0);return `<div class="automation-health-row"><span class="health-dot ${online&&reserveOk?'good':'bad'}"></span><div><strong>${escapeHtml(kind)} • ${escapeHtml(r.path||'')}</strong><small>${online?`${free>0?formatBytes(free):'0 B'} free • ${freePercent.toFixed(1)}% free • reserve ${reserve>0?formatBytes(reserve):'0 B'}`:'Root folder is offline or unavailable'}</small></div><b>${status}</b></div>`}).join(''):'<p class="metadata-provider-note">Add a TV or Movie Root Folder to monitor free space.</p>';
-  return `<article class="automation-setup-card automation-storage-setup-card"><div class="eyebrow">STORAGE SAFETY</div><h2>Media drive reserve health</h2><p>Continuous Automation uses the larger of the configured GB minimum and percentage reserve before unattended grabs and Smart Import.</p><div class="setup-status ${lowRoots.length?'warning':roots.length?'good':''}" id="automaticStorageHealthStatus">${summary}</div><div class="automation-health-list">${rows}</div><small class="metadata-provider-note">Current policy: ${reserveGb} GB minimum • ${reservePercent?`${reservePercent}% of drive`:'percentage reserve off'}.</small></article>`;
+  return `<article class="automation-setup-card automation-storage-setup-card"><h2>Drive space</h2><p>Continuous Automation uses the larger of the configured GB minimum and percentage reserve before unattended grabs and Smart Import.</p><div class="setup-status ${lowRoots.length?'warning':roots.length?'good':''}" id="automaticStorageHealthStatus">${summary}</div><div class="automation-health-list">${rows}</div><small class="metadata-provider-note">Current policy: ${reserveGb} GB minimum • ${reservePercent?`${reservePercent}% of drive`:'percentage reserve off'}.</small></article>`;
 }
 const integrityReviewState={audit:null};
 function automationIntegritySetupCard(){
   const a=integrityReviewState.audit,count=Number(a?.needs_review_count||0),known=!!a;
-  const summary=known?(count?`⚠ ${count} finding${count===1?'':'s'} need review`:`✓ No current integrity findings`):'Run a read-only audit of current library assignments';
-  return `<article class="automation-setup-card automation-integrity-setup-card"><div class="eyebrow">LIBRARY INTEGRITY</div><h2>Needs Review</h2><p>Compare stored release provenance and file fingerprints against the monitored title. Nothing is deleted or moved automatically.</p><div class="setup-status ${known?(count?'warning':'good'):''}" id="libraryIntegrityStatus">${summary}</div><div class="setup-card-actions"><button class="primary-btn" id="libraryIntegrityReviewBtn" type="button">${known?'Review findings':'Run integrity review'}</button></div><small class="metadata-provider-note">Mark Missing clears only NewzDeck's association and excludes that exact reviewed file fingerprint from immediate re-attachment. The media file stays on disk.</small></article>`;
+  const summary=known?(count?`${count} finding${count===1?' needs':'s need'} review`:`No current integrity findings`):'Run a read-only audit of current library assignments';
+  return `<article class="automation-setup-card automation-integrity-setup-card"><h2>Library check</h2><p>Compare stored release provenance and file fingerprints against the monitored title. Nothing is deleted or moved automatically.</p><div class="setup-status ${known?(count?'warning':'good'):''}" id="libraryIntegrityStatus">${summary}</div><div class="setup-card-actions"><button class="secondary-btn" id="libraryIntegrityReviewBtn" type="button">${known?'Review findings':'Run integrity review'}</button></div><small class="metadata-provider-note">Mark Missing clears only NewzDeck's association and excludes that exact reviewed file fingerprint from immediate re-attachment. The media file stays on disk.</small></article>`;
 }
 function integrityReviewKey(r){return `${String(r?.item_id||'')}|${r?.season??''}|${r?.episode??''}|${String(r?.path||'').toLowerCase()}`}
 function integrityReviewEntries(audit){
@@ -4179,15 +6761,15 @@ function integrityReviewEntries(audit){
 function integrityEpisodeLabel(r){return r?.season!=null?`S${String(Number(r.season||0)).padStart(2,'0')}E${String(Number(r.episode||0)).padStart(2,'0')}`:''}
 function renderIntegrityReview(audit){
   integrityReviewState.audit=audit||{};const entries=integrityReviewEntries(audit),dupes=Array.isArray(audit?.cross_title_duplicates)?audit.cross_title_duplicates:[],episodeDupes=Array.isArray(audit?.same_title_cross_episode_duplicates)?audit.same_title_cross_episode_duplicates:[];
-  const head=`<div class="automation-section-head"><div><div class="eyebrow">READ-ONLY AUDIT</div><h2>${Number(audit?.needs_review_count||0)} finding${Number(audit?.needs_review_count||0)===1?'':'s'} need review</h2><p>${Number(audit?.file_records||0).toLocaleString()} library file records checked • ${Number(audit?.identity_mismatches||0)} identity mismatch${Number(audit?.identity_mismatches||0)===1?'':'es'} • ${Number(audit?.cross_title_duplicate_fingerprints||0)} cross-title duplicate fingerprint${Number(audit?.cross_title_duplicate_fingerprints||0)===1?'':'s'} • ${Number(audit?.same_title_cross_episode_duplicate_fingerprints||0)} same-series episode duplicate${Number(audit?.same_title_cross_episode_duplicate_fingerprints||0)===1?'':'s'}</p></div><button class="secondary-btn" id="integrityReviewRefresh" type="button">↻ Refresh audit</button></div>`;
-  const rows=entries.length?entries.map(r=>{const ep=integrityEpisodeLabel(r),release=String(r.release_title||r.identity_probe||''),reason=(r.reasons||[]).join(' • ');return `<article class="automation-card"><div class="automation-card-head"><div><b>${escapeHtml(r.title||'Library item')}${ep?` • ${escapeHtml(ep)}`:''}</b><small>${escapeHtml(reason)}</small></div><span class="service-status-badge error">REVIEW</span></div><div class="settings-callout warning"><b>Original release / identity</b><span>${escapeHtml(release||'No retained release provenance; finding is based on current library identity.')}</span></div><div class="settings-callout"><b>Current file</b><span>${escapeHtml(r.path||'')}</span></div><div class="setup-card-actions"><button class="secondary-btn compact" data-integrity-open="${escapeHtml(integrityReviewKey(r))}" type="button">Open folder</button><button class="danger-lite" data-integrity-missing="${escapeHtml(integrityReviewKey(r))}" type="button">Mark Missing (keep file)</button></div></article>`}).join(''):`<div class="automation-empty"><strong>No identity mismatches</strong><span>The strict series audit found no mismatched stored release/file identities.</span></div>`;
-  const duplicateRows=dupes.length?`<div class="automation-section-head"><div><div class="eyebrow">CROSS-TITLE DUPLICATES</div><h2>${dupes.length} shared fingerprint group${dupes.length===1?'':'s'}</h2><p>Review which library target legitimately owns the physical file before clearing an association.</p></div></div>${dupes.map(g=>`<article class="automation-card"><div class="automation-card-head"><div><b>Same physical fingerprint assigned to multiple titles</b><small>${escapeHtml(g.fingerprint||'')}</small></div><span class="service-status-badge warning">DUPLICATE</span></div>${(g.targets||[]).map(t=>`<div class="automation-health-row"><span class="health-dot bad"></span><div><strong>${escapeHtml(t.title||'')}${t.season!=null?` • ${escapeHtml(integrityEpisodeLabel(t))}`:''}</strong><small>${escapeHtml(t.path||'')}</small></div><div class="setup-card-actions"><button class="secondary-btn compact" data-integrity-open="${escapeHtml(integrityReviewKey(t))}" type="button">Open</button><button class="danger-lite" data-integrity-missing="${escapeHtml(integrityReviewKey(t))}" type="button">Mark Missing</button></div></div>`).join('')}</article>`).join('')}`:'';
-  const episodeDuplicateRows=episodeDupes.length?`<div class="automation-section-head"><div><div class="eyebrow">SAME-SERIES EPISODE DUPLICATES</div><h2>${episodeDupes.length} suspicious fingerprint group${episodeDupes.length===1?'':'s'}</h2><p>Identical media bytes exist as separate physical files assigned to different episodes of the same series. Review the episode associations before clearing one.</p></div></div>${episodeDupes.map(g=>`<article class="automation-card"><div class="automation-card-head"><div><b>Identical media assigned to different episodes</b><small>${escapeHtml(g.fingerprint||'')}</small></div><span class="service-status-badge warning">DUPLICATE</span></div>${(g.targets||[]).map(t=>`<div class="automation-health-row"><span class="health-dot bad"></span><div><strong>${escapeHtml(t.title||'')}${t.season!=null?` • ${escapeHtml(integrityEpisodeLabel(t))}`:''}</strong><small>${escapeHtml(t.path||'')}</small></div><div class="setup-card-actions"><button class="secondary-btn compact" data-integrity-open="${escapeHtml(integrityReviewKey(t))}" type="button">Open</button><button class="danger-lite" data-integrity-missing="${escapeHtml(integrityReviewKey(t))}" type="button">Mark Missing</button></div></div>`).join('')}</article>`).join('')}`:'';
+  const head=`<div class="automation-section-head"><div><div class="eyebrow">READ-ONLY AUDIT</div><h2>${Number(audit?.needs_review_count||0)} finding${Number(audit?.needs_review_count||0)===1?' needs':'s need'} review</h2><p>${Number(audit?.file_records||0).toLocaleString()} library file records checked • ${Number(audit?.identity_mismatches||0)} identity mismatch${Number(audit?.identity_mismatches||0)===1?'':'es'} • ${Number(audit?.cross_title_duplicate_fingerprints||0)} cross-title duplicate fingerprint${Number(audit?.cross_title_duplicate_fingerprints||0)===1?'':'s'} • ${Number(audit?.same_title_cross_episode_duplicate_fingerprints||0)} same-series episode duplicate${Number(audit?.same_title_cross_episode_duplicate_fingerprints||0)===1?'':'s'}</p></div><button class="secondary-btn" id="integrityReviewRefresh" data-icon="refresh" type="button">Refresh audit</button></div>`;
+  const rows=entries.length?entries.map(r=>{const ep=integrityEpisodeLabel(r),release=String(r.release_title||r.identity_probe||''),reason=(r.reasons||[]).join(' • ');return `<article class="automation-card"><div class="automation-card-head"><div><b>${escapeHtml(r.title||'Library item')}${ep?` • ${escapeHtml(ep)}`:''}</b><small>${escapeHtml(reason)}</small></div><span class="service-status-badge error">REVIEW</span></div><div class="settings-callout warning"><b>Original release / identity</b><span>${escapeHtml(release||'No retained release provenance; finding is based on current library identity.')}</span></div><div class="settings-callout"><b>Current file</b><span>${escapeHtml(r.path||'')}</span></div><div class="setup-card-actions"><button class="icon-only secondary-btn compact" data-integrity-open="${escapeHtml(integrityReviewKey(r))}" type="button" title="Open folder" data-icon="folder-open">Open folder</button><button class="danger-lite" data-integrity-missing="${escapeHtml(integrityReviewKey(r))}" type="button">Mark Missing (keep file)</button></div></article>`}).join(''):`<div class="automation-empty"><strong>No identity mismatches</strong><span>The strict series audit found no mismatched stored release/file identities.</span></div>`;
+  const duplicateRows=dupes.length?`<div class="automation-section-head"><div><div class="eyebrow">CROSS-TITLE DUPLICATES</div><h2>${dupes.length} shared fingerprint group${dupes.length===1?'':'s'}</h2><p>Review which library target legitimately owns the physical file before clearing an association.</p></div></div>${dupes.map(g=>`<article class="automation-card"><div class="automation-card-head"><div><b>Same physical fingerprint assigned to multiple titles</b><small>${escapeHtml(g.fingerprint||'')}</small></div><span class="service-status-badge warning">DUPLICATE</span></div>${(g.targets||[]).map(t=>`<div class="automation-health-row"><span class="health-dot bad"></span><div><strong>${escapeHtml(t.title||'')}${t.season!=null?` • ${escapeHtml(integrityEpisodeLabel(t))}`:''}</strong><small>${escapeHtml(t.path||'')}</small></div><div class="setup-card-actions"><button class="icon-only secondary-btn compact" data-integrity-open="${escapeHtml(integrityReviewKey(t))}" type="button" title="Open folder" data-icon="folder-open">Open</button><button class="danger-lite" data-integrity-missing="${escapeHtml(integrityReviewKey(t))}" type="button">Mark Missing</button></div></div>`).join('')}</article>`).join('')}`:'';
+  const episodeDuplicateRows=episodeDupes.length?`<div class="automation-section-head"><div><div class="eyebrow">SAME-SERIES EPISODE DUPLICATES</div><h2>${episodeDupes.length} suspicious fingerprint group${episodeDupes.length===1?'':'s'}</h2><p>Identical media bytes exist as separate physical files assigned to different episodes of the same series. Review the episode associations before clearing one.</p></div></div>${episodeDupes.map(g=>`<article class="automation-card"><div class="automation-card-head"><div><b>Identical media assigned to different episodes</b><small>${escapeHtml(g.fingerprint||'')}</small></div><span class="service-status-badge warning">DUPLICATE</span></div>${(g.targets||[]).map(t=>`<div class="automation-health-row"><span class="health-dot bad"></span><div><strong>${escapeHtml(t.title||'')}${t.season!=null?` • ${escapeHtml(integrityEpisodeLabel(t))}`:''}</strong><small>${escapeHtml(t.path||'')}</small></div><div class="setup-card-actions"><button class="icon-only secondary-btn compact" data-integrity-open="${escapeHtml(integrityReviewKey(t))}" type="button" title="Open folder" data-icon="folder-open">Open</button><button class="danger-lite" data-integrity-missing="${escapeHtml(integrityReviewKey(t))}" type="button">Mark Missing</button></div></div>`).join('')}</article>`).join('')}`:'';
   $('integrityReviewBody').innerHTML=head+rows+duplicateRows+episodeDuplicateRows;
   const allRows=new Map(entries.map(r=>[integrityReviewKey(r),r]));for(const g of [...dupes,...episodeDupes])for(const t of g.targets||[])if(!allRows.has(integrityReviewKey(t)))allRows.set(integrityReviewKey(t),t);
   $('integrityReviewRefresh').onclick=()=>loadIntegrityReview(true);
   document.querySelectorAll('[data-integrity-open]').forEach(b=>b.onclick=async()=>{const r=allRows.get(b.dataset.integrityOpen);if(!r)return;const done=beginButtonActivity(b,'Opening…');try{await api('/api/automation/library/integrity/open-folder',{item_id:r.item_id,season:r.season,episode:r.episode,path:r.path})}catch(e){toast(e.message,'error')}finally{done()}});
-  document.querySelectorAll('[data-integrity-missing]').forEach(b=>b.onclick=async()=>{const r=allRows.get(b.dataset.integrityMissing);if(!r)return;const ep=integrityEpisodeLabel(r),label=`${r.title||'this item'}${ep?` ${ep}`:''}`;if(!confirm(`Mark ${label} as Missing in NewzDeck?\n\nThe media file will NOT be deleted, moved, or renamed. NewzDeck will clear only this library association and exclude this exact reviewed file fingerprint from immediate re-attachment.`))return;const done=beginButtonActivity(b,'Updating…');try{await api('/api/automation/library/integrity/mark-missing',{item_id:r.item_id,season:r.season,episode:r.episode,path:r.path});toast('Association cleared. The media file was left untouched.','success');await loadAutomation({quiet:true,render:false});await loadIntegrityReview(true)}catch(e){toast(e.message,'error')}finally{done()}});
+  document.querySelectorAll('[data-integrity-missing]').forEach(b=>b.onclick=async()=>{const r=allRows.get(b.dataset.integrityMissing);if(!r)return;const ep=integrityEpisodeLabel(r),label=`${r.title||'this item'}${ep?` ${ep}`:''}`;if(!await confirmAction({title:`Mark ${label} as Missing?`,message:'The media file is NOT deleted, moved, or renamed. NewzDeck only forgets this match and will not re-attach this exact file right away.',confirmLabel:'Mark Missing',cancelLabel:'Keep match',danger:true}))return;const done=beginButtonActivity(b,'Updating…');try{await api('/api/automation/library/integrity/mark-missing',{item_id:r.item_id,season:r.season,episode:r.episode,path:r.path});toast('Association cleared. The media file was left untouched.','success');await loadAutomation({quiet:true,render:false});await loadIntegrityReview(true)}catch(e){toast(e.message,'error')}finally{done()}});
 }
 async function loadIntegrityReview(refresh=false){
   $('integrityReviewBody').innerHTML='<div class="release-loading">Auditing library identity and fingerprints…</div>';
@@ -4198,17 +6780,19 @@ function openLibraryIntegrityReview(){$('integrityReviewModal').classList.remove
 function renderAutomationSetup(){
   const c=state.automation?.config||{},idx=state.automation?.indexers||[],enabled=idx.filter(x=>x.enabled!==false),a=state.automation?.automatic||{},q=a.quiet_hours||{};
   $('automationTitle').textContent='Automation Setup';
-  $('automationSubtitle').textContent='Continuous release monitoring, explainable decisions, high-speed downloads, and safe media import.';
+  $('automationSubtitle').textContent='Four steps. The first two are required.';
   $('automationAddBtn').classList.add('hidden');$('automationScanBtn').classList.add('hidden');
-  $('automationContent').innerHTML=`<div class="automation-setup-grid">
-    <article class="automation-setup-card automation-indexer-setup-card"><div class="eyebrow">INDEXERS</div><h2>Release Search</h2><p>Newznab indexers supply both targeted search results and the lightweight RSS/new-release feed used by Continuous Automation.</p><div class="setup-status ${enabled.length?'good':''}">${enabled.length?`✓ ${enabled.length} enabled`:'No indexers configured'}</div><div class="setup-card-actions"><button class="primary-btn" id="setupAddIndexerBtn">＋ Add indexer</button><button class="secondary-btn" id="setupManageIndexersBtn">Manage</button></div></article>
-    <article class="automation-setup-card automation-metadata-service-card"><div class="eyebrow">NEWZDECK CLOUD</div><h2>Metadata Service</h2><p>Discover and Automation use NewzDeck's hosted metadata service for TMDB titles, seasons, episodes, artwork, release dates, and availability. Future episodes are discovered automatically during background refreshes.</p><label>Metadata Service URL <small>(advanced)</small><input id="automationMetadataServiceUrl" value="${escapeHtml(c.metadata_service_url||'https://api.newzdeck.com')}" placeholder="https://api.newzdeck.com"></label><div class="setup-status ${c.metadata_service_authenticated?'good':''}" id="automationMetadataServiceStatus">${c.metadata_service_authenticated?'✓ Cloud installation authenticated':'Cloud authentication is established automatically on first metadata request'}</div><small class="metadata-provider-note">Default: https://api.newzdeck.com • No local Metadata Server or TMDB key is required on this PC.</small><div class="setup-card-actions"><button class="primary-btn" id="saveMetadataServiceBtn">Save metadata service</button><button class="secondary-btn" id="testMetadataServiceBtn">Test connection</button></div></article>
-    <article class="automation-setup-card"><div class="eyebrow">TV LIBRARY</div><h2>Root folders</h2>${rootRows('tv',c.tv_roots||[])}<small class="metadata-provider-note">Example: D:\Media\TV Shows</small></article>
-    <article class="automation-setup-card"><div class="eyebrow">MOVIE LIBRARY</div><h2>Root folders</h2>${rootRows('movie',c.movie_roots||[])}<small class="metadata-provider-note">Example: D:\Media\Movies</small></article>
+  const roots=(c.tv_roots||[]).length+(c.movie_roots||[]).length,step=state.automationSetupStep||'indexers';
+  const steps=[['indexers','Indexers',enabled.length?`${enabled.length} on`:'Required'],['folders','Folders',roots?`${roots} set`:'Required'],['monitoring','Monitoring',c.automatic_grab_enabled?'On':'Off'],['import','Import rules',c.plex_organize_enabled!==false?'On':'Off']];
+  $('automationContent').innerHTML=`<div class="setup-steps" role="tablist" aria-label="Setup steps">${steps.map(([id,name,status],i)=>`<button type="button" data-setup-step="${id}" data-label="${i+1}. ${name} (${status})" class="${id===step?'active':''}"><b>${i+1}</b><span>${name}<small>${status}</small></span></button>`).join('')}</div><div class="automation-setup-grid">
+    <section class="setup-step" data-setup-panel="indexers"><article class="automation-setup-card automation-indexer-setup-card"><h2>Release search</h2><p>Indexers are the sites NewzDeck searches for TV and movie releases. Add at least one.</p><div class="setup-status ${enabled.length?'good':''}">${enabled.length?`${enabled.length} enabled`:'No indexers configured'}</div><div class="setup-card-actions"><button class="primary-btn" id="setupAddIndexerBtn" data-icon="plus">Add indexer</button><button class="secondary-btn" id="setupManageIndexersBtn">Manage</button></div></article>
+    <details class="setup-advanced"><summary>Metadata service (advanced)</summary><article class="automation-setup-card automation-metadata-service-card"><h2>Metadata Service</h2><p>Discover and Automation use NewzDeck's hosted metadata service for TMDB titles, seasons, episodes, artwork, release dates, and availability. Future episodes are discovered automatically during background refreshes.</p><label>Metadata Service URL <small>(advanced)</small><input id="automationMetadataServiceUrl" value="${escapeHtml(c.metadata_service_url||'https://api.newzdeck.com')}" placeholder="https://api.newzdeck.com"></label><div class="setup-status ${c.metadata_service_authenticated?'good':''}" id="automationMetadataServiceStatus">${c.metadata_service_authenticated?'Cloud installation authenticated':'Cloud authentication is established automatically on first metadata request'}</div><small class="metadata-provider-note">Default: https://api.newzdeck.com • No local Metadata Server or TMDB key is required on this PC.</small><div class="setup-card-actions"><button class="secondary-btn" id="saveMetadataServiceBtn">Save metadata service</button><button class="secondary-btn" id="testMetadataServiceBtn">Test connection</button></div></article></details></section>
+    <section class="setup-step" data-setup-panel="folders"><article class="automation-setup-card"><h2>TV folders</h2>${rootRows('tv',c.tv_roots||[])}<small class="metadata-provider-note">Example: D:\Media\TV Shows</small></article>
+    <article class="automation-setup-card"><h2>Movie folders</h2>${rootRows('movie',c.movie_roots||[])}<small class="metadata-provider-note">Example: D:\Media\Movies</small></article>
     ${automationStorageSetupCard()}
-    ${automationIntegritySetupCard()}
-    <article class="automation-setup-card automation-auto-card"><div class="eyebrow">CONTINUOUS AUTOMATION</div><h2>Always-on Monitoring</h2><p>NewzDeck can watch recent Newznab RSS releases every few minutes, discover newly aired episodes through metadata refreshes, fall back to scheduled Wanted searches, automatically retry misses, and queue acceptable releases without opening the app.</p>
-      <div class="setup-status ${c.automatic_grab_enabled?(q.active?'warning':'good'):''}" id="automaticDownloadStatus">${c.automatic_grab_enabled?(q.active?`◷ Quiet hours • resumes ${q.resume_ts?new Date(Number(q.resume_ts)*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):c.automatic_quiet_end}`:(a.running?`● ${automationRunDetail(a)}`:'✓ Continuous Automation enabled')):'Continuous Automation is off'}</div>
+    ${automationIntegritySetupCard()}</section>
+    <section class="setup-step" data-setup-panel="monitoring"><article class="automation-setup-card automation-auto-card"><h2>Continuous Automation</h2><p>NewzDeck watches for new releases in the background and queues the ones that match your quality profile.</p>
+      <div class="setup-status ${c.automatic_grab_enabled?(q.active?'warning':'good'):''}" id="automaticDownloadStatus">${c.automatic_grab_enabled?(q.active?`Quiet hours • resumes ${q.resume_ts?new Date(Number(q.resume_ts)*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):c.automatic_quiet_end}`:(a.running?`${automationRunDetail(a)}`:'Continuous Automation enabled')):'Continuous Automation is off'}</div>
       <div class="continuous-toggle-list">
         <label class="automation-check continuous-toggle"><input type="checkbox" id="automaticGrabEnabled" ${c.automatic_grab_enabled?'checked':''}><span><b>Enable Continuous Automation</b><small>Monitor and automatically grab qualifying releases for monitored media.</small></span></label>
         <label class="automation-check continuous-toggle"><input type="checkbox" id="automaticFeedEnabled" ${c.automatic_feed_enabled!==false?'checked':''}><span><b>Watch Newznab RSS/new-release feeds</b><small>Fast path for newly posted releases without repeated full searches.</small></span></label>
@@ -4219,32 +6803,38 @@ function renderAutomationSetup(){
         <label class="automation-check continuous-toggle"><input type="checkbox" id="automaticNotificationsEnabled" ${c.automatic_notifications_enabled?'checked':''}><span><b>Windows notifications</b><small>Show notifications for automatic grabs, imports, upgrades, and important failures.</small></span></label>
       </div>
       <div class="automation-template-grid continuous-settings-grid">
+        <label>Movie search availability<select id="automaticMovieAvailability"><option value="digital_physical" ${String(c.automatic_movie_availability||'digital_physical')==='digital_physical'?'selected':''}>Digital / physical release (recommended)</option><option value="theatrical" ${String(c.automatic_movie_availability||'digital_physical')==='theatrical'?'selected':''}>Theatrical release date</option></select></label>
+      </div>
+      <details class="setup-advanced"><summary>Advanced timing and limits</summary><div class="automation-template-grid continuous-settings-grid">
         <label>Poll release feed every<select id="automaticFeedInterval">${[2,5,10,15,30,60].map(n=>`<option value="${n}" ${Number(c.automatic_feed_interval_minutes||5)===n?'selected':''}>${n<60?`${n} minutes`:'1 hour'}</option>`).join('')}</select><small>NewzDeck polls each enabled indexer's latest RSS results, then matches them locally against Wanted.</small></label>
         <label>Full Wanted sweep<select id="automaticSearchInterval"><option value="5" ${Number(c.automatic_search_interval_minutes||15)===5?'selected':''}>Every 5 minutes</option><option value="10" ${Number(c.automatic_search_interval_minutes||15)===10?'selected':''}>Every 10 minutes</option><option value="15" ${Number(c.automatic_search_interval_minutes||15)===15?'selected':''}>Every 15 minutes</option><option value="30" ${Number(c.automatic_search_interval_minutes||15)===30?'selected':''}>Every 30 minutes</option><option value="60" ${Number(c.automatic_search_interval_minutes||15)===60?'selected':''}>Every hour</option><option value="180" ${Number(c.automatic_search_interval_minutes||15)===180?'selected':''}>Every 3 hours</option></select><small>Targeted TV/movie searches catch backlog or releases the RSS feed did not expose.</small></label>
         <label>Base retry when nothing matches<select id="automaticRetryMinutes"><option value="15" ${Number(c.automatic_retry_minutes||60)===15?'selected':''}>15 minutes</option><option value="30" ${Number(c.automatic_retry_minutes||60)===30?'selected':''}>30 minutes</option><option value="60" ${Number(c.automatic_retry_minutes||60)===60?'selected':''}>1 hour</option><option value="120" ${Number(c.automatic_retry_minutes||60)===120?'selected':''}>2 hours</option><option value="360" ${Number(c.automatic_retry_minutes||60)===360?'selected':''}>6 hours</option></select><small>Smart Retry may temporarily use a shorter interval right after an episode/movie becomes available.</small></label>
         <label>New release delay<select id="automaticReleaseDelay"><option value="0" ${Number(c.automatic_release_delay_minutes||0)===0?'selected':''}>No delay</option><option value="5" ${Number(c.automatic_release_delay_minutes||5)===5?'selected':''}>5 minutes</option><option value="10" ${Number(c.automatic_release_delay_minutes||5)===10?'selected':''}>10 minutes</option><option value="15" ${Number(c.automatic_release_delay_minutes||5)===15?'selected':''}>15 minutes</option><option value="30" ${Number(c.automatic_release_delay_minutes||5)===30?'selected':''}>30 minutes</option></select></label>
-        <label>Automation queue depth<select id="automaticQueueDepth">${[5,10,25,50,100].map(n=>`<option value="${n}" ${Number(c.automatic_queue_depth||25)===n?'selected':''}>${n} items</option>`).join('')}</select><small>Controls how far Continuous Automation can fill the queue. The proven v3.3.1 high-throughput downloader remains protected and unchanged.</small></label>
+        <label>Automation queue depth<select id="automaticQueueDepth">${[5,10,25,50,100].map(n=>`<option value="${n}" ${Number(c.automatic_queue_depth||25)===n?'selected':''}>${n} items</option>`).join('')}</select><small>Controls how far Continuous Automation can fill the queue.</small></label>
         <label>Refresh episode/release metadata<select id="automaticMetadataHours"><option value="1" ${Number(c.automatic_metadata_refresh_hours||6)===1?'selected':''}>Every hour</option><option value="3" ${Number(c.automatic_metadata_refresh_hours||6)===3?'selected':''}>Every 3 hours</option><option value="6" ${Number(c.automatic_metadata_refresh_hours||6)===6?'selected':''}>Every 6 hours</option><option value="12" ${Number(c.automatic_metadata_refresh_hours||6)===12?'selected':''}>Every 12 hours</option><option value="24" ${Number(c.automatic_metadata_refresh_hours||6)===24?'selected':''}>Daily</option></select></label>
         <label>Reconcile library files<select id="automaticLibraryScanMinutes">${[5,15,30,60,180,360].map(n=>`<option value="${n}" ${Number(c.automatic_library_scan_minutes||30)===n?'selected':''}>${n<60?`Every ${n} minutes`:n===60?'Every hour':`Every ${n/60} hours`}</option>`).join('')}</select><small>Detects files moved, added, replaced, or deleted outside NewzDeck.</small></label>
         <label>Storage safety reserve<select id="automaticStorageReserveGb">${[2,5,10,20,50].map(n=>`<option value="${n}" ${Number(c.automatic_storage_reserve_gb||5)===n?'selected':''}>${n} GB minimum</option>`).join('')}</select><small>Absolute minimum free space kept on the destination drive.</small></label>
         <label>Drive free-space reserve<select id="automaticStorageReservePercent">${[0,1,3,5,10].map(n=>`<option value="${n}" ${Number(c.automatic_storage_reserve_percent??5)===n?'selected':''}>${n?`${n}% of drive`:'Off'}</option>`).join('')}</select><small>NewzDeck uses the larger of this percentage and the GB minimum before unattended grabs/imports.</small></label>
-        <label>Movie search availability<select id="automaticMovieAvailability"><option value="digital_physical" ${String(c.automatic_movie_availability||'digital_physical')==='digital_physical'?'selected':''}>Digital / physical release (recommended)</option><option value="theatrical" ${String(c.automatic_movie_availability||'digital_physical')==='theatrical'?'selected':''}>Theatrical release date</option></select></label>
-      </div>
-      <div class="quiet-hours-box"><label class="automation-check quiet-hours-toggle"><input type="checkbox" id="automaticQuietHoursEnabled" ${c.automatic_quiet_hours_enabled?'checked':''}><span><b>Quiet hours</b><small>Keep monitoring, but defer new automatic grabs during this window.</small></span></label><div class="quiet-hours-times"><label>Start<input id="automaticQuietStart" type="time" value="${escapeHtml(c.automatic_quiet_start||'01:00')}"></label><span>to</span><label>End<input id="automaticQuietEnd" type="time" value="${escapeHtml(c.automatic_quiet_end||'07:00')}"></label></div><small>Existing downloads continue. Your global bandwidth schedule can separately cap transfer speed during selected hours.</small><button class="secondary-btn compact" id="openBandwidthScheduleBtn" type="button">Open bandwidth schedule</button></div>
+      </div></details>
+      <div class="quiet-hours-box"><label class="automation-check quiet-hours-toggle"><input type="checkbox" id="automaticQuietHoursEnabled" ${c.automatic_quiet_hours_enabled?'checked':''}><span><b>Quiet hours</b><small>Keep monitoring, but defer new automatic grabs during this window.</small></span></label><div class="quiet-hours-times"><label>Start<input id="automaticQuietStart" type="time" value="${escapeHtml(c.automatic_quiet_start||'01:00')}"></label><span>to</span><label>End<input id="automaticQuietEnd" type="time" value="${escapeHtml(c.automatic_quiet_end||'07:00')}"></label></div><small>Existing downloads continue. Your global bandwidth schedule can separately cap transfer speed during selected hours.</small><button class="secondary-btn compact" id="openBandwidthScheduleBtn" data-icon="calendar" type="button">Open bandwidth schedule</button></div>
       <div class="continuous-runtime-strip"><div><span>Feed</span><b>${c.automatic_feed_enabled?`${Number(a.last_feed_count||0)} recent`:'Off'}</b></div><div><span>Feed matches</span><b>${Number(a.last_feed_matches||0)}</b></div><div><span>Active targets</span><b>${Number(a.active_targets||0)}</b></div><div><span>Next cycle</span><b>${autoTimeUntil(a.next_cycle_ts)}</b></div></div>
       <small class="metadata-provider-note">${a.last_cycle_ts?`Last cycle: ${new Date(Number(a.last_cycle_ts)*1000).toLocaleString()} • ${escapeHtml(a.last_result||'Completed')}`:'No automatic cycle has run yet.'}${a.last_error?`<br><span class="error-text">Last issue: ${escapeHtml(a.last_error)}</span>`:''}${(a.last_feed_errors||[]).length?`<br><span class="error-text">Feed issue: ${escapeHtml((a.last_feed_errors||[])[0])}</span>`:''}</small>
-      <div class="setup-card-actions"><button class="primary-btn" id="saveAutomaticDownloadsBtn">Save Continuous Automation</button><button class="secondary-btn" id="runAutomationNowBtn" ${c.automatic_grab_enabled?'':'disabled'}>Run Now</button><button class="secondary-btn" id="refreshAutomationMetadataBtn">Refresh metadata</button></div>
-    </article>
-    <article class="automation-setup-card automation-plex-card"><div class="eyebrow">COMPLETED DOWNLOADS</div><h2>Smart Import & Library Organization</h2><p>Completed Automation grabs and one-time Discover media grabs are inspected, identified, quality-compared, transactionally imported, and renamed into clean TV/movie folders after verification, repair, and extraction.</p>
+      <div class="setup-card-actions"><button class="primary-btn" id="saveAutomaticDownloadsBtn">Save Continuous Automation</button><button class="secondary-btn" id="runAutomationNowBtn" data-icon="play" ${c.automatic_grab_enabled?'':'disabled'}>Run Now</button><button class="secondary-btn" id="refreshAutomationMetadataBtn" data-icon="refresh">Refresh metadata</button></div>
+    </article></section>
+    <section class="setup-step" data-setup-panel="import"><article class="automation-setup-card automation-plex-card"><h2>Import rules</h2><p>Finished downloads are checked, renamed, and moved into your TV and movie folders.</p>
       <label class="automation-check"><input type="checkbox" id="plexOrganizeEnabled" ${c.plex_organize_enabled!==false?'checked':''}> Automatically organize completed media grabs</label>
       <label class="automation-check"><input type="checkbox" id="plexReplaceUpgrades" ${c.plex_replace_upgrades!==false?'checked':''}> Replace an existing library file after a verified upgrade</label>
       <label class="automation-check"><input type="checkbox" id="plexCleanupStaging" ${c.plex_cleanup_staging!==false?'checked':''}> Clean empty staging folders after import</label>
       <label class="automation-check"><input type="checkbox" id="plexIncludeQuality" ${c.plex_include_quality?'checked':''}> Include quality in library filename</label>
+      <details class="setup-advanced"><summary>Folder and file names</summary>
       <div class="automation-template-grid"><label>TV show folder<input id="plexTvFolderTemplate" value="${escapeHtml(c.tv_folder_template||'{library_title}')}"></label><label>TV season folder<input id="plexTvSeasonTemplate" value="${escapeHtml(c.tv_season_template||'Season {season}')}"></label><label>TV episode filename<input id="plexTvFileTemplate" value="${escapeHtml(c.tv_file_template||'{library_title} - {episode_token} - {episode_title}')}"></label><label>Movie folder<input id="plexMovieFolderTemplate" value="${escapeHtml(c.movie_folder_template||'{title} ({year})')}"></label><label>Movie filename<input id="plexMovieFileTemplate" value="${escapeHtml(c.movie_file_template||'{title} ({year})')}"></label></div>
       <small class="metadata-provider-note">Available fields: {title}, {year}, {quality}; TV also supports {library_title}, {season}, {episode}, {episode_token}, {episode_title}. {library_title} is the safe series identity NewzDeck uses for country/version collisions. File extensions are preserved automatically.</small>
+      </details>
       <div class="setup-card-actions"><button class="primary-btn" id="savePlexOrganizationBtn">Save import settings</button></div>
-    </article>
+    </article></section>
   </div>`;
+  const showStep=id=>{state.automationSetupStep=id;document.querySelectorAll('[data-setup-step]').forEach(b=>b.classList.toggle('active',b.dataset.setupStep===id));document.querySelectorAll('[data-setup-panel]').forEach(p=>p.classList.toggle('hidden',p.dataset.setupPanel!==id))};
+  document.querySelectorAll('[data-setup-step]').forEach(b=>b.onclick=()=>showStep(b.dataset.setupStep));showStep(step);setupTabStrip(document.querySelector('.setup-steps'));
   $('setupAddIndexerBtn').onclick=()=>openIndexerModal();$('setupManageIndexersBtn').onclick=openAutomationIndexers;
   $('libraryIntegrityReviewBtn').onclick=openLibraryIntegrityReview;
   $('saveMetadataServiceBtn').onclick=saveMetadataService;$('testMetadataServiceBtn').onclick=testMetadataService;
@@ -4258,7 +6848,7 @@ function renderAutomationSetup(){
   document.querySelectorAll('[data-remove-root]').forEach(b=>b.onclick=()=>removeAutomationRoot(b.dataset.removeRoot,Number(b.dataset.rootIndex)));
 }
 async function saveMetadataService(){const url=String($('automationMetadataServiceUrl')?.value||'').trim();try{await api('/api/automation/config/save',{metadata_service_url:url});await loadAutomation({quiet:true});renderAutomation();toast('Metadata Service URL saved.','success')}catch(e){toast(e.message,'error')}}
-async function testMetadataService(){const b=$('testMetadataServiceBtn'),box=$('automationMetadataServiceStatus'),old=b?.textContent||'';if(b){b.disabled=true;b.textContent='Testing…'}try{const url=String($('automationMetadataServiceUrl')?.value||'').trim();if(url&&url!==String(state.automation?.config?.metadata_service_url||''))await api('/api/automation/config/save',{metadata_service_url:url});const r=await metadataApi('/api/automation/metadata/service-test',{}),upstream=String(r.tmdb_status||'unknown').toLowerCase(),tmdbHealthy=r.tmdb_configured&&!['degraded','offline'].includes(upstream);if(box){box.className=`setup-status ${tmdbHealthy?'good':''}`;box.textContent=`${tmdbHealthy?'✓':'!'} Connected • ${r.version||'service'} • ${Math.round(Number(r.latency_ms||0))} ms${r.auth_mode==='installation'&&r.authenticated?' • Installation authenticated':''}${r.tmdb_configured?` • TMDB ${upstream==='unknown'?'ready':upstream}`:' • TMDB token missing'}`}if(!tmdbHealthy&&r.tmdb_last_error)toast(`Cloud is reachable, but TMDB is degraded: ${r.tmdb_last_error}`,'error');else toast(tmdbHealthy?(r.auth_mode==='installation'?'NewzDeck Cloud authentication and TMDB are ready.':'Metadata Service and TMDB are ready.'):'Metadata Service connected, but TMDB is not ready.',tmdbHealthy?'success':'error')}catch(e){if(box){box.className='setup-status';box.textContent='Connection failed'}toast(e.message,'error')}finally{if(b?.isConnected){b.disabled=false;b.textContent=old}}}
+async function testMetadataService(){const b=$('testMetadataServiceBtn'),box=$('automationMetadataServiceStatus'),old=b?.textContent||'';if(b){b.disabled=true;b.textContent='Testing…'}try{const url=String($('automationMetadataServiceUrl')?.value||'').trim();if(url&&url!==String(state.automation?.config?.metadata_service_url||''))await api('/api/automation/config/save',{metadata_service_url:url});const r=await metadataApi('/api/automation/metadata/service-test',{}),upstream=String(r.tmdb_status||'unknown').toLowerCase(),tmdbHealthy=r.tmdb_configured&&!['degraded','offline'].includes(upstream);if(box){box.className=`setup-status ${tmdbHealthy?'good':''}`;box.textContent=`${tmdbHealthy?'':'Problem: '}Connected • ${r.version||'service'} • ${Math.round(Number(r.latency_ms||0))} ms${r.auth_mode==='installation'&&r.authenticated?' • Installation authenticated':''}${r.tmdb_configured?` • TMDB ${upstream==='unknown'?'ready':upstream}`:' • TMDB token missing'}`}if(!tmdbHealthy&&r.tmdb_last_error)toast(`Cloud is reachable, but TMDB is degraded: ${r.tmdb_last_error}`,'error');else toast(tmdbHealthy?(r.auth_mode==='installation'?'NewzDeck Cloud authentication and TMDB are ready.':'Metadata Service and TMDB are ready.'):'Metadata Service connected, but TMDB is not ready.',tmdbHealthy?'success':'error')}catch(e){if(box){box.className='setup-status';box.textContent='Connection failed'}toast(e.message,'error')}finally{if(b?.isConnected){b.disabled=false;b.textContent=old}}}
 async function saveAutomaticDownloads(){
   const data={automatic_grab_enabled:$('automaticGrabEnabled').checked,automatic_feed_enabled:$('automaticFeedEnabled').checked,automatic_feed_interval_minutes:Number($('automaticFeedInterval').value||5),automatic_smart_retry_enabled:$('automaticSmartRetryEnabled').checked,automatic_backlog_enabled:$('automaticBacklogEnabled').checked,automatic_upgrades_enabled:$('automaticUpgradesEnabled').checked,automatic_season_packs_enabled:$('automaticSeasonPacksEnabled').checked,automatic_notifications_enabled:$('automaticNotificationsEnabled').checked,automatic_quiet_hours_enabled:$('automaticQuietHoursEnabled').checked,automatic_quiet_start:$('automaticQuietStart').value||'01:00',automatic_quiet_end:$('automaticQuietEnd').value||'07:00',automatic_search_interval_minutes:Number($('automaticSearchInterval').value||15),automatic_retry_minutes:Number($('automaticRetryMinutes').value||60),automatic_release_delay_minutes:Number($('automaticReleaseDelay').value||0),automatic_queue_depth:Number($('automaticQueueDepth').value||25),automatic_metadata_refresh_hours:Number($('automaticMetadataHours').value||6),automatic_library_scan_minutes:Number($('automaticLibraryScanMinutes').value||30),automatic_storage_reserve_gb:Number($('automaticStorageReserveGb').value||5),automatic_storage_reserve_percent:Number($('automaticStorageReservePercent').value??5),automatic_movie_availability:$('automaticMovieAvailability').value||'digital_physical'};
   const done=beginButtonActivity($('saveAutomaticDownloadsBtn'),'Saving Automation…');
@@ -4271,7 +6861,8 @@ async function savePlexOrganization(){
   const done=beginButtonActivity($('savePlexOrganizationBtn'),'Saving import settings…');
   try{await api('/api/automation/config/save',data);await loadAutomation();renderAutomation();toast('Smart Import settings saved.','success')}catch(e){toast(e.message,'error')}finally{done()}
 }
-function renderAutomation({animate=true}={}){if(!state.automation){const msg=state.automationLoadError||'Reading automation library.';$('automationContent').innerHTML=state.automationLoadError?automationEmpty('!','Automation setup could not be loaded',msg,'<button class="primary-btn" id="retryAutomationBtn">Retry</button>'):automationEmpty('◌','Loading…',msg);$('retryAutomationBtn')?.addEventListener('click',()=>loadAutomation({quiet:false}));return}renderAutomationBadges();document.querySelectorAll('#automationTabs [data-auto-tab]').forEach(b=>b.classList.toggle('active',b.dataset.autoTab===state.automationTab));document.querySelectorAll('.sidebar [data-auto-tab]').forEach(b=>b.classList.toggle('active',state.activeView==='automation'&&b.dataset.autoTab===state.automationTab));if(state.automationTab==='tv')renderAutomationLibrary('tv');else if(state.automationTab==='movies')renderAutomationLibrary('movie');else if(state.automationTab==='wanted')renderAutomationWanted();else if(state.automationTab==='calendar')renderAutomationCalendar();else if(state.automationTab==='history')renderAutomationHistory();else if(state.automationTab==='health')renderAutomationHealth();else if(state.automationTab==='profiles')renderAutomationProfiles();else if(state.automationTab==='indexers')renderAutomationIndexers();else renderAutomationSetup();if(animate)animateDynamicSurface($('automationContent'))}
+function updateAutomationChrome(){const tab=state.automationTab,settings=['setup','indexers','profiles'].includes(tab);$('automationTabs')?.classList.toggle('hidden',!settings);$('automationHealthTabs')?.classList.toggle('hidden',tab!=='health');document.querySelector('.automation-overview')?.classList.toggle('hidden',!['tv','movies'].includes(tab));const eyebrow=document.querySelector('.automation-header .eyebrow');if(eyebrow)eyebrow.textContent=tab==='health'?'SYSTEM':settings?'AUTOMATION SETTINGS':'LIBRARY'}
+function renderAutomation({animate=true}={}){if(!state.automation){const msg=state.automationLoadError||'Reading automation library.';$('automationContent').innerHTML=state.automationLoadError?automationEmpty('!','Automation setup could not be loaded',msg,'<button class="primary-btn" id="retryAutomationBtn">Retry</button>'):automationEmpty('◌','Loading…',msg);$('retryAutomationBtn')?.addEventListener('click',()=>loadAutomation({quiet:false}));return}renderAutomationBadges();updateAutomationChrome();document.querySelectorAll('#automationTabs [data-auto-tab]').forEach(b=>b.classList.toggle('active',b.dataset.autoTab===state.automationTab));updateAutomationNav();if(state.automationTab==='tv')renderAutomationLibrary('tv');else if(state.automationTab==='movies')renderAutomationLibrary('movie');else if(state.automationTab==='wanted')renderAutomationWanted();else if(state.automationTab==='calendar')renderAutomationCalendar();else if(state.automationTab==='history')renderAutomationHistory();else if(state.automationTab==='health')renderAutomationHealth();else if(state.automationTab==='profiles')renderAutomationProfiles();else if(state.automationTab==='indexers')renderAutomationIndexers();else renderAutomationSetup();if(animate)animateDynamicSurface($('automationContent'))}
 function automationRootsForKind(kind){return kind==='movie'?(state.automation?.config?.movie_roots||[]):state.automation?.config?.tv_roots||[]}
 function automationMonitoringChoices(kind){return kind==='movie'?[{value:'movie',label:'Missing + quality upgrades',detail:'Keep the movie monitored until it is present, then continue upgrades until the selected quality cutoff is met.'},{value:'missing',label:'Missing movie only',detail:'Monitor until a movie file is present. Do not keep it wanted for later quality upgrades.'},{value:'none',label:'Unmonitored',detail:'Add the movie to the library without automatic searching or downloads.'}]:[{value:'all',label:'All episodes',detail:'Monitor released backlog and future episodes, including quality upgrades. Continuous Automation searches older backlog only when Search existing missing backlog is enabled.'},{value:'future',label:'Future episodes',detail:'Monitor episodes airing today or later. Existing backlog is left alone.'},{value:'missing',label:'Missing episodes',detail:'Monitor released episodes that do not have a file, without seeking quality upgrades once found. Older backlog is automatically searched only when Search existing missing backlog is enabled.'},{value:'selected',label:'Selected episodes',detail:'Monitor only the seasons or individual episodes you explicitly select in Manage, including old aired episodes and quality upgrades. Explicit selections are eligible for Continuous Automation even when Search existing missing backlog is off.'},{value:'none',label:'Unmonitored',detail:'Add the series to the library without automatic episode searching or downloads.'}]}
 function automationMonitoringMode(itemOrKind,mode=''){const kind=typeof itemOrKind==='string'?itemOrKind:(itemOrKind?.kind||'tv');const item=typeof itemOrKind==='object'?itemOrKind:null;if(item?.monitored===false)return 'none';const allowed=new Set(automationMonitoringChoices(kind).map(x=>x.value));const candidate=String(mode||item?.monitor_mode||'');return allowed.has(candidate)?candidate:(kind==='movie'?'movie':'all')}
@@ -4284,14 +6875,14 @@ function refreshAutomationAddProfileOptions(){const select=$('automationAddProfi
 function refreshAutomationAddRootOptions(){const kind=$('automationAddKind').value,roots=automationRootsForKind(kind),select=$('automationAddRoot');if(!select)return;select.innerHTML=`<option value="">${roots.length?'Automatic • first configured root':'No root configured • set up later'}</option>`+roots.map(r=>`<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');select.title=roots.length?'Choose which configured drive/folder should own this title.':'Add root folders in Automation Setup.'}
 function openAutomationAdd(){const m=$('automationAddModal');$('automationAddKind').value=state.automationTab==='movies'?'movie':'tv';refreshAutomationAddRootOptions();refreshAutomationAddProfileOptions();refreshAutomationAddMonitoringOptions();$('automationMetadataQuery').value='';$('automationManualTitle').value='';$('automationManualYear').value='';$('automationMetadataResults').innerHTML='<div class="metadata-hint">Search TMDB, choose how NewzDeck should monitor the title, then add it to your library.</div>';m.classList.remove('hidden');$('automationMetadataQuery').focus()}
 function closeAutomationAdd(){$('automationAddModal').classList.add('hidden')}
-async function searchAutomationMetadata(){const q=$('automationMetadataQuery').value.trim();if(!q)return;const b=$('automationMetadataSearchBtn'),old=b.textContent;b.disabled=true;b.textContent='Searching…';$('automationMetadataResults').innerHTML='<div class="metadata-hint">Searching metadata…</div>';try{const d=await metadataApi('/api/automation/metadata/search',{kind:$('automationAddKind').value,query:q});const rows=d.results||[];$('automationMetadataResults').innerHTML=rows.length?rows.map((r,i)=>`<article class="metadata-result"><div class="metadata-thumb">${r.poster_url?`<img src="${escapeHtml(r.poster_url)}" alt="">`:'◌'}</div><div><strong>${escapeHtml(r.title)}</strong><span>${r.year||'Year unknown'} • ${r.provider==='tmdb'?'TMDB':r.provider==='tvmaze'?'TVmaze':r.provider==='wikidata'?'Wikidata':'Metadata'}</span><p>${escapeHtml((r.overview||'').slice(0,220))}</p></div><button class="primary-btn" data-add-metadata="${i}">Add</button></article>`).join(''):automationEmpty('⌕','No matches','Try a different title.');document.querySelectorAll('[data-add-metadata]').forEach(btn=>btn.onclick=()=>addAutomationMedia(rows[Number(btn.dataset.addMetadata)],btn))}catch(e){$('automationMetadataResults').innerHTML=`<div class="metadata-error">${escapeHtml(e.message)}</div>`}finally{b.disabled=false;b.textContent=old}}
+async function searchAutomationMetadata(){const q=$('automationMetadataQuery').value.trim();if(!q)return;const b=$('automationMetadataSearchBtn'),old=b.textContent;b.disabled=true;b.textContent='Searching…';$('automationMetadataResults').innerHTML='<div class="metadata-hint">Searching metadata…</div>';try{const d=await metadataApi('/api/automation/metadata/search',{kind:$('automationAddKind').value,query:q});const rows=d.results||[];$('automationMetadataResults').innerHTML=rows.length?rows.map((r,i)=>`<article class="metadata-result"><div class="metadata-thumb">${r.poster_url?`<img src="${escapeHtml(r.poster_url)}" alt="">`:'<i class="ui-icon film" aria-hidden="true"></i>'}</div><div><strong>${escapeHtml(r.title)}</strong><span>${r.year||'Year unknown'} • ${r.provider==='tmdb'?'TMDB':r.provider==='tvmaze'?'TVmaze':r.provider==='wikidata'?'Wikidata':'Metadata'}</span><p>${escapeHtml((r.overview||'').slice(0,220))}</p></div><button class="primary-btn" data-add-metadata="${i}" data-icon="plus">Add</button></article>`).join(''):automationEmpty('⌕','No matches','Try a different title.');document.querySelectorAll('[data-add-metadata]').forEach(btn=>btn.onclick=()=>addAutomationMedia(rows[Number(btn.dataset.addMetadata)],btn))}catch(e){$('automationMetadataResults').innerHTML=`<div class="metadata-error">${escapeHtml(e.message)}</div>`}finally{b.disabled=false;b.textContent=old}}
 async function addAutomationMedia(meta={},button=null){const kind=meta.kind||$('automationAddKind').value,mode=$('automationAddMonitor')?.value||automationMonitoringMode(kind),payload={...meta,kind,monitored:mode!=='none',monitor_mode:mode,quality_profile_id:$('automationAddProfile')?.value||'',root_folder:$('automationAddRoot')?.value||''};if(!meta.title){payload.title=$('automationManualTitle').value.trim();payload.year=$('automationManualYear').value;if(!payload.title){toast('Enter a title first.','error');return}}const done=beginButtonActivity(button||$('automationManualAddBtn'),'Adding…');try{await api('/api/automation/media/add',payload);closeAutomationAdd();await loadAutomation();state.automationTab=payload.kind==='movie'?'movies':'tv';renderAutomation();toast(`${payload.title||meta.title} added • ${automationMonitoringChoices(kind).find(x=>x.value===mode)?.label||'Monitoring configured'}.`,'success')}catch(e){toast(e.message,'error')}finally{done()}}
-async function openAutomationItem(id){const item=autoItem(id);if(!item)return;$('automationItemTitle').textContent=item.title;$('automationItemEyebrow').textContent=item.kind==='tv'?'TV SERIES':'MOVIE';$('automationItemMeta').textContent=`${item.year||''}${item.status?` • ${item.status}`:''}`;const profiles=state.automation?.profiles||[];const roots=item.kind==='tv'?(state.automation?.config?.tv_roots||[]):state.automation?.config?.movie_roots||[];let body=`<div class="automation-item-hero">${item.poster_url?`<img src="${escapeHtml(item.poster_url)}" alt="">`:'<div class="automation-poster-placeholder large">MEDIA</div>'}<div><p>${escapeHtml(item.overview||'No description available.')}</p><div class="automation-item-facts">${[item.rating?`★ ${Number(item.rating).toFixed(1)}`:'',(item.genres||[]).slice(0,3).join(' • '),item.network||'',item.runtime?`${item.runtime} min`:''].filter(Boolean).map(x=>`<span>${escapeHtml(x)}</span>`).join('')}</div><div class="automation-item-settings ${item.kind==='tv'?'tv-settings':'movie-settings'}"><label class="auto-item-monitor-field">Monitoring type<select id="autoItemMonitorMode">${automationMonitoringOptions(item.kind,automationMonitoringMode(item))}</select><small id="autoItemMonitorHelp">${escapeHtml(automationMonitoringHelp(item.kind,automationMonitoringMode(item)))}</small></label><label class="auto-item-profile-field">Quality profile<select id="autoItemProfile">${profiles.map(p=>`<option value="${escapeHtml(p.id)}" ${p.id===item.quality_profile_id?'selected':''}>${escapeHtml(p.name)}</option>`).join('')}</select></label><label class="auto-item-root-field">Root folder<select id="autoItemRoot"><option value="">Automatic root (first configured)</option>${roots.map(r=>`<option value="${escapeHtml(r)}" ${r===item.root_folder?'selected':''}>${escapeHtml(r)}</option>`).join('')}</select></label>${item.kind==='tv'?`<label class="auto-item-library-field">Library name<input id="autoItemLibraryTitle" value="${escapeHtml(String(item.library_title_source||'').toLowerCase()==='manual'?(item.library_title||''):'')}" placeholder="Automatic series name"><small>Automatic uses the show title only (for example Silo). Same-title country editions are disambiguated when needed (for example Big Brother (US)). Enter a value only to override automatic naming.</small></label>`:''}</div><div class="automation-item-actions"><button class="secondary-btn" id="autoItemSave">Save</button><button class="secondary-btn" id="autoItemScan">Scan files</button><button class="secondary-btn" id="autoItemRefresh">Refresh metadata</button><button class="secondary-btn" id="autoItemOpenFolder">Open folder</button>${item.kind==='tv'?'<button class="primary-btn" id="autoItemImport">Import Media</button>':''}${item.kind==='movie'?'<button class="primary-btn" id="autoItemSearch">Search releases</button>':''}<button class="danger-btn" id="autoItemDelete">Remove</button></div><div class="automation-item-activity hidden" id="autoItemActivity" role="status" aria-live="polite"><span class="automation-item-activity-spinner" aria-hidden="true"></span><div style="flex:1;min-width:0"><strong id="autoItemActivityTitle">Working…</strong><small id="autoItemActivityDetail"></small><div class="download-progress-track hidden" id="autoItemScanProgressTrack" style="margin-top:8px"><div class="download-progress-fill" id="autoItemScanProgressFill" style="width:0%"></div></div><small id="autoItemScanProgressMeta"></small></div></div></div></div>`;
+async function openAutomationItem(id){const item=autoItem(id);if(!item)return;$('automationItemTitle').textContent=item.title;$('automationItemEyebrow').textContent=item.kind==='tv'?'TV SERIES':'MOVIE';$('automationItemMeta').textContent=`${item.year||''}${item.status?` • ${item.status}`:''}`;const profiles=state.automation?.profiles||[];const roots=item.kind==='tv'?(state.automation?.config?.tv_roots||[]):state.automation?.config?.movie_roots||[];let body=`<div class="automation-item-hero">${item.poster_url?`<img src="${escapeHtml(item.poster_url)}" alt="">`:'<div class="automation-poster-placeholder large">MEDIA</div>'}<div><p>${escapeHtml(item.overview||'No description available.')}</p><div class="automation-item-facts">${[item.rating?`${Number(item.rating).toFixed(1)}/10`:'',(item.genres||[]).slice(0,3).join(' • '),item.network||'',item.runtime?`${item.runtime} min`:''].filter(Boolean).map(x=>`<span>${escapeHtml(x)}</span>`).join('')}</div><div class="automation-item-settings ${item.kind==='tv'?'tv-settings':'movie-settings'}"><label class="auto-item-monitor-field">Monitoring type<select id="autoItemMonitorMode">${automationMonitoringOptions(item.kind,automationMonitoringMode(item))}</select><small id="autoItemMonitorHelp">${escapeHtml(automationMonitoringHelp(item.kind,automationMonitoringMode(item)))}</small></label><label class="auto-item-profile-field">Quality profile<select id="autoItemProfile">${profiles.map(p=>`<option value="${escapeHtml(p.id)}" ${p.id===item.quality_profile_id?'selected':''}>${escapeHtml(p.name)}</option>`).join('')}</select></label><label class="auto-item-root-field">Root folder<select id="autoItemRoot"><option value="">Automatic root (first configured)</option>${roots.map(r=>`<option value="${escapeHtml(r)}" ${r===item.root_folder?'selected':''}>${escapeHtml(r)}</option>`).join('')}</select></label>${item.kind==='tv'?`<label class="auto-item-library-field">Library name<input id="autoItemLibraryTitle" value="${escapeHtml(String(item.library_title_source||'').toLowerCase()==='manual'?(item.library_title||''):'')}" placeholder="Automatic series name"><small>Automatic uses the show title only (for example Silo). Same-title country editions are disambiguated when needed (for example Big Brother (US)). Enter a value only to override automatic naming.</small></label>`:''}</div><div class="automation-item-actions"><button class="primary-btn" id="autoItemSave">Save</button><button class="secondary-btn" id="autoItemScan" data-icon="sync">Scan files</button><button class="secondary-btn" id="autoItemRefresh" data-icon="refresh">Refresh metadata</button><button class="secondary-btn" id="autoItemOpenFolder" data-icon="folder-open">Open folder</button>${item.kind==='tv'?'<button class="secondary-btn" id="autoItemImport" data-icon="upload">Import Media</button>':''}${item.kind==='movie'?'<button class="secondary-btn" id="autoItemSearch" data-icon="search">Search releases</button>':''}<button class="danger-btn" id="autoItemDelete" data-icon="trash">Remove</button></div><div class="automation-item-activity hidden" id="autoItemActivity" role="status" aria-live="polite"><span class="automation-item-activity-spinner" aria-hidden="true"></span><div style="flex:1;min-width:0"><strong id="autoItemActivityTitle">Working…</strong><small id="autoItemActivityDetail"></small><div class="download-progress-track hidden" id="autoItemScanProgressTrack" style="margin-top:8px"><div class="download-progress-fill" id="autoItemScanProgressFill" style="width:0%"></div></div><small id="autoItemScanProgressMeta"></small></div></div></div></div>`;
  if(item.metadata_refreshed_at||item.metadata_refresh_error){const verified=item.metadata_refreshed_at?new Date(item.metadata_refreshed_at).toLocaleString():'Never';body+=`<div class="media-file-status ${item.metadata_refresh_error?'root-offline':'present'}"><strong>${item.metadata_refresh_error?'Metadata refresh needs retry':'Metadata verified'}</strong><span>${item.metadata_refresh_error?escapeHtml(item.metadata_refresh_error):`Last successful refresh: ${escapeHtml(verified)}`}</span>${item.metadata_refresh_error&&item.metadata_refreshed_at?`<small>Last verified: ${escapeHtml(verified)}</small>`:''}</div>`}
  if(item.library_root_status==='offline')body+=`<div class="media-file-status root-offline"><strong>Root Folder is offline</strong><span>NewzDeck is preserving the last-known library state and will not mark files missing or auto-grab replacements until this root is reachable again.</span><small>${escapeHtml(item.root_folder||'Automatic root')}</small></div>`;
  if(item.kind==='movie'){const f=item.movie_file,home=item.availability_date||item.digital_release_date||item.physical_release_date;const needsHome=String(state.automation?.config?.automatic_movie_availability||'digital_physical')==='digital_physical'&&!home&&!f;if(needsHome)body+=`<div class="media-file-status missing"><strong>Awaiting verified home-release metadata</strong><span>NewzDeck will retry the live metadata lookup automatically. Movies are not eligible for Wanted under the Digital / Physical policy until a verified home date or the existing theatrical fallback applies.</span></div>`;body+=`<div class="media-file-status ${f?'present':'missing'}"><strong>${f?'File found':'No matching movie file found'}</strong><span>${f?`${escapeHtml(f.quality||'Unknown')} • ${formatBytes(f.size||0)}${f.media_info?` • ${escapeHtml([f.media_info.video_codec,f.media_info.hdr,f.media_info.audio_codec].filter(x=>x&&x!=='Unknown').join(' • '))}`:''}${f.cutoff_met?' • Cutoff met':' • Upgrade wanted'}`:`${home?'Home release':'Theatrical release'}: ${autoFmtDate(home||item.release_date)}`}</span>${f?`<small>${escapeHtml(f.path||'')}</small>`:''}</div>`}
- else{body+=`<div class="season-list">${(item.seasons||[]).map(s=>`<details class="season-card"><summary><span><strong>Season ${s.season_number}</strong><small>${(s.episodes||[]).filter(e=>e.has_file).length}/${(s.episodes||[]).length} episodes available</small></span><span class="season-summary-actions"><label title="${automationMonitoringMode(item)==='selected'?'Select every episode in this season':'Monitor every episode in this season'}"><input type="checkbox" data-season-monitor="${s.season_number}" ${(automationMonitoringMode(item)==='selected'?((s.episodes||[]).length>0&&(s.episodes||[]).every(e=>e.monitored!==false)):s.monitored!==false)?'checked':''}> ${automationMonitoringMode(item)==='selected'?'Select season':'Monitor'}</label><em ${automationMonitoringMode(item)==='selected'?`data-season-selection-count="${s.season_number}"`:''}>${automationMonitoringMode(item)==='selected'?`${(s.episodes||[]).filter(e=>e.monitored!==false).length}/${(s.episodes||[]).length} selected`:`${(s.episodes||[]).filter(e=>e.monitored!==false&&!e.has_file&&e.air_date&&e.air_date<=new Date().toISOString().slice(0,10)).length} missing`}</em></span></summary><div class="season-tools"><button class="secondary-btn compact" data-season-pack-search="${escapeHtml(item.id)}" data-season="${s.season_number}">Search Season ${s.season_number} pack</button><small>Season-pack search uses the same release scoring and imports each identified episode independently.</small></div><div class="episode-list">${(s.episodes||[]).map(ep=>`<div class="episode-row ${ep.has_file?'present':'missing'}"><label><input type="checkbox" data-episode-monitor="${s.season_number}:${ep.episode_number}" ${ep.monitored!==false?'checked':''}></label><div><strong>S${String(s.season_number).padStart(2,'0')}E${String(ep.episode_number).padStart(2,'0')} · ${escapeHtml(ep.name||'Episode')}</strong><small>${autoFmtDate(ep.air_date)}${ep.has_file?` • ${escapeHtml(ep.file_quality||'File found')}${ep.media_info?` • ${escapeHtml([ep.media_info.video_codec,ep.media_info.hdr,ep.media_info.audio_codec].filter(x=>x&&x!=='Unknown').join(' • '))}`:''}${ep.cutoff_met?' • cutoff met':' • upgrade wanted'}`:' • no file'}</small></div><button class="secondary-btn compact" data-release-search="${escapeHtml(item.id)}" data-season="${s.season_number}" data-episode="${ep.episode_number}">Search</button></div>`).join('')}</div></details>`).join('')||automationEmpty('▣','No episode metadata','Refresh metadata to retrieve seasons and episodes from the NewzDeck Metadata Service.')}</div>`}
- const allItemEvents=(state.automation?.history||[]).filter(r=>String(r?.details?.item_id||'')===String(item.id)),itemEvents=allItemEvents.slice(0,8),lastInspection=allItemEvents.find(r=>r.kind==='import-inspection'&&Array.isArray(r?.details?.inspections));const itemBlacklists=(state.automation?.health?.blacklists||[]).filter(r=>String(r.target_key||'').includes(String(item.id))).slice(0,8);if(itemEvents.length||itemBlacklists.length){body+=`<section class="automation-intelligence-panel"><div class="automation-section-head"><div><div class="eyebrow">RELEASE INTELLIGENCE</div><h3>Recent decisions</h3></div></div>${lastInspection?`<details class="import-inspector" open><summary><span><b>Import Inspector</b><small>${Number(lastInspection.details.imported||0)} imported • ${Number(lastInspection.details.ignored||0)} ignored • ${Number(lastInspection.details.needs_attention||0)} need attention</small></span><em>${lastInspection.details.season_pack?'SEASON PACK':'LAST IMPORT'}</em></summary><div class="import-inspector-table">${(lastInspection.details.inspections||[]).slice(0,20).map(x=>`<div class="import-inspector-row action-${String(x.action||'').toLowerCase().replace(/_/g,'-')}"><span><strong>${escapeHtml((x.source||'').split(/[\/]/).pop()||'Media file')}</strong><small>${escapeHtml(x.identified||'Unknown media')}</small></span><span>${escapeHtml(x.quality||'—')}</span><span><b>${escapeHtml(x.action||'REVIEW')}</b><small>${escapeHtml(x.reason||'')}</small></span><span title="${escapeHtml(x.destination||'')}">${escapeHtml(x.destination||'—')}</span></div>`).join('')}</div></details>`:''}${itemBlacklists.length?`<div class="item-blacklist-list">${itemBlacklists.map(x=>`<div><b>BLACKLISTED</b><span>${escapeHtml(x.title||'Release')}</span><small>${escapeHtml(x.reason||'Failed/rejected release')}</small></div>`).join('')}</div>`:''}${itemEvents.length?`<div class="item-event-list">${itemEvents.map(r=>`<div><b>${escapeHtml(automationHistoryLabel(r))}</b><span>${escapeHtml(r.message||'Automation event')}</span></div>`).join('')}</div>`:''}</section>`;}
+ else{body+=`<div class="season-list">${(item.seasons||[]).map(s=>`<details class="season-card"><summary><span><strong>Season ${s.season_number}</strong><small>${(s.episodes||[]).filter(e=>e.has_file).length}/${(s.episodes||[]).length} episodes available</small></span><span class="season-summary-actions"><label title="${automationMonitoringMode(item)==='selected'?'Select every episode in this season':'Monitor every episode in this season'}"><input type="checkbox" data-season-monitor="${s.season_number}" ${(automationMonitoringMode(item)==='selected'?((s.episodes||[]).length>0&&(s.episodes||[]).every(e=>e.monitored!==false)):s.monitored!==false)?'checked':''}> ${automationMonitoringMode(item)==='selected'?'Select season':'Monitor'}</label><em ${automationMonitoringMode(item)==='selected'?`data-season-selection-count="${s.season_number}"`:''}>${automationMonitoringMode(item)==='selected'?`${(s.episodes||[]).filter(e=>e.monitored!==false).length}/${(s.episodes||[]).length} selected`:`${(s.episodes||[]).filter(e=>e.monitored!==false&&!e.has_file&&e.air_date&&e.air_date<=new Date().toISOString().slice(0,10)).length} missing`}</em></span></summary><div class="season-tools"><button class="secondary-btn compact" data-season-pack-search="${escapeHtml(item.id)}" data-season="${s.season_number}">Search Season ${s.season_number} pack</button><small>Season-pack search uses the same release scoring and imports each identified episode independently.</small></div><div class="episode-list">${(s.episodes||[]).map(ep=>`<div class="episode-row ${ep.has_file?'present':'missing'}"><label><input type="checkbox" data-episode-monitor="${s.season_number}:${ep.episode_number}" ${ep.monitored!==false?'checked':''}></label><div><strong>S${String(s.season_number).padStart(2,'0')}E${String(ep.episode_number).padStart(2,'0')} · ${escapeHtml(ep.name||'Episode')}</strong><small>${autoFmtDate(ep.air_date)}${ep.has_file?` • ${escapeHtml(ep.file_quality||'File found')}${ep.media_info?` • ${escapeHtml([ep.media_info.video_codec,ep.media_info.hdr,ep.media_info.audio_codec].filter(x=>x&&x!=='Unknown').join(' • '))}`:''}${ep.cutoff_met?' • cutoff met':' • upgrade wanted'}`:' • no file'}</small></div><button class="icon-only secondary-btn compact" data-release-search="${escapeHtml(item.id)}" data-season="${s.season_number}" data-episode="${ep.episode_number}" title="Search releases" data-icon="search">Search</button></div>`).join('')}</div></details>`).join('')||automationEmpty('▣','No episode metadata','Refresh metadata to retrieve seasons and episodes from the NewzDeck Metadata Service.')}</div>`}
+ const allItemEvents=(state.automation?.history||[]).filter(r=>String(r?.details?.item_id||'')===String(item.id)),itemEvents=allItemEvents.slice(0,8),lastInspection=allItemEvents.find(r=>r.kind==='import-inspection'&&Array.isArray(r?.details?.inspections));const itemBlacklists=(state.automation?.health?.blacklists||[]).filter(r=>String(r.target_key||'').includes(String(item.id))).slice(0,8);if(itemEvents.length||itemBlacklists.length){body+=`<section class="automation-intelligence-panel"><div class="automation-section-head"><div><div class="eyebrow">RELEASE INTELLIGENCE</div><h3>Recent decisions</h3></div></div>${lastInspection?`<details class="import-inspector" open><summary><span><b>Import Inspector</b><small>${Number(lastInspection.details.imported||0)} imported • ${Number(lastInspection.details.ignored||0)} ignored • ${Number(lastInspection.details.needs_attention||0)} need${Number(lastInspection.details.needs_attention||0)===1?'s':''} attention</small></span><em>${lastInspection.details.season_pack?'SEASON PACK':'LAST IMPORT'}</em></summary><div class="import-inspector-table">${(lastInspection.details.inspections||[]).slice(0,20).map(x=>`<div class="import-inspector-row action-${String(x.action||'').toLowerCase().replace(/_/g,'-')}"><span><strong>${escapeHtml((x.source||'').split(/[\/]/).pop()||'Media file')}</strong><small>${escapeHtml(x.identified||'Unknown media')}</small></span><span>${escapeHtml(x.quality||'—')}</span><span><b>${escapeHtml(x.action||'REVIEW')}</b><small>${escapeHtml(x.reason||'')}</small></span><span title="${escapeHtml(x.destination||'')}">${escapeHtml(x.destination||'—')}</span></div>`).join('')}</div></details>`:''}${itemBlacklists.length?`<div class="item-blacklist-list">${itemBlacklists.map(x=>`<div><b>BLACKLISTED</b><span>${escapeHtml(x.title||'Release')}</span><small>${escapeHtml(x.reason||'Failed/rejected release')}</small></div>`).join('')}</div>`:''}${itemEvents.length?`<div class="item-event-list">${itemEvents.map(r=>`<div><b>${escapeHtml(automationHistoryLabel(r))}</b><span>${escapeHtml(r.message||'Automation event')}</span></div>`).join('')}</div>`:''}</section>`;}
  $('automationItemBody').innerHTML=body;$('automationItemModal').classList.remove('hidden');$('autoItemSave').onclick=()=>saveAutomationItem(item);$('autoItemScan').onclick=()=>scanAutomationLibrary(item.id);$('autoItemRefresh').onclick=()=>refreshAutomationItem(item.id);$('autoItemOpenFolder').onclick=()=>openAutomationFolder(item.id);$('autoItemDelete').onclick=()=>deleteAutomationItem(item);$('autoItemImport')?.addEventListener('click',()=>openManualMediaImport(item));$('autoItemSearch')?.addEventListener('click',()=>openReleaseSearch(item.id));const monitorSelect=$('autoItemMonitorMode');if(monitorSelect)monitorSelect.onchange=()=>{const help=$('autoItemMonitorHelp'),mode=monitorSelect.value,current=automationMonitoringMode(item);if(help)help.textContent=automationMonitoringHelp(item.kind,mode)+(mode==='selected'&&current!=='selected'?' Click Save first; then choose seasons or episodes below.':'');const waitForSave=mode==='selected'&&current!=='selected';document.querySelectorAll('[data-season-monitor],[data-episode-monitor]').forEach(c=>c.disabled=waitForSave)};document.querySelectorAll('[data-season-monitor]').forEach(c=>c.onchange=async e=>{e.stopPropagation();try{if(automationMonitoringMode(item)==='selected'){const sn=String(c.dataset.seasonMonitor||'');document.querySelectorAll('[data-episode-monitor]').forEach(x=>{if(String(x.dataset.episodeMonitor||'').startsWith(sn+':'))x.checked=c.checked});c.indeterminate=false}await api('/api/automation/media/update',{id:item.id,season_number:Number(c.dataset.seasonMonitor),season_monitored:c.checked});syncSelectedEpisodeSelectionUi(item);void loadAutomation({quiet:true,background:true})}catch(err){toast(err.message,'error')}});document.querySelectorAll('[data-episode-monitor]').forEach(c=>c.onchange=async()=>{const [season,episode]=c.dataset.episodeMonitor.split(':');try{await api('/api/automation/media/update',{id:item.id,season_number:Number(season),episode_number:Number(episode),episode_monitored:c.checked});syncSelectedEpisodeSelectionUi(item);void loadAutomation({quiet:true,background:true})}catch(e){toast(e.message,'error')}});syncSelectedEpisodeSelectionUi(item);wireReleaseSearchButtons();if(libraryScanState.lastJob&&['queued','running'].includes(String(libraryScanState.lastJob.status||'')))renderAutomationScanProgress(libraryScanState.lastJob)}
 const manualImportState={itemId:'',preview:null,jobId:'',pollTimer:null,importing:false};
 const libraryScanState={jobId:'',itemId:'',pollTimer:null,lastJob:null,resumeChecked:false,buttonDone:null,hideTimer:null};
@@ -4312,12 +6903,12 @@ function openManualMediaImport(item){
   const seasons=manualImportSeasonRows(item),wanted=[...(state.automation?.wanted?.upgrades||[]),...(state.automation?.wanted?.missing||[])].find(x=>String(x.item_id||'')===String(item.id||''));
   $('manualImportSeason').innerHTML=seasons.map(sr=>`<option value="${Number(sr.season_number)}">Season ${Number(sr.season_number)}</option>`).join('');
   if(wanted?.season!=null&&seasons.some(sr=>Number(sr.season_number)===Number(wanted.season)))$('manualImportSeason').value=String(Number(wanted.season));
-  $('manualImportMode').value='season';$('manualImportSource').value=localStorage.getItem('newzdeckManualImportSource')||'';refreshManualImportMode();
+  $('manualImportMode').value='season';$('manualImportSource').value=readBrowserPreference('newzdeckManualImportSource')||'';refreshManualImportMode();
   $('manualImportCommit').textContent='Import & Organize';$('manualImportModal').classList.remove('hidden');
 }
 function closeManualMediaImport(){if(manualImportState.importing){toast('Manual Import is still running. Keep this window open to see its progress.','info');return}$('manualImportModal').classList.add('hidden');manualImportState.preview=null;resetManualImportProgress()}
 function invalidateManualImportPreview(message='Selection changed. Preview the import again before committing.'){if(manualImportState.importing)return;manualImportState.preview=null;resetManualImportProgress();const commit=$('manualImportCommit');if(commit){commit.disabled=true;commit.textContent='Import & Organize'}const preview=$('manualImportPreview');if(preview)preview.innerHTML=`<div class="manual-import-hint">${escapeHtml(message)}</div>`}
-async function browseManualImportSource(){const b=$('manualImportBrowse'),old=b.textContent;b.disabled=true;b.textContent='Opening…';try{const r=await api('/api/automation/manual-import/choose-source',{initial:$('manualImportSource').value||localStorage.getItem('newzdeckManualImportSource')||'',title:`Choose folder containing media for ${manualImportItem()?.title||'this TV show'}`});if(r.cancelled)return;$('manualImportSource').value=r.folder||'';if(r.folder)localStorage.setItem('newzdeckManualImportSource',r.folder);invalidateManualImportPreview('Folder selected. Preview the import before committing any changes.')}catch(e){toast(e.message,'error')}finally{b.disabled=false;b.textContent=old}}
+async function browseManualImportSource(){const b=$('manualImportBrowse'),old=b.textContent;b.disabled=true;b.textContent='Opening…';try{const r=await api('/api/automation/manual-import/choose-source',{initial:$('manualImportSource').value||readBrowserPreference('newzdeckManualImportSource')||'',title:`Choose folder containing media for ${manualImportItem()?.title||'this TV show'}`});if(r.cancelled)return;$('manualImportSource').value=r.folder||'';if(r.folder)writeBrowserPreference('newzdeckManualImportSource',r.folder);invalidateManualImportPreview('Folder selected. Preview the import before committing any changes.')}catch(e){toast(e.message,'error')}finally{b.disabled=false;b.textContent=old}}
 function manualImportPayload(){return {item_id:manualImportState.itemId,source_folder:$('manualImportSource').value.trim(),season:Number($('manualImportSeason').value),episode:$('manualImportMode').value==='episode'?Number($('manualImportEpisode').value):null}}
 function renderManualImportPreview(d){
   manualImportState.preview=d;resetManualImportProgress();const rows=d.inspection||[],c=d.counts||{},cutoff=d.cutoff||'profile cutoff';
@@ -4363,10 +6954,10 @@ async function saveAutomationItem(item){
     if(b){b.disabled=false;b.textContent=old}
   }
 }
-async function deleteAutomationItem(item){if(!confirm(`Remove ${item.title} from NewzDeck monitoring? Your media files will not be deleted.`))return;const done=beginButtonActivity($('autoItemDelete'),'Removing…');try{await api('/api/automation/media/delete',{id:item.id});$('automationItemModal').classList.add('hidden');await loadAutomation();toast('Removed from monitoring.')}catch(e){toast(e.message,'error')}finally{done()}}
+async function deleteAutomationItem(item){if(!await confirmAction({title:`Stop monitoring ${item.title}?`,message:'Your media files will not be deleted.',confirmLabel:'Remove title',cancelLabel:'Keep title',danger:true}))return;const done=beginButtonActivity($('autoItemDelete'),'Removing…');try{await api('/api/automation/media/delete',{id:item.id});$('automationItemModal').classList.add('hidden');await loadAutomation();toast('Removed from monitoring.')}catch(e){toast(e.message,'error')}finally{done()}}
 function automationScanPhaseLabel(job){const p=String(job?.phase||'starting');return ({queued:'Scan queued',waiting:'Waiting for current scan',starting:'Preparing scan',discovering:'Discovering files',matching:'Scanning files',metadata:'Reading media metadata',reconciling:'Reconciling library',saving:'Saving library state',complete:'Scan complete',failed:'Scan failed'})[p]||'Scanning library'}
 function automationScanMeta(job){const parts=[],items=Number(job?.items_total||0),done=Number(job?.items_done||0),cf=Number(job?.current_item_file||0),ct=Number(job?.current_item_files||0),found=Number(job?.files_discovered||0),matched=Number(job?.matched||0),root=String(job?.current_root||''),eta=job?.eta_seconds==null?null:Number(job.eta_seconds);if(items)parts.push(`${Math.min(items,done+1)} / ${items} title${items===1?'':'s'}`);if(ct)parts.push(`${Math.min(cf,ct).toLocaleString()} / ${ct.toLocaleString()} files in current title`);else if(found)parts.push(`${found.toLocaleString()} media files discovered`);if(root)parts.push(root);if(matched)parts.push(`${matched.toLocaleString()} matched`);if(Number(job?.changes_found||0))parts.push(`${Number(job.changes_found)} change${Number(job.changes_found)===1?'':'s'} found`);if(eta!=null&&eta>0)parts.push(`ETA ${formatEta(eta)}`);else if(job?.determinate&&String(job?.status)==='running')parts.push('Estimating time remaining…');return parts.join(' • ')}
-function syncAutomationScanButtons(job){const active=['queued','running'].includes(String(job?.status||''));const full=$('automationScanBtn');if(full){full.disabled=active;full.classList.toggle('is-busy',active);full.textContent=active?'Scanning library…':'↻ Scan library'}const item=$('autoItemScan');if(item){item.disabled=active;item.classList.toggle('is-busy',active);item.textContent=active?'Scanning files…':'Scan files'}}
+function syncAutomationScanButtons(job){const active=['queued','running'].includes(String(job?.status||''));const full=$('automationScanBtn');if(full){full.disabled=active;full.classList.toggle('is-busy',active);full.textContent=active?'Scanning library…':'Scan library'}const item=$('autoItemScan');if(item){item.disabled=active;item.classList.toggle('is-busy',active);item.textContent=active?'Scanning files…':'Scan files'}}
 function renderAutomationScanProgress(job){if(!job)return;libraryScanState.lastJob=job;const box=$('automationScanProgress'),pct=Math.max(0,Math.min(100,Number(job.progress_percent||0))),determinate=job.determinate!==false,status=String(job.status||'running');if(box){box.classList.remove('hidden');$('automationScanProgressTitle').textContent=automationScanPhaseLabel(job);$('automationScanProgressDetail').textContent=String(job.detail||'Scanning Automation library…');$('automationScanProgressPercent').textContent=determinate?`${Math.round(pct)}%`:'Working…';$('automationScanProgressFill').style.width=`${determinate?pct:Math.max(10,Math.min(28,Number(job.files_discovered||0)?18:12))}%`;$('automationScanProgressMeta').textContent=automationScanMeta(job)||'NewzDeck is measuring real scan progress.';box.classList.toggle('is-complete',status==='completed');box.classList.toggle('is-failed',status==='failed')}syncAutomationScanButtons(job);const itemBox=$('autoItemActivity');if(itemBox&&['queued','running'].includes(status)){setAutomationItemActivity(automationScanPhaseLabel(job),`${String(job.detail||'')}${automationScanMeta(job)?` • ${automationScanMeta(job)}`:''}`);const track=$('autoItemScanProgressTrack'),fill=$('autoItemScanProgressFill'),meta=$('autoItemScanProgressMeta');track?.classList.remove('hidden');if(fill)fill.style.width=`${determinate?pct:15}%`;if(meta)meta.textContent=determinate?`${Math.round(pct)}%${job.eta_seconds?` • ETA ${formatEta(Number(job.eta_seconds))}`:''}`:'Discovering files…'}}
 async function finishAutomationScan(job){if(libraryScanState.pollTimer){clearTimeout(libraryScanState.pollTimer);libraryScanState.pollTimer=null}libraryScanState.jobId='';if(libraryScanState.buttonDone){libraryScanState.buttonDone();libraryScanState.buttonDone=null}syncAutomationScanButtons(job);if(job.status==='failed'){toast(job.error||'Library scan failed.','error');return}const d=job.result||{},offline=(d.offline_roots||[]).length,changes=(d.changes||[]).length;await loadAutomation({quiet:true});if(libraryScanState.itemId)await openAutomationItem(libraryScanState.itemId);toast(`Scan complete: ${Number(d.matched||job.matched||0)} media file${Number(d.matched||job.matched||0)===1?'':'s'} matched${changes?` • ${changes} change${changes===1?'':'s'}`:''}${offline?` • ${offline} root${offline===1?'':'s'} offline`:''}.`,offline?'warning':'success');libraryScanState.itemId='';if(libraryScanState.hideTimer)clearTimeout(libraryScanState.hideTimer);libraryScanState.hideTimer=setTimeout(()=>{$('automationScanProgress')?.classList.add('hidden')},8000)}
 async function pollAutomationScanProgress(jobId){if(!jobId||libraryScanState.jobId!==jobId)return;try{const job=await api(`/api/automation/library/scan/progress?job_id=${encodeURIComponent(jobId)}`,null,{timeoutMs:5000,timeoutMessage:'Library scan is still running, but this progress refresh timed out.'});if(libraryScanState.jobId!==jobId)return;renderAutomationScanProgress(job);if(['completed','failed'].includes(String(job.status||''))){await finishAutomationScan(job);return}}catch(e){const detail=$('automationScanProgressDetail');if(detail)detail.textContent=`Progress refresh delayed • ${e.message}`}libraryScanState.pollTimer=setTimeout(()=>pollAutomationScanProgress(jobId),500)}
@@ -4386,11 +6977,11 @@ async function openReleaseSearch(itemId,season=null,episode=null){
     const summary=rows.length?`<div class="release-decision-summary"><div><span>SEARCHED INDEXERS</span><strong>${Number(d.searched_indexers||0)}</strong></div><div><span>CANDIDATES</span><strong>${rows.length}</strong></div><div><span>ELIGIBLE</span><strong>${rows.filter(x=>x.automatic_eligible).length}</strong></div><div><span>BLACKLISTED</span><strong>${Number(d.blacklist_count||0)}</strong></div><div><span>${seasonPack?'MISSING EPISODES':'CURRENT QUALITY'}</span><strong>${seasonPack?Number((d.pack_episode_numbers||[]).length):escapeHtml(d.current_quality||'Missing')}</strong></div></div>`:'';
     const failedHistory=Array.isArray(d.failed_releases)?d.failed_releases:[];
     const failedBanner=failedHistory.length?`<div class="release-failed-history"><div><strong>${failedHistory.length} previous download${failedHistory.length===1?'':'s'} failed for this target</strong><span>NewzDeck blocked ${failedHistory.length===1?'that release':'those releases'} from being grabbed again. Choose a different post below.</span></div>${failedHistory.slice(0,4).map(x=>`<div class="release-failed-history-row"><b>${escapeHtml(x.title||'Failed release')}</b><span>${escapeHtml(x.indexer||'Unknown indexer')} • ${escapeHtml(x.reason||'Download/post failed')}</span></div>`).join('')}</div>`:'';
-    $('releaseSearchBody').innerHTML=(d.errors||[]).map(x=>`<div class="release-indexer-error">${escapeHtml(x.indexer)}: ${escapeHtml(x.error)}</div>`).join('')+failedBanner+summary+(rows.length?`<div class="release-table"><div class="release-row header"><span>Release / decision</span><span>Quality</span><span>Size</span><span>Age</span><span>Score</span><span>Actions</span></div>${rows.map((r,i)=>{const age=r.published?Math.max(0,(Date.now()/1000-r.published)/86400):null;const decision=r.recommended?'RECOMMENDED':r.blacklisted?(r.blacklist_failed?'FAILED':'BLACKLISTED'):r.automatic_eligible?'ELIGIBLE':r.accepted?'MANUAL ONLY':'REJECTED';const profileRank=Number(r.profile_quality_rank||r.quality_rank||0),selectionScore=Number(r.selection_score??r.effective_score??r.score??0),sizeBonus=Number(r.selection_size_bonus||0),indexerPenalty=Number(r.selection_indexer_penalty||0);const components=(r.score_components||[]).map(c=>`<li><span>${escapeHtml(c.label)}</span><b class="${Number(c.score)>=0?'positive':'negative'}">${Number(c.score)>=0?'+':''}${Number(c.score)}</b></li>`).join('');const rejects=(r.rejections||[]).map(x=>`<li class="reject">${escapeHtml(x)}</li>`).join('');const why=`<details class="release-why"><summary>Why this release?</summary><div><ul>${components}</ul>${rejects?`<div class="release-rejections"><b>Rejected because</b><ul>${rejects}</ul></div>`:''}</div></details>`;return `<div class="release-row ${r.accepted?'accepted':'rejected'} ${r.recommended?'recommended':''}"><span><div class="release-title-line"><strong>${escapeHtml(r.title)}</strong><em class="release-decision ${decision.toLowerCase().replace(/\s+/g,'-')}">${decision}</em>${r.season_pack?'<em class="release-pack-badge">SEASON PACK</em>':''}</div><small>#${Number(r.rank||i+1)} • ${escapeHtml(r.indexer||'')} • ${escapeHtml((r.reasons||[]).slice(0,3).join(' • '))}</small>${why}</span><span>${escapeHtml(r.parsed?.quality||'Unknown')}<small>${escapeHtml([r.parsed?.codec,r.parsed?.hdr,r.parsed?.audio,r.parsed?.release_group].filter(Boolean).join(' • '))}</small></span><span>${r.size?formatBytes(r.size):'—'}</span><span>${age==null?'—':age<1?`${Math.max(1,Math.round(age*24))}h`:`${Math.round(age)}d`}</span><span><b class="release-score ${r.score>=0?'positive':'negative'}">${r.score>=0?'+':''}${r.score}</b><small>${profileRank?`profile #${profileRank}`:'outside profile'}${selectionScore!==Number(r.score||0)?` • selection ${selectionScore}`:''}${sizeBonus?` • size +${sizeBonus}`:''}${indexerPenalty?` • indexer -${indexerPenalty}`:''}</small></span><span class="release-actions"><button class="primary-btn compact" data-grab-release="${i}" ${r.accepted&&!r.blacklisted?'':'disabled'}>${r.season_pack?'Grab pack':'Grab'}</button><button class="secondary-btn compact" data-blacklist-release="${i}" ${r.blacklisted?'disabled':''}>${r.blacklisted?(r.blacklist_failed?'Failed':'Blocked'):'Blacklist'}</button></span></div>`}).join('')}</div>`:automationEmpty('⌕','No releases found',seasonPack?'No safe season packs were returned. You can still search individual episodes.':'Check your indexer configuration or try again later.'));
+    $('releaseSearchBody').innerHTML=(d.errors||[]).map(x=>`<div class="release-indexer-error">${escapeHtml(x.indexer)}: ${escapeHtml(x.error)}</div>`).join('')+failedBanner+summary+(rows.length?`<div class="release-table"><div class="release-row header"><span>Release / decision</span><span>Quality</span><span>Size</span><span>Age</span><span>Score</span><span>Actions</span></div>${rows.map((r,i)=>{const age=r.published?Math.max(0,(Date.now()/1000-r.published)/86400):null;const decision=r.recommended?'RECOMMENDED':r.blacklisted?(r.blacklist_failed?'FAILED':'BLACKLISTED'):r.automatic_eligible?'ELIGIBLE':r.accepted?'MANUAL ONLY':'REJECTED';const profileRank=Number(r.profile_quality_rank||r.quality_rank||0),selectionScore=Number(r.selection_score??r.effective_score??r.score??0),sizeBonus=Number(r.selection_size_bonus||0),indexerPenalty=Number(r.selection_indexer_penalty||0);const components=(r.score_components||[]).map(c=>`<li><span>${escapeHtml(c.label)}</span><b class="${Number(c.score)>=0?'positive':'negative'}">${Number(c.score)>=0?'+':''}${Number(c.score)}</b></li>`).join('');const rejects=(r.rejections||[]).map(x=>`<li class="reject">${escapeHtml(x)}</li>`).join('');const why=`<details class="release-why"><summary>Why this release?</summary><div><ul>${components}</ul>${rejects?`<div class="release-rejections"><b>Rejected because</b><ul>${rejects}</ul></div>`:''}</div></details>`;return `<div class="release-row ${r.accepted?'accepted':'rejected'} ${r.recommended?'recommended':''}"><span><div class="release-title-line"><strong>${escapeHtml(r.title)}</strong><em class="release-decision ${decision.toLowerCase().replace(/\s+/g,'-')}">${decision}</em>${r.season_pack?'<em class="release-pack-badge">SEASON PACK</em>':''}</div><small>#${Number(r.rank||i+1)} • ${escapeHtml(r.indexer||'')} • ${escapeHtml((r.reasons||[]).slice(0,3).join(' • '))}</small>${why}</span><span>${escapeHtml(r.parsed?.quality||'Unknown')}<small>${escapeHtml([r.parsed?.codec,r.parsed?.hdr,r.parsed?.audio,r.parsed?.release_group].filter(Boolean).join(' • '))}</small></span><span>${r.size?formatBytes(r.size):'—'}</span><span>${age==null?'—':age<1?`${Math.max(1,Math.round(age*24))}h`:`${Math.round(age)}d`}</span><span><b class="release-score ${r.score>=0?'positive':'negative'}">${r.score>=0?'+':''}${r.score}</b><small>${profileRank?`profile #${profileRank}`:'outside profile'}${selectionScore!==Number(r.score||0)?` • selection ${selectionScore}`:''}${sizeBonus?` • size +${sizeBonus}`:''}${indexerPenalty?` • indexer -${indexerPenalty}`:''}</small></span><span class="release-actions"><button class="${r.recommended?'primary-btn':'secondary-btn'} compact" data-grab-release="${i}" ${r.accepted&&!r.blacklisted?'':'disabled'}>${r.season_pack?'Grab pack':'Grab'}</button><button class="secondary-btn compact" data-blacklist-release="${i}" ${r.blacklisted?'disabled':''}>${r.blacklisted?(r.blacklist_failed?'Failed':'Blocked'):'Blacklist'}</button></span></div>`}).join('')}</div>`:automationEmpty('⌕','No releases found',seasonPack?'No safe season packs were returned. You can still search individual episodes.':'Check your indexer configuration or try again later.'));
     document.querySelectorAll('[data-grab-release]').forEach(b=>b.onclick=()=>grabAutomationRelease(rows[Number(b.dataset.grabRelease)],b));document.querySelectorAll('[data-blacklist-release]').forEach(b=>b.onclick=()=>blacklistAutomationRelease(rows[Number(b.dataset.blacklistRelease)],b));
   }catch(e){$('releaseSearchBody').innerHTML=automationEmpty('!','Search failed',e.message)}
 }
-async function blacklistAutomationRelease(r,b){if(!confirm(`Blacklist this release for this Automation target?\n\n${r.title}`))return;const old=b.textContent;b.disabled=true;b.textContent='Blocking…';try{await api('/api/automation/blacklist/add',r);toast('Release blacklisted for this target.','success');const c=state.releaseSearchContext||{};await loadAutomation({quiet:true});await openReleaseSearch(c.itemId,c.season,c.episode)}catch(e){toast(e.message,'error');b.disabled=false;b.textContent=old}}
+async function blacklistAutomationRelease(r,b){if(!await confirmAction({title:'Blacklist this release?',message:`${r.title}\nNewzDeck will skip it for this title.`,confirmLabel:'Blacklist release',cancelLabel:'Keep release',danger:true}))return;const old=b.textContent;b.disabled=true;b.textContent='Blocking…';try{await api('/api/automation/blacklist/add',r);toast('Release blacklisted for this target.','success');const c=state.releaseSearchContext||{};await loadAutomation({quiet:true});await openReleaseSearch(c.itemId,c.season,c.episode)}catch(e){toast(e.message,'error');b.disabled=false;b.textContent=old}}
 // v3.7.32: POST acknowledges work; polling observes the SAME operation.
 // A lost acknowledgement is never permission to blindly submit a second NZB.
 const manualGrabRequests = new Map();
@@ -4470,12 +7061,12 @@ async function grabAutomationRelease(r,b){
 
 async function addAutomationRoot(kind){const roots=[...automationRootsForKind(kind)],button=document.querySelector(`[data-add-root="${kind}"]`),old=button?.textContent||'';if(button){button.disabled=true;button.textContent='Opening folder picker…'}try{const r=await api('/api/automation/choose-folder',{kind,initial:roots.at(-1)||'',title:`Choose ${kind==='tv'?'TV':'movie'} library root`});if(r.cancelled)return;const folder=String(r.folder||'').trim();if(!folder)throw new Error('Windows did not return the selected folder.');await loadAutomation();renderAutomation();const count=automationRootsForKind(kind).length;if(r.added===false)toast('That root folder is already configured.');else toast(`Media root added • ${count} configured.`,'success')}catch(e){toast(`${e.message} You can also enter the full folder path below.`,'error')}finally{if(button?.isConnected){button.disabled=false;button.textContent=old}}}
 async function addAutomationRootPath(kind){const input=document.querySelector(`[data-root-path="${kind}"]`),path=String(input?.value||'').trim();if(!path){input?.focus();toast('Enter a full folder path first.','error');return}const button=document.querySelector(`[data-add-root-path="${kind}"]`),old=button?.textContent||'';if(button){button.disabled=true;button.textContent='Adding…'}try{const r=await api('/api/automation/root/add',{kind,path});await loadAutomation();renderAutomation();const count=automationRootsForKind(kind).length;if(r.added===false)toast('That root folder is already configured.');else toast(`Media root added • ${count} configured.`,'success')}catch(e){toast(e.message,'error');if(input?.isConnected)input.focus()}finally{if(button?.isConnected){button.disabled=false;button.textContent=old}}}
-async function removeAutomationRoot(kind,index){const roots=[...automationRootsForKind(kind)],removed=roots[index];if(!removed)return;const assigned=(state.automation?.library||[]).filter(x=>x.kind===kind&&String(x.root_folder||'').toLocaleLowerCase()===String(removed).toLocaleLowerCase()).length;if(assigned&&!confirm(`This root is assigned to ${assigned} library item${assigned===1?'':'s'}. Remove it anyway? Those items will use Automatic root until you assign another folder.`))return;roots.splice(index,1);try{await api('/api/automation/config/save',{[kind==='tv'?'tv_roots':'movie_roots']:roots});await loadAutomation();renderAutomation();toast('Media root removed.','success')}catch(e){toast(e.message,'error')}}
+async function removeAutomationRoot(kind,index){const roots=[...automationRootsForKind(kind)],removed=roots[index];if(!removed)return;const assigned=(state.automation?.library||[]).filter(x=>x.kind===kind&&String(x.root_folder||'').toLocaleLowerCase()===String(removed).toLocaleLowerCase()).length;if(assigned&&!await confirmAction({title:'Remove this root folder?',message:`${assigned} library item${assigned===1?' uses it':'s use it'}. They will use Automatic root until you choose another folder.`,confirmLabel:'Remove folder',cancelLabel:'Keep folder',danger:true}))return;roots.splice(index,1);try{await api('/api/automation/config/save',{[kind==='tv'?'tv_roots':'movie_roots']:roots});await loadAutomation();renderAutomation();toast('Media root removed.','success')}catch(e){toast(e.message,'error')}}
 
 
-els.providerForm.onsubmit=async(e)=>{e.preventDefault();const done=beginButtonActivity($('saveProviderBtn'),'Saving provider…');try{const d=await api('/api/providers/save',providerFormData());state.providerId=d.provider.id;await loadProviders();editProvider(d.provider.id);toast('Provider saved.','success');if(state.onboardingActive){closeProviderModal();showWelcomeStep('folder')}}catch(err){toast(err.message,'error')}finally{done()}};
+els.providerForm.onsubmit=async(e)=>{e.preventDefault();const done=beginButtonActivity($('saveProviderBtn'),'Saving provider…');try{const payload=providerFormData();if(state.verifyProviderCredentialsOnSave&&state.verifyProviderCredentialsOnSave===payload.id)payload.verify_credentials=true;const d=await api('/api/providers/save',payload);state.verifyProviderCredentialsOnSave='';state.providerId=d.provider.id;recordProviderHealth(d.provider.id,true);await loadProviders();editProvider(d.provider.id);toast('Provider saved.','success');if(state.onboardingActive){closeProviderModal();showWelcomeStep('folder')}}catch(err){toast(err.message,'error')}finally{done()}};
 $('testProviderBtn').onclick=async()=>{const box=els.providerTestResult;box.className='test-result';box.textContent='Testing secure NNTP connection…';try{const payload=providerFormData();if(payload.id&&!payload.password)payload.provider_id=payload.id;const d=await api('/api/providers/test',payload);box.innerHTML=`Connected successfully • <b>${d.latency_ms} ms</b><br>${escapeHtml(d.capabilities.slice(0,5).join(' • ')||'Server capabilities unavailable')}`;}catch(e){box.className='test-result error';box.textContent=e.message}};
-$('deleteProviderBtn').onclick=async()=>{const id=$('providerId').value;if(!id)return;if(!confirm('Delete this provider profile?'))return;const done=beginButtonActivity($('deleteProviderBtn'),'Deleting…');try{await api('/api/providers/delete',{id});if(state.providerId===id)state.providerId='';await loadProviders();newProvider();toast('Provider deleted.')}catch(e){toast(e.message,'error')}finally{done()}};
+$('deleteProviderBtn').onclick=async()=>{const id=$('providerId').value;if(!id)return;if(!await confirmAction({title:'Delete this provider?',message:'Its saved server and login details are removed.',confirmLabel:'Delete provider',cancelLabel:'Keep provider',danger:true}))return;const done=beginButtonActivity($('deleteProviderBtn'),'Deleting…');try{await api('/api/providers/delete',{id});if(state.providerId===id)state.providerId='';await loadProviders();newProvider();toast('Provider deleted.')}catch(e){toast(e.message,'error')}finally{done()}};
 
 
 $('welcomeProviderBtn').onclick=()=>{state.onboardingActive=true;closeWelcome();openProviderModal();newProvider()};
@@ -4484,15 +7075,33 @@ $('welcomeDefaultFolderBtn').onclick=()=>showWelcomeStep('ready');
 $('welcomeChooseFolderBtn').onclick=async()=>{try{const r=await api('/api/settings/choose-download-folder',{});if(!r.cancelled){await loadDownloads();toast('Download folder updated.','success')}showWelcomeStep('ready')}catch(e){toast(e.message,'error')}};
 $('welcomeStartBtn').onclick=async()=>{state.onboardingActive=false;closeWelcome();if(state.providerId)await loadGroups({refresh:true})};
 $('welcomeModal').addEventListener('click',e=>{});
-document.querySelectorAll('.sidebar .nav-item').forEach(b=>{if(b.classList.contains('active'))b.setAttribute('aria-current','page')});$('navBrowse').onclick=()=>setMainView('browse');$('navDiscover').onclick=()=>setMainView('discover');$('navDownloads').onclick=()=>setMainView('downloads');$('navDiagnostics').onclick=()=>setMainView('diagnostics');document.querySelectorAll('.sidebar [data-auto-tab]').forEach(b=>b.onclick=()=>setAutomationTab(b.dataset.autoTab));document.querySelectorAll('#automationTabs [data-auto-tab]').forEach(b=>b.onclick=()=>setAutomationTab(b.dataset.autoTab));document.querySelectorAll('#discoverTabs [data-discover-tab]').forEach(b=>b.onclick=()=>activateDiscoverTab(b.dataset.discoverTab));$('discoverSearchBtn').onclick=()=>{state.discoverPage=1;loadDiscover({refresh:true})};$('discoverSearch').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();state.discoverPage=1;loadDiscover({refresh:true})}};$('discoverApplyBtn').onclick=()=>{state.discoverPage=1;loadDiscover({refresh:true})};$('discoverRefreshBtn').onclick=()=>loadDiscover({refresh:true});$('discoverHideLibrary').onchange=()=>loadDiscover({refresh:false});$('discoverDetailClose').onclick=()=>$('discoverDetailModal').classList.add('hidden');$('discoverDetailModal').addEventListener('click',e=>{if(e.target===$('discoverDetailModal'))$('discoverDetailModal').classList.add('hidden')});
+document.querySelectorAll('.sidebar .nav-item').forEach(b=>{if(b.classList.contains('active'))b.setAttribute('aria-current','page')});$('navBrowse').onclick=()=>setMainView('browse');$('navDiscover').onclick=()=>setMainView('discover');$('navDownloads').onclick=()=>setMainView('downloads');document.querySelectorAll('.sidebar [data-auto-tab]').forEach(b=>b.onclick=()=>b.dataset.autoTab==='health'?openHealth():setAutomationTab(b.dataset.autoTab));document.querySelectorAll('[data-health-tab]').forEach(b=>b.onclick=()=>openHealth(b.dataset.healthTab));document.querySelectorAll('.automation-tabs,.discover-tabs,.download-tabs,.health-tabs,.group-mode-tabs').forEach(setupTabStrip);setupPopMenus();setupTooltips();document.querySelectorAll('#automationTabs [data-auto-tab]').forEach(b=>b.onclick=()=>setAutomationTab(b.dataset.autoTab));document.querySelectorAll('#discoverTabs [data-discover-tab]').forEach(b=>b.onclick=()=>activateDiscoverTab(b.dataset.discoverTab));$('discoverSearchBtn').onclick=()=>{state.discoverPage=1;loadDiscover({refresh:true})};$('discoverSearch').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();state.discoverPage=1;loadDiscover({refresh:true})}};$('discoverApplyBtn').onclick=()=>{state.discoverPage=1;loadDiscover({refresh:true})};$('discoverRefreshBtn').onclick=()=>loadDiscover({refresh:true});$('discoverContent').addEventListener('click',event=>{if(event.target.closest('[data-discover-retry]'))loadDiscover({refresh:true})});$('discoverHideLibrary').onchange=()=>loadDiscover({refresh:false});$('discoverDetailClose').onclick=()=>$('discoverDetailModal').classList.add('hidden');$('discoverDetailModal').addEventListener('click',e=>{if(e.target===$('discoverDetailModal'))$('discoverDetailModal').classList.add('hidden')});
 document.querySelectorAll('[data-download-filter]').forEach(b=>b.onclick=()=>{state.downloadFilter=b.dataset.downloadFilter;if(['completed','failed'].includes(state.downloadFilter)){state.downloadHistoryLimit=50;state.downloadHistoryOffset=0;state.downloadHistoryLoaded=[];}document.querySelectorAll('[data-download-filter]').forEach(x=>x.classList.toggle('active',x===b));loadDownloads({render:true,quiet:true});});if($('removeAllFailedBtn'))$('removeAllFailedBtn').onclick=()=>removeAllFailedDownloads();if($('removeAllCompletedBtn'))$('removeAllCompletedBtn').onclick=()=>removeAllCompletedDownloads();if($('downloadHistorySearch'))$('downloadHistorySearch').oninput=()=>{state.downloadSearchTerm=$('downloadHistorySearch').value||'';if(['completed','failed'].includes(state.downloadFilter)&&state.downloadSearchTerm.trim()){state.downloadHistoryLimit=500;state.downloadHistoryOffset=0;state.downloadHistoryLoaded=[];loadDownloads({render:true,quiet:true})}else renderDownloads()};
-els.pauseDownloadsBtn.onclick=()=>downloadControl(state.downloadSnapshot.paused?'resume_all':'pause_all');if(els.hardStopDownloadsBtn)els.hardStopDownloadsBtn.onclick=()=>{const d=state.downloadSnapshot||{},c=d.counts||{};const active=Number(c.downloading||0)+Number(c.queued||0)+Number(c.retry_wait||0)+Number(c.cancelling||0)+Number(d.post_processing_active||0);if(!active){toast('There is no active queue work to stop.');return}if(confirm('Hard stop all downloads and post-processing? Completed article blocks will be preserved so cancelled downloads can be retried later.'))downloadControl('hard_stop_all')};els.clearCompletedBtn.onclick=()=>{if(state.downloadFilter==='completed')removeAllCompletedDownloads();else{state.downloadFilter='completed';document.querySelectorAll('[data-download-filter]').forEach(b=>b.classList.toggle('active',b.dataset.downloadFilter==='completed'));state.downloadHistoryOffset=0;state.downloadHistoryLoaded=[];loadDownloads({render:true,quiet:false}).then(()=>removeAllCompletedDownloads())}};els.importNzbBtn.onclick=()=>els.nzbFileInput.click();els.nzbFileInput.onchange=()=>startNzbImport(els.nzbFileInput.files);if(els.downloadOrganization)els.downloadOrganization.onchange=()=>{state.downloadOrganization=els.downloadOrganization.value;saveUiSettings();toast('Download organization will apply to newly queued files.','success')};els.chooseDownloadsFolderBtn.onclick=async()=>{try{const r=await api('/api/settings/choose-download-folder',{});if(!r.cancelled){toast('Download folder updated.','success');await loadDownloads()}}catch(e){toast(e.message,'error')}};els.openDownloadsFolderBtn.onclick=async()=>{try{await api('/api/downloads/open-folder',{});}catch(e){toast(e.message,'error')}};
+els.pauseDownloadsBtn.onclick=()=>downloadControl(state.downloadSnapshot.paused?'resume_all':'pause_all');if(els.hardStopDownloadsBtn)els.hardStopDownloadsBtn.onclick=async()=>{const d=state.downloadSnapshot||{},c=d.counts||{};const active=Number(c.downloading||0)+Number(c.queued||0)+Number(c.retry_wait||0)+Number(c.cancelling||0)+Number(d.post_processing_active||0);if(!active){toast('There is no active queue work to stop.');return}if(await confirmAction({title:'Stop all downloads?',message:'This stops transfers and post-processing now. Finished parts are kept, so you can retry later.',confirmLabel:'Stop all',cancelLabel:'Keep downloading',danger:true}))downloadControl('hard_stop_all')};els.clearCompletedBtn.onclick=()=>{if(state.downloadFilter==='completed')removeAllCompletedDownloads();else{state.downloadFilter='completed';document.querySelectorAll('[data-download-filter]').forEach(b=>b.classList.toggle('active',b.dataset.downloadFilter==='completed'));state.downloadHistoryOffset=0;state.downloadHistoryLoaded=[];loadDownloads({render:true,quiet:false}).then(()=>removeAllCompletedDownloads())}};els.importNzbBtn.onclick=()=>els.nzbFileInput.click();els.nzbFileInput.onchange=()=>startNzbImport(els.nzbFileInput.files);if(els.downloadOrganization)els.downloadOrganization.onchange=()=>{state.downloadOrganization=els.downloadOrganization.value;saveUiSettings();toast('Download organization will apply to newly queued files.','success')};els.chooseDownloadsFolderBtn.onclick=async()=>{try{const r=await api('/api/settings/choose-download-folder',{});if(!r.cancelled){toast('Download folder updated.','success');await loadDownloads()}}catch(e){toast(e.message,'error')}};els.openDownloadsFolderBtn.onclick=async()=>{try{await api('/api/downloads/open-folder',{});}catch(e){toast(e.message,'error')}};
 els.downloadMoveTopBtn.onclick=()=>downloadBatch('move_top');els.downloadMoveBottomBtn.onclick=()=>downloadBatch('move_bottom');els.downloadPauseSelectedBtn.onclick=()=>downloadBatch('pause');els.downloadResumeSelectedBtn.onclick=()=>downloadBatch('resume');els.downloadRetrySelectedBtn.onclick=()=>downloadBatch('retry');els.downloadCancelSelectedBtn.onclick=()=>downloadBatch('cancel');els.downloadRemoveSelectedBtn.onclick=()=>downloadBatch('remove');els.downloadClearSelectionBtn.onclick=()=>{state.selectedDownloads.clear();state.downloadSelectionAnchor='';renderDownloads()};els.downloadPrioritySelect.onchange=()=>downloadBatch('priority',els.downloadPrioritySelect.value);
 $('refreshDiagnosticsBtn').onclick=()=>loadDiagnostics({userInitiated:true});$('probeProvidersBtn').onclick=probeProviders;$('copyDiagnosticsBtn').onclick=copyDiagnostics;$('clearDiagnosticsBtn').onclick=async()=>{const done=beginButtonActivity($('clearDiagnosticsBtn'),'Clearing…');try{await api('/api/diagnostics/clear',{});await loadDiagnostics()}catch(e){toast(e.message,'error')}finally{done()}};
-els.articlesList.addEventListener('scroll',()=>{if((state.selectedGroup)&&els.selectVisibleBtn)els.selectVisibleBtn.disabled=viewportSelectableArticles().length===0;if(state.selectedGroup){clearTimeout(state.groupStateSaveTimer);state.groupStateSaveTimer=setTimeout(()=>captureCurrentGroupState(),500)}},{passive:true});
-els.nzbImportCloseBtn.onclick=()=>closeNzbPreview(true);els.nzbImportCancelBtn.onclick=()=>closeNzbPreview(true);els.nzbImportQueueBtn.onclick=queueCurrentNzb;els.nzbSelectAllBtn.onclick=()=>{els.nzbImportFiles.querySelectorAll('input[type="checkbox"]').forEach(c=>c.checked=true);updateNzbSelectionSummary()};els.nzbSelectNoneBtn.onclick=()=>{els.nzbImportFiles.querySelectorAll('input[type="checkbox"]').forEach(c=>c.checked=false);updateNzbSelectionSummary()};els.nzbSelectRecommendedBtn.onclick=()=>{const files=state.currentNzbPreview?.files||[];els.nzbImportFiles.querySelectorAll('input[type="checkbox"]').forEach(c=>{const f=files.find(x=>Number(x.index)===Number(c.dataset.index));c.checked=f?.default_selected!==false});updateNzbSelectionSummary()};els.archivePasswordCloseBtn.onclick=closeArchivePassword;els.archivePasswordCancelBtn.onclick=closeArchivePassword;els.archivePasswordSubmitBtn.onclick=submitArchivePassword;els.archivePasswordInput.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();submitArchivePassword()}};
-$('automationSetupBtn').onclick=openAutomationSetup;$('automationIndexersBtn').onclick=openAutomationIndexers;$('automationScanBtn').onclick=()=>scanAutomationLibrary();$('automationAddBtn').onclick=openAutomationAdd;$('automationAddClose').onclick=closeAutomationAdd;$('automationAddKind').onchange=()=>{refreshAutomationAddRootOptions();refreshAutomationAddMonitoringOptions()};$('automationAddMonitor').onchange=()=>{const help=$('automationAddMonitorHelp');if(help)help.textContent=automationMonitoringHelp($('automationAddKind').value,$('automationAddMonitor').value)};$('automationMetadataSearchBtn').onclick=searchAutomationMetadata;$('automationMetadataQuery').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();searchAutomationMetadata()}};$('automationManualAddBtn').onclick=()=>addAutomationMedia({},$('automationManualAddBtn'));$('automationItemClose').onclick=()=>$('automationItemModal').classList.add('hidden');$('manualImportClose').onclick=closeManualMediaImport;$('manualImportMode').onchange=refreshManualImportMode;$('manualImportSeason').onchange=()=>{refreshManualImportEpisodeOptions();invalidateManualImportPreview()};$('manualImportEpisode').onchange=()=>invalidateManualImportPreview();$('manualImportSource').oninput=()=>invalidateManualImportPreview('Source folder changed. Preview the import again before committing.');$('manualImportBrowse').onclick=browseManualImportSource;$('manualImportInspect').onclick=previewManualMediaImport;$('manualImportCommit').onclick=commitManualMediaImport;$('releaseSearchClose').onclick=()=>$('releaseSearchModal').classList.add('hidden');$('qualityProfileClose').onclick=()=>$('qualityProfileModal').classList.add('hidden');$('qualityProfileSave').onclick=saveQualityProfile;$('qualityProfileDelete').onclick=deleteQualityProfile;$('qualityProfileTemplate').onchange=()=>{const v=$('qualityProfileTemplate').value;if(v!=='custom')applyQualityTemplate(v,{keepName:true})};$('qualityProfileAddQualityBtn').onclick=()=>{const q=$('qualityProfileAddQuality')?.value||'';if(q&&!qualityProfileDraftQualities.includes(q)){const cut=$('qualityProfileCutoff')?.value||'';qualityProfileDraftQualities.push(q);renderQualityLadder(cut);updateQualityProfileSummary()}};$('qualityProfileCutoff').onchange=updateQualityProfileSummary;$('qualityProfileDynamicUpgrades').onchange=updateQualityProfileSummary;Object.values(QUALITY_POLICY_FIELDS).flatMap(x=>Object.values(x)).forEach(id=>{if($(id))$(id).onchange=updateQualityProfileSummary});$('indexerModalClose').onclick=()=>$('indexerModal').classList.add('hidden');$('indexerSave').onclick=saveIndexer;$('indexerTest').onclick=testIndexer;$('indexerDelete').onclick=deleteIndexer;$('integrityReviewClose').onclick=()=>$('integrityReviewModal').classList.add('hidden');['automationAddModal','automationItemModal','manualImportModal','releaseSearchModal','qualityProfileModal','indexerModal','integrityReviewModal'].forEach(id=>$(id)?.addEventListener('click',e=>{if(e.target===$(id)){if(id==='manualImportModal')closeManualMediaImport();else $(id).classList.add('hidden')}}));
-document.addEventListener('dragover',e=>{const files=[...(e.dataTransfer?.items||[])];if(files.some(x=>x.kind==='file'&&String(x.type||'').toLowerCase().includes('xml'))||[...(e.dataTransfer?.files||[])].some(f=>f.name?.toLowerCase().endsWith('.nzb'))){e.preventDefault();e.dataTransfer.dropEffect='copy'}});document.addEventListener('drop',e=>{const files=[...(e.dataTransfer?.files||[])].filter(f=>f.name?.toLowerCase().endsWith('.nzb'));if(files.length){e.preventDefault();startNzbImport(files)}});window.addEventListener('beforeunload',()=>captureCurrentGroupState());
+els.articlesList.addEventListener('scroll',()=>{if((state.selectedGroup)&&els.selectVisibleBtn)els.selectVisibleBtn.disabled=viewportSelectableArticles().length===0;},{passive:true});
+els.nzbImportCloseBtn.onclick=()=>closeNzbPreview(true);els.nzbImportCancelBtn.onclick=()=>closeNzbPreview(true);els.nzbImportQueueBtn.onclick=queueCurrentNzb;els.nzbSelectAllBtn.onclick=()=>{els.nzbImportFiles.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach(c=>c.checked=true);updateNzbSelectionSummary()};els.nzbSelectNoneBtn.onclick=()=>{els.nzbImportFiles.querySelectorAll('input[type="checkbox"]').forEach(c=>c.checked=false);updateNzbSelectionSummary()};els.nzbSelectRecommendedBtn.onclick=()=>{const preview=state.currentNzbPreview;const recommended=new Set((preview?.files||[]).filter(file=>file.default_selected).map(file=>file.index));els.nzbImportFiles.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach(c=>{c.checked=Boolean(preview?.archiveReview)||recommended.has(Number(c.dataset.index))});updateNzbSelectionSummary()};els.archivePasswordCloseBtn.onclick=closeArchivePassword;els.archivePasswordCancelBtn.onclick=closeArchivePassword;els.archivePasswordSubmitBtn.onclick=submitArchivePassword;els.archivePasswordInput.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();submitArchivePassword()}};
+$('automationScanBtn').onclick=()=>scanAutomationLibrary();$('automationAddBtn').onclick=openAutomationAdd;$('automationAddClose').onclick=closeAutomationAdd;$('automationAddKind').onchange=()=>{refreshAutomationAddRootOptions();refreshAutomationAddMonitoringOptions()};$('automationAddMonitor').onchange=()=>{const help=$('automationAddMonitorHelp');if(help)help.textContent=automationMonitoringHelp($('automationAddKind').value,$('automationAddMonitor').value)};$('automationMetadataSearchBtn').onclick=searchAutomationMetadata;$('automationMetadataQuery').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();searchAutomationMetadata()}};$('automationManualAddBtn').onclick=()=>addAutomationMedia({},$('automationManualAddBtn'));$('automationItemClose').onclick=()=>$('automationItemModal').classList.add('hidden');$('manualImportClose').onclick=closeManualMediaImport;$('manualImportMode').onchange=refreshManualImportMode;$('manualImportSeason').onchange=()=>{refreshManualImportEpisodeOptions();invalidateManualImportPreview()};$('manualImportEpisode').onchange=()=>invalidateManualImportPreview();$('manualImportSource').oninput=()=>invalidateManualImportPreview('Source folder changed. Preview the import again before committing.');$('manualImportBrowse').onclick=browseManualImportSource;$('manualImportInspect').onclick=previewManualMediaImport;$('manualImportCommit').onclick=commitManualMediaImport;$('releaseSearchClose').onclick=()=>$('releaseSearchModal').classList.add('hidden');$('qualityProfileClose').onclick=()=>$('qualityProfileModal').classList.add('hidden');$('qualityProfileSave').onclick=saveQualityProfile;$('qualityProfileDelete').onclick=deleteQualityProfile;$('qualityProfileTemplate').onchange=()=>{const v=$('qualityProfileTemplate').value;if(v!=='custom')applyQualityTemplate(v,{keepName:true})};$('qualityProfileAddQualityBtn').onclick=()=>{const q=$('qualityProfileAddQuality')?.value||'';if(q&&!qualityProfileDraftQualities.includes(q)){const cut=$('qualityProfileCutoff')?.value||'';qualityProfileDraftQualities.push(q);renderQualityLadder(cut);updateQualityProfileSummary()}};$('qualityProfileCutoff').onchange=updateQualityProfileSummary;$('qualityProfileDynamicUpgrades').onchange=updateQualityProfileSummary;Object.values(QUALITY_POLICY_FIELDS).flatMap(x=>Object.values(x)).forEach(id=>{if($(id))$(id).onchange=updateQualityProfileSummary});$('indexerModalClose').onclick=()=>$('indexerModal').classList.add('hidden');$('indexerSave').onclick=saveIndexer;$('indexerTest').onclick=testIndexer;$('indexerDelete').onclick=deleteIndexer;$('integrityReviewClose').onclick=()=>$('integrityReviewModal').classList.add('hidden');['automationAddModal','automationItemModal','manualImportModal','releaseSearchModal','qualityProfileModal','indexerModal','integrityReviewModal'].forEach(id=>$(id)?.addEventListener('click',e=>{if(e.target===$(id)){if(id==='manualImportModal')closeManualMediaImport();else $(id).classList.add('hidden')}}));
+document.addEventListener('dragover',e=>{const files=[...(e.dataTransfer?.items||[])];if(files.some(x=>x.kind==='file'&&String(x.type||'').toLowerCase().includes('xml'))||[...(e.dataTransfer?.files||[])].some(f=>f.name?.toLowerCase().endsWith('.nzb'))){e.preventDefault();e.dataTransfer.dropEffect='copy'}});document.addEventListener('drop',e=>{const files=[...(e.dataTransfer?.files||[])].filter(f=>f.name?.toLowerCase().endsWith('.nzb'));if(files.length){e.preventDefault();startNzbImport(files)}});
+setupAppDialogs();
+setupSettingsNavigation();
+$('openGroupsPane').addEventListener('click',()=>setCompactGroupsOpen(true));
+$('closeGroupsPane').addEventListener('click',()=>setCompactGroupsOpen(false));
+$('groupsPane').addEventListener('click',event=>{
+  if(event.target.closest('.group-row')&&$('browseView').hasAttribute('data-groups-open'))setCompactGroupsOpen(false);
+});
+compactGroupsLayout.addEventListener('change',()=>setCompactGroupsOpen(false,{focus:false}));
+// Thumbnail metadata may arrive after the virtual row was first painted.
+els.articlesList.addEventListener('pointerover',event=>{
+  const row=event.target.closest('.media-card[data-index],.article-row[data-index]');
+  if(!row||row.contains(event.relatedTarget))return;
+  const article=row.matches('.media-card')?stableGalleryCardArticle(row):state.articles[Number(row.dataset.index)];
+  if(!article)return;
+  row.title=postTooltip(article);
+  const caption=row.querySelector('.media-card-info strong[title],.article-subject span[title]');
+  if(caption)caption.title=row.title;
+});
 document.addEventListener('keydown',handleKeyboardShortcuts);
 
 async function ensureBackendVersion(){
@@ -4500,8 +7109,10 @@ async function ensureBackendVersion(){
   if(!h?.version||String(h.version)===UI_VERSION)return true;
   if(!h.service_mode){
     const reloadKey=`newzdeck-ui-reload-${String(h.version)}`;
-    if(sessionStorage.getItem(reloadKey)!=='1'){
-      sessionStorage.setItem(reloadKey,'1');
+    let reloaded=false;
+    try{reloaded=sessionStorage.getItem(reloadKey)==='1'}catch(_e){}
+    if(!reloaded){
+      try{sessionStorage.setItem(reloadKey,'1')}catch(_e){}
       location.replace(`/?ui=${encodeURIComponent(String(h.version))}&reload=${Date.now()}`);
       return false;
     }
@@ -4527,8 +7138,8 @@ async function maybeOfferBackgroundService(){
   try{
     const health=await api('/api/health');if(health.platform!=='win32'||health.service_mode)return;
     const service=await api('/api/service/status');
-    if(!service.installed&&localStorage.getItem('newzdeckBackgroundOfferV200')!=='shown'){
-      localStorage.setItem('newzdeckBackgroundOfferV200','shown');
+    if(!service.installed&&readBrowserPreference('newzdeckBackgroundOfferV200')!=='shown'){
+      writeBrowserPreference('newzdeckBackgroundOfferV200','shown');
       setTimeout(()=>openSettingsModal('background'),700);
     }
   }catch(_e){}
@@ -4631,6 +7242,9 @@ async function ensureAuthoritativeRuntime(){
 
 (async function initializeApp(){
   if(PORTABLE_EDITION){
+    document.title='NewzDeck Portable';
+    const brand=document.querySelector('.brand-name');
+    if(brand)brand.textContent=document.title;
     document.querySelectorAll('[data-installed-only], [data-settings-tab="background"]').forEach(el=>el.classList.add('hidden'));
     document.querySelectorAll('[data-portable-only]').forEach(el=>el.classList.remove('hidden'));
     for(const id of ['settingsCompletionNotification','settingsCompletionOpenFolder']){
@@ -4650,17 +7264,25 @@ async function ensureAuthoritativeRuntime(){
   // is still restoring its media library when the desktop UI first connects.
   primeAutomationSidebarCounts();
   await loadUiSettings();
+  const legacyWidth=readBrowserPreference(GROUPS_PANE_WIDTH_KEY);
+  if(groupsPanePreferredWidth===null&&legacyWidth&&Number.isFinite(Number(legacyWidth))){
+    groupsPanePreferredWidth=Math.max(GROUPS_PANE_MIN_WIDTH,Math.min(GROUPS_PANE_MAX_WIDTH,Math.round(Number(legacyWidth))));
+  }
   initGroupsPaneResizer();
   await loadDownloads();
   const desiredTab=state.browserTabs.find(t=>t.id===state.activeBrowserTabId)||state.browserTabs[0]||null;
-  if(desiredTab?.provider_id)localStorage.setItem('providerId',desiredTab.provider_id);
-  await loadProviders();startTrackedGroupRefresh();
+  if(desiredTab?.provider_id)state.providerId=desiredTab.provider_id;
+  await loadProviders();startTrackedGroupRefresh();saveUiSettings();
   setInterval(()=>{if(state.activeView==='automation')loadAutomation({quiet:true,render:false,background:true})},10000);
   renderBrowserTabs();updateMutedPostersButton();updateSelectionBar();
   const tab=state.browserTabs.find(t=>t.id===state.activeBrowserTabId)||state.browserTabs.find(t=>t.provider_id===state.providerId)||null;
   if(tab&&tab.provider_id===state.providerId){try{await loadGroups();await selectGroup(tab.group,{tabId:tab.id,fromTab:true})}catch(e){toast(`Could not restore ${tab.group}: ${e.message}`,'error')}}
+  await acknowledgeReplacementWindow();
+  const openResultsLink=()=>openLinkedGroupSearch().catch(e=>toast(e.message,'error'));
+  window.addEventListener('hashchange',openResultsLink);
+  await openResultsLink();
   maybeOfferBackgroundService();
-  setTimeout(async()=>{const d=await checkOnlineUpdates(false,{quiet:true});if(d?.update_available&&!sessionStorage.getItem('newzdeckUpdateNotice'+d.latest_version)){sessionStorage.setItem('newzdeckUpdateNotice'+d.latest_version,'1');toast(`NewzDeck v${d.latest_version} is available. Open About & Updates to install it.`,'success')}},4500);
+  setTimeout(async()=>{const d=await checkOnlineUpdates(false,{quiet:true});if(d?.update_available&&!readBrowserPreference('newzdeckUpdateNotice'+d.latest_version,'sessionStorage')){writeBrowserPreference('newzdeckUpdateNotice'+d.latest_version,'1','sessionStorage');toast(`NewzDeck v${d.latest_version} is available. Open About & Updates to install it.`,'success')}},4500);
 })().catch(e=>toast(e.message,'error'));
 startDownloadLivePolling();setInterval(()=>{if(state.activeView==='diagnostics')loadDiagnostics()},3000);
 
@@ -4669,7 +7291,7 @@ startDownloadLivePolling();setInterval(()=>{if(state.activeView==='diagnostics')
   // Keep probing until the local server is ready, then maintain the lease.
   for(let attempt=0;attempt<300;attempt++){
     try{
-      const r=await fetch('/api/health',{cache:'no-store'});
+      const r=await fetch('/api/health?startup=1',{cache:'no-store'});
       if(r.ok){
         const health=await r.json();
         if(!health?.desktop_mode)return;

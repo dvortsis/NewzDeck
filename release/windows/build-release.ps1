@@ -49,6 +49,8 @@ $requiredFiles = @(
     'sab_engine.py',
     'automation_engine.py',
     'portable_runtime.py',
+    'spam_filter.py',
+    'header_index.py',
     'yenc_decoder.py',
     'sabctools/__init__.py',
     'sabctools/sabctools.cp312-win_amd64.pyd',

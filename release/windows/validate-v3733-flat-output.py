@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='nz3733-output-') as temp:
     # Exercise the actual native handler from server.py against a synthetic
     # one-job native NZB without loading NewzDeck or its Windows integrations.
     namespace={'Path':Path,'Any':object,'threading':threading,'DOWNLOAD_DIR':root,
-               'flatten_completed_folder':flat}
+               'flatten_completed_folder':flat,'PORTABLE':None}
     native=source_method(SERVER,'DownloadManager','_finalize_flat_native_output',namespace) if 'class DownloadManager' in SERVER else None
     if native is None:
         for item in ast.parse(SERVER).body:

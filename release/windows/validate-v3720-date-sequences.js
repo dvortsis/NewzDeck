@@ -50,6 +50,6 @@ assert.equal(sameGroup(['Vacation_001.jpg','Vacation_002.jpg','Vacation_003.jpg'
 assert.equal(sameGroup(['01 - Vacation.jpg','02 - Vacation.jpg','03 - Vacation.jpg'],'legacy leading counters'),key('04 - Vacation.jpg'));
 assert.equal(sameGroup(['Vacation [01/25].jpg','Vacation [02/25].jpg','Vacation [03/25].jpg'],'legacy index/total'),key('Vacation [04/25].jpg'));
 assert.equal(key('001.jpg','Alice <poster@example.com>','alt.test','image','My Album [1/20] "001.jpg" yEnc'),key('002.jpg','Alice <poster@example.com>','alt.test','image','My Album [2/20] "002.jpg" yEnc'),'Header index/total fallback');
-assert(source.includes('members.length>=3'),'Minimum three-member media set guard must remain');
-assert(source.includes("els.groupRelatedBtn.textContent=active?'▦ Image Sets: ON':'▦ Image Sets: OFF'"),'Image Sets toggle must remain');
+assert(source.includes('slots.size>=3')&&source.includes('bucket.count>=3'),'Minimum three-member media set guard must remain');
+assert(source.includes("els.groupRelatedBtn.textContent=active?'Image Sets: ON':'Image Sets: OFF'"),'Image Sets toggle must remain');
 console.log('validate-v3720-date-sequences.js: PASS (exact date-stamped filenames, dates/sequences, false-positive protections, original classifier compatibility)');

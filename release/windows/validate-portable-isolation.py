@@ -2,6 +2,7 @@
 """Exercise portable Windows storage, runtime identity and actual loopback downloads."""
 
 import argparse
+from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -9,6 +10,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import runpy
 import secrets
 import shutil
 import socketserver
@@ -20,6 +22,7 @@ import threading
 import time
 import zipfile
 import zlib
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,14 +67,39 @@ class Provider(socketserver.StreamRequestHandler):
             elif command == "GROUP" and authorized:
                 self.wfile.write(b"211 2 1 2 alt.portable.fixture\r\n")
             elif command in {"BODY", "ARTICLE"} and authorized:
+                self.server.body_requests.append(argument)
+                if argument == "<recovery-missing@fixture>" and not getattr(self.server, "recovery_source", False):
+                    self.wfile.write(b"430 no such article\r\n")
+                    continue
+                reply = b"222 body\r\n" if command == "BODY" else b"220 article\r\nSubject: fixture\r\n\r\n"
+                if argument == "<handoff@fixture>":
+                    # Keep this transfer connected during a cold browser start.
+                    # The relocation fixtures below still simulate an idle socket.
+                    self.wfile.write(reply)
+                    reply = b""
+                    self.server.interrupted.set()
+                    deadline = time.monotonic() + 48
+                    while not self.server.release.wait(0.5):
+                        if time.monotonic() >= deadline:
+                            return
+                        self.wfile.write(b"\r\n")
                 blocked = argument in {"<interrupted@fixture>", "<stopped@fixture>", "2"}
                 if blocked:
                     self.server.interrupted.set()
                     if not self.server.release.wait(15):
                         return
                 filename = {"<interrupted@fixture>": "interrupted.bin", "<stopped@fixture>": "stopped.bin",
+                            "<recovery-known@fixture>": "recovered.bin", "<recovery-missing@fixture>": "recovered.bin",
                             "<image@fixture>": "image.png", "2": "interrupted.bin"}.get(argument, "completed.bin")
                 payload = IMAGE if argument == "<image@fixture>" else PAYLOAD
+                archive_part = {"<recovery-known@fixture>": 1, "<recovery-missing@fixture>": 2}.get(argument)
+                if archive_part:
+                    header = (f"=ybegin part={archive_part} total=2 line=128 size={len(PAYLOAD) * 2} name={filename}\r\n"
+                              f"=ypart begin={len(PAYLOAD) * (archive_part - 1) + 1} end={len(PAYLOAD) * archive_part}\r\n")
+                    trailer = f"=yend size={len(payload)} part={archive_part} pcrc32={zlib.crc32(payload):08x}\r\n"
+                else:
+                    header = f"=ybegin line=128 size={len(payload)} name={filename}\r\n"
+                    trailer = f"=yend size={len(payload)} crc32={zlib.crc32(payload):08x}\r\n"
                 encoded = bytearray()
                 for value in payload:
                     code = (value + 42) % 256
@@ -80,7 +108,6 @@ class Provider(socketserver.StreamRequestHandler):
                     else:
                         encoded.append(code)
                 try:
-                    reply = b"222 body\r\n" if command == "BODY" else b"220 article\r\nSubject: fixture\r\n\r\n"
                     chunks = []
                     while encoded:
                         end = 127 if len(encoded) > 128 and encoded[127] == 61 else 128
@@ -88,8 +115,7 @@ class Provider(socketserver.StreamRequestHandler):
                         del encoded[:end]
                         chunks.append((b"." if part.startswith(b".") else b"") + part)
                     lines = b"\r\n".join(chunks)
-                    self.wfile.write(reply + f"=ybegin line=128 size={len(payload)} name={filename}\r\n".encode()
-                                     + lines + f"\r\n=yend size={len(payload)} crc32={zlib.crc32(payload):08x}\r\n.\r\n".encode())
+                    self.wfile.write(reply + header.encode() + lines + b"\r\n" + trailer.encode() + b".\r\n")
                 except OSError:
                     return
             elif command == "QUIT":
@@ -130,6 +156,7 @@ def start_provider():
     server.daemon_threads = True
     server.interrupted = threading.Event()
     server.release = threading.Event()
+    server.body_requests = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -184,9 +211,9 @@ def save_provider(port, nntp_port):
                    "ssl": False, "username": "portable-fixture", "password": PASSWORD, "connections": 2})
 
 
-def add_download(port, filename, message_id):
+def add_download(port, filename, message_id, *, subject="", poster=""):
     result = request(port, "/api/downloads/add", {"provider_id": "fixture", "group": "alt.portable.fixture", "items": [
-        {"media": {"filename": filename, "kind": "file"}, "segments": [
+        {"subject": subject, "from": poster, "media": {"filename": filename, "kind": "file"}, "segments": [
             {"part": 1, "message_id": message_id, "bytes": len(PAYLOAD)}]}]})
     return result["added"][0]["id"]
 
@@ -201,6 +228,88 @@ def verify_completed(port, ident):
         assert job.get("status") not in {"failed", "cancelled"}, job
         return job if job.get("status") == "completed" else None
     return until(completed, f"download {ident}")
+
+
+def verify_archive_recovery(port, primary, *, sab_downloads=None):
+    secondary = start_provider()
+    secondary.recovery_source = True
+    try:
+        request(port, "/api/providers/save", {"id": "fixture-recovery", "name": "Recovery fixture", "host": "127.0.0.1",
+                "port": secondary.server_address[1], "ssl": False, "username": "portable-fixture", "password": PASSWORD,
+                "connections": 1, "role": "recovery", "use_browsing": False, "use_previews": False,
+                "use_downloads": False, "use_recovery": True})
+        manifest = f"""<nzb><file subject="&quot;recovered.bin&quot;"><groups><group>alt.portable.fixture</group></groups>
+          <segments><segment bytes="{len(PAYLOAD)}" number="1">recovery-known@fixture</segment>
+          <segment bytes="{len(PAYLOAD)}" number="2">recovery-missing@fixture</segment></segments></file></nzb>""".encode()
+        with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+            connection.request("POST", "/api/nzb/inspect", manifest,
+                               {"X-Provider-ID": "fixture", "X-Filename": "recovered.nzb"})
+            response = connection.getresponse()
+            preview = json.loads(response.read())
+            assert response.status == 200, preview
+        context = {"provider_id": "fixture", "group": "alt.portable.fixture", "browse_session": "portable-repair.1"}
+        request(port, "/api/browse/session", context)
+        review = request(port, "/api/articles/archive-recovery/review", {**context, "token": preview["token"],
+                         "volumes": [{"total": 2, "segments": [{"part": 1, "message_id": "<recovery-known@fixture>"}]}]})
+        assert review["matches"] == [{"index": 0, "volume": 0, "known": 1, "additional": 1}]
+        assert "<recovery-known@fixture>" not in primary.body_requests and not secondary.body_requests
+        selection = {"review": review["review"], "selected": [0], "collection_name": "Fixture archive recovery"}
+        result = request(port, "/api/articles/archive-recovery/queue", selection)
+        assert request(port, "/api/articles/archive-recovery/queue", selection) == result
+        assert len(result["added"]) == 1
+        if sab_downloads is not None:
+            assert result["pending_engine_handoff"]
+            output = until(lambda: next(sab_downloads.rglob("recovered.bin"), None), "SAB recovery output", timeout=50)
+            assert output.read_bytes() == PAYLOAD * 2
+            assert "<recovery-missing@fixture>" in primary.body_requests
+            assert secondary.body_requests == ["<recovery-missing@fixture>"], secondary.body_requests
+            return selection, result
+        job_id = result["added"][0]["id"]
+        try:
+            job = verify_completed(port, job_id)
+        except AssertionError as error:
+            current = queue_job(port, job_id)
+            raise AssertionError((current.get("status"), current.get("error"), current.get("status_detail"),
+                                  primary.body_requests, secondary.body_requests)) from error
+        assert Path(job["path"]).read_bytes() == PAYLOAD * 2
+        assert "<recovery-missing@fixture>" in primary.body_requests
+        assert secondary.body_requests == ["<recovery-missing@fixture>"], secondary.body_requests
+        return selection, result
+    finally:
+        request(port, "/api/providers/delete", {"id": "fixture-recovery"})
+        secondary.shutdown()
+        secondary.server_close()
+
+
+def exercise_sab_archive_recovery(root, asset):
+    folder = package(root / "Installed SAB", portable=False)
+    user_root = root / "sab-test-state"
+    downloads = user_root / "downloads"
+    engine_root = user_root / "sab-engine"
+    engine_root.mkdir(parents=True)
+    shutil.copyfile(asset, engine_root / "SABnzbd-5.1.3-win64-bin.zip")
+    environment = {"NEWZDECK_USER_ROOT": str(user_root), "NEWZDECK_DEFAULT_DOWNLOAD_DIR": str(downloads),
+                   "LOCALAPPDATA": str(user_root), "NEWZDECK_DOWNLOAD_ENGINE": "sabnzbd",
+                   "NEWZDECK_SERVICE": "0", "NEWZDECK_DESKTOP": "0", "NEWZDECK_NO_OPEN": "1"}
+    with patch.dict(os.environ, environment):
+        app = runpy.run_path(str(folder / "server.py"), run_name="installed_sab_recovery_fixture")
+        engine = app["DOWNLOAD_MANAGER"]
+        assert type(engine).__name__ == "SabDownloadManager"
+        provider = start_provider()
+        server = app["ThreadingHTTPServer"](("127.0.0.1", 0), app["AppHandler"])
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_port
+        try:
+            request(port, "/api/settings/save", {"download_folder": str(downloads), "disk_reserve_gb": 0.25})
+            save_provider(port, provider.server_address[1])
+            verify_archive_recovery(port, provider, sab_downloads=downloads)
+            print("PASS: pinned Installed SAB recovery-only provider, confirmed handoff and output bytes")
+        finally:
+            engine.stop()
+            server.shutdown()
+            server.server_close()
+            provider.shutdown()
+            provider.server_close()
 
 
 def verify_locked_settings(port, path):
@@ -246,6 +355,10 @@ def exercise(root):
         assert not (external / "installed-downloads").exists()
         assert not (external / "installed.port").exists()
         assert request(port_a, "/api/health?startup=1").get("runtime_generation") is None
+        assert request(port_a, "/api/diagnostics/ping")["ok"]
+        assert request(port_a, "/api/diagnostics")["downloads"]["counts"]["queued"] == 0
+        report = request(port_a, "/api/diagnostics/report")["report"]
+        assert report.startswith("NewzDeck Diagnostics v") and "Recent events:" in report
         assert b"<title>NewzDeck Portable</title>" in request(port_a, "/", raw=True)
 
         for route in ("/api/update/online-install", "/api/update/install", "/api/service/install",
@@ -260,6 +373,15 @@ def exercise(root):
                                                "watch_folder": "watch-nzb/inbox", "disk_reserve_gb": 0.25})
         (a / "storage/library/Movies").mkdir()
         request(port_a, "/api/automation/config/save", {"movie_roots": ["library/Movies"]})
+        library_file = a / 'storage/data/media-library.json'
+        library_file.parent.mkdir(parents=True, exist_ok=True)
+        library_file.write_text(json.dumps([{'id': 'portable-film', 'kind': 'movie', 'title': 'C:\\Title, not a path',
+                                             'root_folder': '@storage/library/Movies',
+                                             'movie_file': {'path': '@storage/library/Movies/Portable.mp4'}}]), encoding='utf-8')
+        backup = request(port_a, '/api/config/backup')
+        assert backup['media_automation']['config']['movie_roots'] == ['@storage/library/Movies']
+        assert backup['media_automation']['library'][0]['title'] == 'C:\\Title, not a path'
+        assert backup['media_automation']['library'][0]['movie_file']['path'] == '@storage/library/Movies/Portable.mp4'
         state_file = a / "storage/data/settings.json"
         assert json.loads(state_file.read_text(encoding="utf-8"))["download_folder"] == "@storage/downloads/Media Ω"
         verify_locked_settings(port_a, state_file)
@@ -290,7 +412,10 @@ def exercise(root):
         procs.append(duplicate)
         assert duplicate.wait(timeout=8) != 0 and record(a) == own_a
 
-        completed_id = add_download(port_a, "completed.bin", "<completed@fixture>")
+        recovery_selection, recovery_receipt = verify_archive_recovery(port_a, provider)
+
+        completed_id = add_download(port_a, "completed.bin", "<completed@fixture>",
+                                    subject='C:\\Ordinary subject', poster='@storage/literal-poster')
         completed = verify_completed(port_a, completed_id)
         assert Path(completed["path"]).read_bytes() == PAYLOAD
         assert Path(completed["path"]).is_relative_to(a / "storage/downloads")
@@ -300,6 +425,21 @@ def exercise(root):
         proc_a.wait(timeout=8)
         provider.release.set()
 
+        # Recreate a crash between the old link and unlink steps of flat output.
+        root_downloads = a / 'storage/downloads/Media Ω'
+        staging = root_downloads / 'interrupted-flat-stage'
+        staging.mkdir()
+        staged = staging / 'completed.bin'
+        os.link(Path(completed['path']), staged)
+        queue_path = a / 'storage/data/downloads.json'
+        queue = json.loads(queue_path.read_text(encoding='utf-8'))
+        item = next(job for job in queue['jobs'] if job['id'] == completed_id)
+        assert item['subject'] == 'C:\\Ordinary subject' and item['poster'] == '@storage/literal-poster'
+        relative_stage = '@storage/' + staging.relative_to(a / 'storage').as_posix()
+        item.update(path=relative_stage + '/completed.bin', post_status='queued', flat_output_requested=True,
+                    flat_output_done=False, flat_output_plan={'completed.bin': 'completed.bin'}, flat_output_staging=relative_stage)
+        queue_path.write_text(json.dumps(queue), encoding='utf-8')
+
         moved = root / "Relocated Ω space"
         a.rename(moved)
         log_moved = root / "backend-moved.log"
@@ -307,12 +447,22 @@ def exercise(root):
         procs.append(proc_moved)
         own_moved = wait_backend(moved, generation, log_moved)
         moved_port = own_moved["port"]
+        same_recovery = request(moved_port, "/api/articles/archive-recovery/queue", recovery_selection)
+        assert same_recovery == recovery_receipt
+        assert queue_job(moved_port, recovery_receipt["added"][0]["id"])["status"] == "completed"
         assert own_moved["package_id"] != own_a["package_id"] and owned_health(own_b)
         settings = request(moved_port, "/api/settings")
         assert settings["ui_theme"] == "aurora"
         assert settings["download_folder"] == str(moved / "storage/downloads/Media Ω")
         assert not request(moved_port, "/api/providers")["providers"][0]["has_password"]
-        assert Path(queue_job(moved_port, completed_id)["path"]).read_bytes() == PAYLOAD
+        final_path = moved / 'storage/downloads/Media Ω/completed.bin'
+        recovered = until(lambda: (job if Path((job := queue_job(moved_port, completed_id)).get('path') or '.') == final_path else None),
+                          'interrupted flat-output journal')
+        assert Path(recovered['path']).read_bytes() == PAYLOAD
+        assert Path(recovered['path']).stat().st_nlink == 1
+        assert request(moved_port, '/api/config/restore', backup)['ok']
+        moved_backup = request(moved_port, '/api/config/backup')
+        assert moved_backup['media_automation']['library'][0]['movie_file']['path'] == '@storage/library/Movies/Portable.mp4'
         assert queue_job(moved_port, pending_id)["status"] == "queued"
         save_provider(moved_port, provider.server_address[1])
         assert Path(verify_completed(moved_port, pending_id)["path"]).read_bytes() == PAYLOAD
@@ -366,19 +516,28 @@ def exercise(root):
                 proc.wait(timeout=8)
 
 
-def browser_processes(profile, *, close=False):
+def browser_processes(profile, *, close=False, private=None):
     # Limit inspection and cleanup to the three explicitly generated profile paths.
     script = r"""
       $phaseProfile = $env:NEWZDECK_TEST_BROWSER_PROFILE
-      $phaseProcesses = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" |
-          Where-Object { $_.CommandLine -and $_.CommandLine.Contains('--user-data-dir=' + $phaseProfile) })
+      $phaseProcesses = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe' OR Name='firefox.exe'" |
+          Where-Object { $_.CommandLine -and
+              ($_.CommandLine.Contains('--user-data-dir=' + $phaseProfile) -or
+               ($_.Name -eq 'firefox.exe' -and $_.CommandLine.Contains('--profile') -and
+                $_.CommandLine.Contains($phaseProfile))) })
       if ($env:NEWZDECK_TEST_CLOSE_BROWSER -eq '1') {
           foreach ($phaseProcess in $phaseProcesses) {
               Stop-Process -Id $phaseProcess.ProcessId -ErrorAction SilentlyContinue
           }
       } else {
           foreach ($phaseProcess in $phaseProcesses) {
-              if ($phaseProcess.CommandLine.Contains('--disable-sync') -and -not $phaseProcess.CommandLine.Contains('--no-sandbox')) {
+              $phaseFirefox = $phaseProcess.Name -eq 'firefox.exe'
+              $phaseIsolated = if ($phaseFirefox) { $phaseProcess.CommandLine.Contains('--no-remote') } else {
+                  $phaseProcess.CommandLine.Contains('--disable-sync') -and -not $phaseProcess.CommandLine.Contains('--no-sandbox')
+              }
+              $phasePrivate = $phaseProcess.CommandLine -match '(--inprivate|--incognito|--private-window)(\s|$)'
+              if ($phaseIsolated -and ($env:NEWZDECK_TEST_PRIVATE_BROWSER -eq '' -or
+                  $phasePrivate -eq ($env:NEWZDECK_TEST_PRIVATE_BROWSER -eq '1'))) {
                   Write-Output $phaseProcess.ProcessId
               }
           }
@@ -387,7 +546,8 @@ def browser_processes(profile, *, close=False):
     result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], check=True,
                             capture_output=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW,
                             env={**os.environ, "NEWZDECK_TEST_BROWSER_PROFILE": str(profile),
-                                 "NEWZDECK_TEST_CLOSE_BROWSER": "1" if close else "0"})
+                                 "NEWZDECK_TEST_CLOSE_BROWSER": "1" if close else "0",
+                                 "NEWZDECK_TEST_PRIVATE_BROWSER": "" if private is None else "1" if private else "0"})
     return result.stdout.splitlines()
 
 
@@ -409,13 +569,119 @@ def wait_for_windows_process(pid):
         kernel.CloseHandle(handle)
 
 
-def exercise_launcher(root, launcher_dir, runtime_dir, archive):
+def browser_probe_window(marker, *, excluding=None):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    enum_callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = (enum_callback, wintypes.LPARAM)
+    results = []
+
+    @enum_callback
+    def inspect(hwnd, _):
+        title = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(hwnd, title, len(title))
+        if hwnd != excluding and title.value.startswith(marker + " "):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            results.append((hwnd, pid.value, title.value))
+        return True
+
+    user32.EnumWindows(inspect, 0)
+    if results:
+        assert len(results) == 1, "The test must identify exactly one NewzDeck window"
+        return results[0]
+    return None
+
+
+def install_browser_mode_probe(folder):
+    # The probe is added to the extracted test copy. It never runs in the release UI.
+    marker = "NewzDeck verify " + secrets.token_hex(8)
+    script = """<script>
+    setTimeout(() => {
+      let observed = 'blocked';
+      try {
+        observed = localStorage.getItem('newzdeck-mode-probe') ? 'warm' : 'cold';
+        localStorage.setItem('newzdeck-mode-probe', 'seen');
+      } finally {
+        const frame = Math.round(window.outerHeight - window.innerHeight);
+        document.title = %s + ' ' + observed + ' frame-' + frame;
+      }
+    }, 200);
+    </script>""" % json.dumps(marker)
+    index = folder / "static/index.html"
+    document = index.read_text(encoding="utf-8")
+    assert "</body>" in document
+    index.write_text(document.replace("</body>", script + "</body>", 1), encoding="utf-8")
+    return marker
+
+
+def verify_native_privacy(folder, info, profile, browser, marker, processes, root, provider):
+    def profile_for(private):
+        return profile.with_name("firefox-private" if private else "firefox") if browser == "firefox" else profile
+
+    def observe(expected, current_profile, *, excluding=None):
+        window = until(lambda: browser_probe_window(marker, excluding=excluding), f"{browser} test window")
+        assert window[2].startswith(f"{marker} {expected}"), window[2]
+        assert str(window[1]).encode() in browser_processes(current_profile), "Fixture window must belong to the test profile"
+        caption_gap = int(window[2].split("frame-", 1)[1].split()[0])
+        assert 1 <= caption_gap <= 62, f"{browser} reserved {caption_gap}px above its app content"
+        style = user32.GetWindowLongW(window[0], -16)
+        assert style & 0x00080000, f"{browser} lost its Windows system menu"
+        return window[0]
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    user32.IsWindow.argtypes = (wintypes.HWND,)
+    user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+    user32.GetWindowLongW.restype = wintypes.LONG
+    port = info["port"]
+    old = observe("cold", profile_for(True))
+    provider.interrupted.clear()
+    provider.release.clear()
+    before = provider.body_requests.count("<handoff@fixture>")
+    job = add_download(port, f"{browser}-handoff.bin", "<handoff@fixture>")
+    assert provider.interrupted.wait(10), queue_job(port, job)
+    request(port, "/api/settings/save", {"desktop_private_browsing": False})
+    pending = request(port, "/api/app/browser-window/start", {})
+    token = pending["token"]
+    until(lambda: request(port, "/api/app/browser-window/status", {"token": token})["status"] == "ready",
+          f"{browser} window-specific handoff acknowledgement", timeout=35)
+    hwnd = observe("cold", profile_for(False), excluding=old)
+    assert hwnd != old and user32.IsWindow(old), "A replacement must acknowledge while the previous window is still usable"
+    assert request(port, "/api/app/browser-window/ready", {"token": token})["accepted"] is False
+    assert user32.PostMessageW(old, 0x0010, 0, 0), "The old test window could not be closed"
+    until(lambda: not user32.IsWindow(old), f"{browser} superseded test window shutdown")
+    assert queue_job(port, job)["status"] == "downloading"
+    provider.release.set()
+    assert Path(verify_completed(port, job)["path"]).read_bytes() == PAYLOAD
+    sent = provider.body_requests.count("<handoff@fixture>") - before
+    assert sent == 1, f"{browser} handoff caused {sent} transfer attempts"
+
+    current_private = False
+    for private, expected in ((False, "warm"), (True, "cold")):
+        request(port, "/api/settings/save", {"desktop_private_browsing": private})
+        assert user32.PostMessageW(hwnd, 0x0010, 0, 0), "The test window could not be closed"
+        current_profile = profile_for(current_private)
+        until(lambda: browser_probe_window(marker) is None and not browser_processes(current_profile), f"{browser} window and profile shutdown")
+        until(lambda: (owned_health(info) or {}).get("desktop_heartbeat_age_seconds", 0) > 6.5,
+              f"{browser} old-window heartbeat expiry")
+        launcher = subprocess.Popen([str(folder / "NewzDeck.exe")], cwd=root)
+        processes.append(launcher)
+        until(lambda: browser_processes(profile_for(private), private=private), f"{browser} persisted launch arguments")
+        hwnd = observe(expected, profile_for(private))
+        current_private = private
+        assert launcher.wait(timeout=28) == 0
+        assert owned_health(info), "A window replacement must keep the backend generation"
+
+
+def exercise_launcher(root, launcher_dir, runtime_dir, archive, *, verify_privacy=False):
     processes = []
     runtimes = []
     profiles = []
     provider = start_provider()
     try:
-        for browser, executable in (("edge", "msedge"), ("chrome", "chrome")):
+        for browser, executable in (("edge", "msedge"), ("chrome", "chrome"), ("firefox", "firefox-private")):
             folder = root / f"Native {browser} Ω"
             if archive:
                 with zipfile.ZipFile(archive) as zipped:
@@ -427,12 +693,17 @@ def exercise_launcher(root, launcher_dir, runtime_dir, archive):
                     dest = "NewzDeck.exe" if helper == "Launcher" else f"NewzDeck{helper}.exe"
                     shutil.copy2(launcher_dir / f"NewzDeck{helper}.exe", folder / dest)
             shutil.copytree(runtime_dir, folder / "runtime")
+            marker = install_browser_mode_probe(folder) if verify_privacy else None
+            data = folder / "storage/data"
+            data.mkdir(parents=True, exist_ok=True)
+            (data / "settings.json").write_text(json.dumps({"desktop_browser": browser}), encoding="utf-8")
             if runtimes:
-                (folder / "storage").mkdir()
                 (folder / "storage/desktop-port.json").write_text(json.dumps(runtimes[0]), encoding="utf-8")
             profile = folder / "storage/browser-profile" / executable
             profiles.append(profile)
-            launcher = subprocess.Popen([str(folder / "NewzDeck.exe"), f"--browser={browser}"], cwd=root)
+            if browser == "firefox":
+                profiles.append(profile.with_name("firefox"))
+            launcher = subprocess.Popen([str(folder / "NewzDeck.exe")], cwd=root)
             processes.append(launcher)
 
             def fresh_record():
@@ -444,13 +715,15 @@ def exercise_launcher(root, launcher_dir, runtime_dir, archive):
             info = until(fresh_record, f"native {browser} launcher backend", timeout=36)
             info["backend_pid"] = request(info["port"], "/api/health")["backend_pid"]
             runtimes.append(info)
-            until(lambda: browser_processes(profile), f"{browser} dedicated profile and sync-disabled flags")
+            until(lambda: browser_processes(profile, private=True), f"{browser} dedicated profile and default private launch flags")
             until(lambda: (owned_health(info) or {}).get("desktop_heartbeat_seen"), f"{browser} desktop heartbeat", timeout=30)
-            assert (profile / "Default/Preferences").is_file()
-            assert launcher.wait(timeout=12) == 0
+            assert (profile / ("user.js" if browser == "firefox" else "Default/Preferences")).is_file()
+            assert launcher.wait(timeout=28) == 0
+            save_provider(info["port"], provider.server_address[1])
+            if marker:
+                verify_native_privacy(folder, info, profile, browser, marker, processes, root, provider)
             for helper in ("Service", "Tray"):
                 assert subprocess.run([str(folder / f"NewzDeck{helper}.exe"), "--portable-validation"], timeout=6).returncode == 1
-            save_provider(info["port"], provider.server_address[1])
             media = {"provider_id": "fixture", "group": "alt.portable.fixture",
                      "media": {"kind": "image", "filename": "image.png"},
                      "segments": [{"part": 1, "message_id": "<image@fixture>", "bytes": len(IMAGE)}]}
@@ -460,11 +733,14 @@ def exercise_launcher(root, launcher_dir, runtime_dir, archive):
             assert thumbnail["method"] == "native-wic", thumbnail
             assert list((folder / "storage/thumbnail-cache").rglob("*.jpg"))
 
-        assert runtimes[0]["package_id"] != runtimes[1]["package_id"]
-        assert runtimes[0]["port"] != runtimes[1]["port"]
-        assert owned_health(runtimes[0]) and owned_health(runtimes[1])
-        print("PASS: native launcher, Edge and Chrome app mode, independent profiles and ports, preview and WIC thumbnail, service/tray guards")
+        assert len({entry["package_id"] for entry in runtimes}) == len(runtimes)
+        assert len({entry["port"] for entry in runtimes}) == len(runtimes)
+        assert all(owned_health(entry) for entry in runtimes)
+        print("PASS: native Portable launcher, default-private launch arguments in Edge, Chrome, and Firefox, independent profiles and ports, preview and WIC thumbnail, service/tray guards")
+        if verify_privacy:
+            print("PASS: native window handoff and private browser storage isolation in Edge, Chrome, and Firefox")
     finally:
+        provider.release.set()
         provider.shutdown()
         provider.server_close()
         for proc in processes:
@@ -490,14 +766,32 @@ def main():
     payload.add_argument("--launcher-dir", type=Path, help="directory with the five source-built Go helpers")
     payload.add_argument("--portable-zip", type=Path, help="locally built Portable ZIP")
     parser.add_argument("--runtime-dir", type=Path, help="extracted CPython 3.12.10 Windows embeddable runtime")
+    parser.add_argument("--verify-browser-mode", action="store_true", help="observe private and regular browser storage through disposable test windows")
+    parser.add_argument("--sab-recovery-zip", type=Path, help="pinned SABnzbd 5.1.3 asset for the Installed recovery integration")
     args = parser.parse_args()
     if bool(args.launcher_dir or args.portable_zip) != bool(args.runtime_dir):
         parser.error("Provide --runtime-dir and either --launcher-dir or --portable-zip for native browser testing.")
-    with tempfile.TemporaryDirectory(prefix="newzdeck-portable-isolation-") as directory:
-        folder = Path(directory)
+    if args.verify_browser_mode and not args.runtime_dir:
+        parser.error("--verify-browser-mode requires native browser testing.")
+    temporary = tempfile.TemporaryDirectory(prefix="newzdeck-portable-isolation-")
+    try:
+        folder = Path(temporary.name)
         exercise(folder)
+        if args.sab_recovery_zip:
+            exercise_sab_archive_recovery(folder, args.sab_recovery_zip)
         if args.runtime_dir:
-            exercise_launcher(folder, args.launcher_dir, args.runtime_dir, args.portable_zip)
+            exercise_launcher(folder, args.launcher_dir, args.runtime_dir, args.portable_zip, verify_privacy=args.verify_browser_mode)
+    finally:
+        # A system-managed browser transfer can briefly retain one of the
+        # fixture's temporary files after all its windows and processes close.
+        for attempt in range(20):
+            try:
+                temporary.cleanup()
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in {5, 32} or attempt == 19:
+                    raise
+                time.sleep(0.25)
 
 
 if __name__ == "__main__":

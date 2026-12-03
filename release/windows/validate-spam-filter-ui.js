@@ -30,7 +30,7 @@ async function spamFilterFixture() {
     if (route === '/api/settings/save') preference = payload.spam_filter_level;
     if (route === '/api/articles') data = {
       articles: payload.page === 1 ? first : next,
-      paging: { page: payload.page, page_count: 2, has_older: false, low: 1, high: 40 },
+      paging: { page: payload.page, page_count: 2, has_older: false, low: 1, high: 40, start: payload.page === 1 ? 21 : 1, end: payload.page === 1 ? 40 : 20 },
     };
     if (route === '/api/group-search/results') data = {
       search, articles: [first[1], next[1]], paging: { mode: 'search', page: 1, result_count: 2, page_count: 1 },
@@ -110,15 +110,16 @@ async function spamFilterFixture() {
   els.contentFilter.value = 'images';
   state.groupRelatedMedia = true;
   state.articles = [image(33, 3)];
-  state.articlePaging = { page: 1, page_count: 2, has_older: true };
+  state.articlePaging = { page: 1, page_count: 2, has_older: true, start: 21, end: 40 };
+  state.loadedPages = new Set([1]);
   level(3);
   renderArticles();
   const beforeEmpty = dataRequestCount();
-  schedulePredictiveHeaderPrefetch();
-  await new Promise(resolve => setTimeout(resolve, 150));
-  check(!continuousObserver, 'A view emptied by the spam filter pauses the observer');
+  resetAutomaticBrowse();
+  scheduleCatalogue();
   check(document.getElementById('loadOlderInlineBtn'), 'Manual paging stays available');
-  equal(dataRequestCount(), beforeEmpty, 'An empty filtered gallery does not automatically request another page');
+  for (let i = 0; i < 50 && dataRequestCount() === beforeEmpty; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  equal(dataRequestCount(), beforeEmpty + 1, 'An empty filtered gallery still catalogues the next page');
   state.continuousMode = false;
   state.articlePaging.has_older = false;
   state.articles = [image(34), image(33, 3), image(32), image(31)];

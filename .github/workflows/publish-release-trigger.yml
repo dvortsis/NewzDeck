@@ -89,15 +89,15 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: false
 
-      - name: Validate NewzDeck source and v3.7.34 regression guard
+      - name: Validate NewzDeck source and v3.7.35 regression guard
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not (Test-Path variable:PSNativeCommandUseErrorActionPreference)) { throw 'PowerShell native-command failure propagation is unavailable.' }
           $PSNativeCommandUseErrorActionPreference = $true
 
-          if ($env:VERSION -cne '3.7.34') { throw "This source workflow is the v3.7.34 production gate, got $env:VERSION." }
-          python release/windows/validate-v3734-release-gate.py
+          if ($env:VERSION -cne '3.7.35') { throw "This source workflow is the v3.7.35 production gate, got $env:VERSION." }
+          python release/windows/validate-v3735-release-gate.py
           python release/windows/validate-v3734-sab-preservation.py
           python release/windows/validate-v3733-flat-output.py
           python release/windows/validate-v3733-grab-identity.py
@@ -105,7 +105,7 @@ jobs:
           python release/windows/validate-v3732-history.py
           python release/windows/validate-v3731-video-discovery.py
           python release/windows/validate-v3729-metadata-refresh.py
-          python -m py_compile src/app/flat_output.py src/app/server.py src/app/sab_engine.py src/app/automation_engine.py src/app/yenc_decoder.py release/windows/build-portable.py release/windows/validate-sabctools-runtime.py release/windows/validate-v3734-release-gate.py release/windows/validate-v3734-sab-preservation.py release/windows/validate-v3733-flat-output.py release/windows/validate-v3733-grab-identity.py release/windows/validate-v3732-async-grab.py release/windows/validate-v3732-history.py release/windows/validate-v3731-video-discovery.py release/windows/validate-v3729-metadata-refresh.py release/windows/validate-v3727-download-pulse.py release/windows/validate-v3726-regressions.py release/windows/validate-v3726-live-search.py release/windows/validate-v3726-early-filter.py release/windows/validate-v3722-loose-video.py release/windows/validate-v3723-unknown-binary.py release/windows/validate-v3724-yenc-prefix.py
+          python -m py_compile src/app/flat_output.py src/app/server.py src/app/sab_engine.py src/app/automation_engine.py src/app/yenc_decoder.py release/windows/build-portable.py release/windows/validate-sabctools-runtime.py release/windows/validate-v3735-release-gate.py release/windows/validate-v3734-sab-preservation.py release/windows/validate-v3733-flat-output.py release/windows/validate-v3733-grab-identity.py release/windows/validate-v3732-async-grab.py release/windows/validate-v3732-history.py release/windows/validate-v3731-video-discovery.py release/windows/validate-v3729-metadata-refresh.py release/windows/validate-v3727-download-pulse.py release/windows/validate-v3726-regressions.py release/windows/validate-v3726-live-search.py release/windows/validate-v3726-early-filter.py release/windows/validate-v3722-loose-video.py release/windows/validate-v3723-unknown-binary.py release/windows/validate-v3724-yenc-prefix.py
           node --check src/app/static/app.js
           node release/windows/validate-v3731-video-ui.js
           node release/windows/validate-v3732-grab-ui.js
@@ -153,15 +153,20 @@ jobs:
           $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
           $env:TMP = $env:TEMP
           New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
-          python -m py_compile src/app/portable_runtime.py src/app/spam_filter.py release/windows/validate-portable-isolation.py release/windows/validate-spam-filter.py
+          python -m py_compile src/app/portable_runtime.py src/app/spam_filter.py src/app/header_index.py release/windows/validate-portable-isolation.py release/windows/validate-browse-stability.py release/windows/validate-spam-filter.py release/windows/validate-header-index.py release/windows/validate-browser-choice.py
           python release/windows/validate-portable-isolation.py
+          python release/windows/validate-browse-stability.py
+          python release/windows/validate-import-reliability.py
           python release/windows/validate-spam-filter.py
+          python release/windows/validate-header-index.py
+          python release/windows/validate-browser-choice.py
           node release/windows/validate-browse-stability.js
 
           $env:NEWZDECK_BENCH_BROWSER = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
           if (-not (Test-Path -LiteralPath $env:NEWZDECK_BENCH_BROWSER -PathType Leaf)) { throw 'Chrome is required for the Windows browser regression checks.' }
           node release/windows/validate-browse-stability.js --browser
           node release/windows/validate-spam-filter-ui.js
+          node release/windows/validate-interface-design.js
 
       - name: Check out exact SABCTools 9.6.3 source
         uses: actions/checkout@v6
@@ -245,7 +250,7 @@ jobs:
           $required = @(
             'version.txt','NewzDeck.exe','NewzDeckService.exe','NewzDeckTray.exe','NewzDeckPicker.exe','NewzDeckThumb.exe',
             'NewzDeck.ico','NewzDeck.portable','server.py','flat_output.py','sab_engine.py','automation_engine.py',
-            'portable_runtime.py','spam_filter.py','yenc_decoder.py',
+            'portable_runtime.py','spam_filter.py','header_index.py','yenc_decoder.py',
             'sabctools\__init__.py','sabctools\sabctools.cp312-win_amd64.pyd',
             'static\index.html','static\app.js','static\styles.css','static\themes.css','static\tmdb-logo.svg','SOURCE_MANIFEST.json'
           )
@@ -267,7 +272,7 @@ jobs:
           if ([string]$buildManifest.version -cne $env:VERSION -or [string]$buildManifest.adapter_version -cne $env:VERSION) { throw 'Portable build-manifest identities are wrong.' }
           $manifest = Get-Content -LiteralPath (Join-Path $payload 'SOURCE_MANIFEST.json') -Raw | ConvertFrom-Json
           if (@($manifest.newzdeck_owned_binaries).Count -ne 5) { throw 'Expected exactly five NewzDeck-owned Windows binaries.' }
-          foreach ($module in @('portable_runtime.py','spam_filter.py')) {
+          foreach ($module in @('portable_runtime.py','spam_filter.py','header_index.py')) {
             $sourcePath = "src/app/$module"
             $sourceHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
             $payloadHash = (Get-FileHash -LiteralPath (Join-Path $payload $module) -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -354,7 +359,7 @@ jobs:
             $p = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Setup smoke test failed with exit code $($p.ExitCode)." }
             if (Test-Path -LiteralPath (Join-Path $installDir 'NewzDeck.portable')) { throw 'Setup contains the Portable edition marker.' }
-            foreach ($module in @('portable_runtime.py','spam_filter.py')) {
+            foreach ($module in @('portable_runtime.py','spam_filter.py','header_index.py')) {
               if (-not (Test-Path -LiteralPath (Join-Path $installDir $module) -PathType Leaf)) { throw "Setup is missing '$module'." }
             }
           }
@@ -379,18 +384,24 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $tag = "v$env:VERSION"
           git fetch --tags --force
-          & git rev-parse -q --verify "refs/tags/$tag^{}" *> $null
-          if ($LASTEXITCODE -eq 0) {
-            $existing = (& git rev-parse "refs/tags/$tag^{}").Trim()
+          try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $existing = & git rev-parse -q --verify "refs/tags/$tag^{}"
+            $tagLookupCode = $LASTEXITCODE
+          }
+          finally { $PSNativeCommandUseErrorActionPreference = $true }
+          if ($tagLookupCode -eq 0) {
+            $existing = $existing.Trim()
             if ($existing -cne $env:SOURCE_COMMIT) { throw "Existing $tag points to $existing, expected $env:SOURCE_COMMIT." }
             Write-Host "$tag already points to the validated source commit."
           }
-          else {
+          elseif ($tagLookupCode -eq 1) {
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git tag -a $tag $env:SOURCE_COMMIT -m "NewzDeck v$env:VERSION - High-Performance Video Discovery & Browsing"
             git push origin "refs/tags/$tag"
           }
+          else { throw "Could not check source tag $tag (git exit code $tagLookupCode)." }
 
       - name: Publish GitHub Release
         shell: pwsh

@@ -25,13 +25,11 @@ for(const marker of [
   "const a=stableGalleryCardArticle(card);if(['image','video'].includes(a?.media?.kind)&&a.complete)",
   "const index=stableGalleryCardIndex(card);if(index>=0)handleMediaSelectionClick(index,e)",
   'scheduleEmptyGalleryImageSweep();',
-  "code:'viewer_image_decode_failed'",
-  "img.addEventListener('error',()=>{",
 ])if(!js.includes(marker))fail('Gallery lifecycle wiring marker missing: '+marker);
-const viewer=js.slice(js.indexOf('async function renderMediaViewer('),js.indexOf('function navigateViewer('));
-const setSrc=viewer.indexOf('img.src=data.url'),attachError=viewer.indexOf("img.addEventListener('error',()=>{");
-if(attachError<0||setSrc<attachError)fail('Viewer error handler must be registered before img.src.');
-if(js.includes("img.draggable=false;img.src=data.url;els.viewerStage.replaceChildren(img)"))fail('Viewer retains original unguarded src assignment.');
+const viewer=js.slice(js.indexOf('function viewerImageRequest('),js.indexOf('function navigateViewer('));
+if(!viewer.includes('return image.decode().then(()=>image)'))fail('Viewer must decode the new image before showing it.');
+if(!viewer.includes('if(!isCurrent())return;\n      const stage='))fail('Viewer must reject a late image after navigating away.');
+if(!viewer.includes("retry.textContent='Retry'")||viewer.includes('queueUnavailableMediaHide'))fail('A viewer load failure must allow retry and keep the gallery item.');
 // Execute the actual empty-stage sweep with a simulated visible card.
 const sweepStart=js.indexOf('function sweepEmptyGalleryImageStages(){');
 const sweepEnd=js.indexOf('function scheduleEmptyGalleryImageSweep(){',sweepStart);

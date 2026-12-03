@@ -28,7 +28,7 @@ const uiChecks=[
  "const built=appendMediaSetIndex(added)",
  "const built=state.groupRelatedMedia?buildMediaSets(items):null",
  "grouped=(!isAllPostsMode()&&state.groupRelatedMedia)?buildMediaSets(items):null",
- "els.groupRelatedBtn.textContent=active?'▦ Image Sets: ON':'▦ Image Sets: OFF'",
+ "els.groupRelatedBtn.textContent=active?'Image Sets: ON':'Image Sets: OFF'",
  "resetMediaSetIndex();recalculatePreviewConcurrency();updateGroupRelatedButton();saveUiSettings();renderArticles({preserveScroll:false})",
  'group_related_media:state.groupRelatedMedia',
  ];

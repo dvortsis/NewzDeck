@@ -12,7 +12,8 @@ URL='https://github.com/sabnzbd/sabnzbd/releases/download/5.1.3/SABnzbd-5.1.3-wi
 def check(value,why):
     if not value: raise AssertionError('v3.7.34 SAB preservation regression: '+why)
 src=(A/'sab_engine.py').read_text(encoding='utf-8')
-for marker in ('SAB_VERSION = "5.1.3"','ADAPTER_VERSION = "3.7.34"',f'SAB_WINDOWS_X64_URL = "{URL}"',f'SAB_WINDOWS_X64_SHA256 = "{SHA}"',
+adapter_version=(A/'version.txt').read_text(encoding='utf-8').strip()
+for marker in ('SAB_VERSION = "5.1.3"',f'ADAPTER_VERSION = "{adapter_version}"',f'SAB_WINDOWS_X64_URL = "{URL}"',f'SAB_WINDOWS_X64_SHA256 = "{SHA}"',
                'self.engine_dir = self.root / SAB_VERSION','self.admin_dir = self.root / "admin"',
                'self.incomplete_dir = self.root / "incomplete"','self.state_file = self.root / "newzdeck-jobs.json"',
                'if digest != SAB_WINDOWS_X64_SHA256:', 'if rel.is_absolute() or ".." in rel.parts:',

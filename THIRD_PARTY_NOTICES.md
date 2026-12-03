@@ -118,6 +118,13 @@ Required attribution statement used by NewzDeck:
 
 The TMDB name/logo and supplied metadata/artwork are third-party materials and are not relicensed under NewzDeck's GPL license.
 
+## Phosphor Icons
+
+The interface icons are Phosphor Icons 2.1.10 (Bold and Fill), embedded as path data in `src/app/static/styles.css`.
+
+- License: MIT (full text: `licenses/PHOSPHOR-ICONS-LICENSE.txt`)
+- Project: https://phosphoricons.com/
+
 ## Windows and Microsoft components
 
 NewzDeck uses Windows APIs and may launch the Chromium-based browser/application mode available on the user's Windows installation. Microsoft/Windows/browser components are operating-system components or separately installed software and are not distributed as NewzDeck source.

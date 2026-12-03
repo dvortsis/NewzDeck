@@ -13,7 +13,7 @@ for forbidden in ('self._api(', 'self._save_state(', 'self._queue_and_history_fe
 assert '_queue_sample_lock' in pulse and 'age <= 3.0' in pulse
 for route in ['/api/downloads/pulse','/api/diagnostics/ping','/api/diagnostics']:
     assert route in s
-assert 'return self._json(200, diagnostics_snapshot())' in s
+assert 'if parsed.path in {"/api/diagnostics", "/api/diagnostics/report"}:' in s
 assert 'return self._json(200, DOWNLOAD_MANAGER.add(provider_id, group, items))' in s
 assert 'source-delta' not in s
 assert 'def _parse_yenc_part(' in s and '_parse_yenc_part(control, meta)' in s

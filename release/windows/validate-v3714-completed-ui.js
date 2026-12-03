@@ -10,7 +10,7 @@ assert(section.includes("action:'clear_completed'")&&!section.includes("action:'
 function setup({confirm=true,count=153,scope='completed',filter='completed',fail=false}={}){
  const btn={textContent:'',disabled:false,hidden:true,classList:{toggle(c,b){if(c==='hidden')btn.hidden=b}}};
  const state={downloadFilter:filter,downloadSnapshot:{view:{scope,total:count},counts:{completed:count},jobs:[]},removingAllCompleted:false,downloadHistoryOffset:100,downloadHistoryLimit:50,downloadHistoryLoaded:[{id:'1'}]};
- const events=[],dialogs=[],ctx={state,console,window:{confirm(s){dialogs.push(s);return confirm}},$:(id)=>id==='removeAllCompletedBtn'?btn:null,api:async(p,body,opts)=>{events.push({p,body,opts});if(fail)throw Error('test error');return {}},loadDownloads:async()=>{events.push({p:'refresh'});return {jobs:[],view:{scope:'completed',total:0}}},toast:(msg,kind)=>events.push({msg,kind})};
+ const events=[],dialogs=[],ctx={state,console,confirmAction:async o=>{dialogs.push(`${o.title} ${o.message}`);return confirm},window:{},$:(id)=>id==='removeAllCompletedBtn'?btn:null,api:async(p,body,opts)=>{events.push({p,body,opts});if(fail)throw Error('test error');return {}},loadDownloads:async()=>{events.push({p:'refresh'});return {jobs:[],view:{scope:'completed',total:0}}},toast:(msg,kind)=>events.push({msg,kind})};
  vm.runInNewContext(section,ctx);
  return {ctx,state,btn,events,dialogs};
 }

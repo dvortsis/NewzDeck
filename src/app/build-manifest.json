@@ -1,27 +1,25 @@
 {
   "product": "NewzDeck",
-  "version": "3.7.34",
-  "base_version": "3.7.33",
-  "release": "Windows CI Recovery & Path-Identity Regression Correction",
-  "adapter_version": "3.7.34",
-  "name": "Windows CI Recovery & Path-Identity Regression Correction",
+  "version": "3.7.35",
+  "base_version": "3.7.34",
+  "release": "Themes, Browse Catalogue and Interface Quality",
+  "adapter_version": "3.7.35",
+  "name": "Themes, Browse Catalogue and Interface Quality",
   "sab_version": "5.1.3",
   "sabctools_version": "9.6.3",
   "sabctools_upstream_commit": "54d7663b9e8f527b5ab196d43f0d5c561a87c1ac",
   "changes": [
-    "Fix Windows CI false-negative in SAB completed-output regression by comparing canonical filesystem identity instead of path spelling.",
-    "Preserve v3.7.33 checked/unchecked extraction behavior, manual Grab episode identity, crash-safe flat finalization, existing SABnzbd 5.1.3 and SABCTools 9.6.3.",
-    "No feature or data migration; maintain v3.7.33 application logic except release version identities."
+    "Add 30 selectable themes, grouped into 15 light and 15 dark choices with a true-black option.",
+    "Show background-first palette previews in Settings, with keyboard selection and save or cancel.",
+    "Keep one Browse catalogue across display filters and give visible previews priority over background warming.",
+    "Expose archive completeness and improve responsive and accessible controls in both Windows editions."
   ],
   "regression_guards": [
-    "Path.samefile verifies actual SAB output-directory identity and durability independently of Windows aliases or junction normalization.",
-    "Retain v3.7.33 flat-output, manual TV Grab identity, v3.7.32 queue/history, v3.7.31 video and all historical regressions.",
-    "Current v3.7.34 full release gate; do not run prior version-specific full release gates.",
-    "Validate actual stage-3 guarded source preparation under both core.autocrlf=true and false with dirty/wrong-source negative tests."
+    "Validate theme contrast, layout and Settings behavior across desktop and compact viewports.",
+    "Retain the pinned SABnzbd, SABCTools, Browse, Portable isolation and installed update regression checks."
   ],
   "preserved": [
-    "SABnzbd 5.1.3 and SABCTools 9.6.3 engine, providers, download records, Smart Import and existing user data.",
-    "Video discovery, All Posts, Images, Image Sets, Electron/Chromium desktop shell, Windows helpers and updates.",
-    "Metadata Server 0.3.3 and Diagnostic Collector 1.0.31 unchanged."
+    "Provider profiles, browser selections, bookmarks, downloads and user data.",
+    "SABnzbd 5.1.3 and SABCTools 9.6.3, with Portable runtime isolation."
   ]
 }

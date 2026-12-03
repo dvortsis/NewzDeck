@@ -53,4 +53,41 @@ if (key('Vacation_001.jpg', 'Bob <other@example.com>') === senderA) fail('Differ
 if (key('Vacation_001.jpg', 'Alice <poster@example.com>', 'alt.other') === senderA) fail('Different newsgroups were merged.');
 if (key('Vacation_001.jpg', 'Alice <poster@example.com>', 'alt.test', 'video') === senderA) fail('Different media kinds were merged.');
 
+const album = (name, n) => make(`Poster_00${n}.jpg`, undefined, undefined, 'image', `${name} [${n}/3] "Poster_00${n}.jpg" yEnc (1/2)`);
+if (context.mediaSetKey(album('Album Aurora', 1)) === context.mediaSetKey(album('Album Boreal', 1))) fail('Explicitly different albums with identical image filenames were merged.');
+if (key('IMG_0011.jpg') || key('IMG_0011.jpg', undefined, undefined, 'image', '"IMG_0011.jpg" yEnc (11/20)')) fail('Camera counters require genuine album evidence.');
+
+context.state = {mediaSetIndexBuckets: new Map()};
+context.articleKey = a => a.message_id;
+context.perfRecord = () => {};
+context.performance = performance;
+vm.runInContext(source.slice(end, source.indexOf('function mediaSetTitle', end)), context);
+const item = (a, n) => ({a: {...a, article: n, message_id: `fixture-${n}`, complete: true}, index: n});
+context.resetMediaSetIndex();
+const valid = [1, 2, 3].map(n => item(album('Album Aurora', n), n));
+context.state.articles = valid.map(({ a }) => a);
+if (context.buildMediaSets(valid).groups.length !== 1) fail('A genuine three-photo album did not qualify.');
+const repost = item(album('Album Aurora', 1), 4);
+context.state.articles.push(repost.a);
+const repeated = context.appendMediaSetIndex([repost]);
+if (!repeated.promoted || repeated.groups.length) fail('A repeated slot did not invalidate the ambiguous album.');
+const ambiguous = [1, 2, 3].map(n => item(make('Sample_001.jpg'), n));
+context.state.articles = ambiguous.map(({ a }) => a);
+if (context.buildMediaSets(ambiguous).groups.length) fail('Different posts of the same ordinal qualified as an album.');
+
+const dupVideo = [1, 2, 3].map(n => item(make('Clip_001.mp4', 'Alice <poster@example.com>', 'alt.test', 'video'), n));
+context.state.articles = dupVideo.map(({ a }) => a);
+if (context.buildMediaSets(dupVideo).groups.length) fail('Duplicate video ordinals qualified as a video set.');
+
+context.resetMediaSetIndex();
+const orderedAlbum = [1, 2, 3].map(n => item(album('Album Boreal', n), n));
+const reversedAlbum = [...orderedAlbum].reverse();
+context.state.articles = reversedAlbum.map(({ a }) => a);
+const builtReversed = context.buildMediaSets(reversedAlbum);
+const titleFn = source.slice(source.indexOf('function mediaSetTitle('), source.indexOf('function liveMediaSetItem('));
+vm.runInContext(titleFn, context);
+if (builtReversed.groups.length !== 1 || context.mediaSetTitle(builtReversed.groups[0]) !== 'Album Boreal') {
+  fail('mediaSetTitle did not select stable sequence base independent of member order.');
+}
+
 console.log('validate-media-set-key.js: PASS');

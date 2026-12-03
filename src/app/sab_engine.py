@@ -40,7 +40,7 @@ def _load_flat_output_from_installed_source():
 flatten_completed_folder = _load_flat_output_from_installed_source()
 
 SAB_VERSION = "5.1.3"
-ADAPTER_VERSION = "3.7.34"
+ADAPTER_VERSION = "3.7.35"
 SAB_WINDOWS_X64_URL = "https://github.com/sabnzbd/sabnzbd/releases/download/5.1.3/SABnzbd-5.1.3-win64-bin.zip"
 SAB_WINDOWS_X64_SHA256 = "62733e427534a1afec6a64b89dd06253f1a3cf51cb189d980f4e759c04f8d7eb"
 ENGINE_STATE_VERSION = 2
@@ -682,6 +682,10 @@ class _ExternalWindowsProcess:
             if deadline is not None and time.monotonic() >= deadline:
                 raise subprocess.TimeoutExpired(str(self.pid), timeout)
             time.sleep(0.05)
+
+class SabSubmissionUncertain(RuntimeError):
+    """SAB may have accepted a request whose durable handoff was interrupted."""
+
 
 class SabDownloadManager:
     """NewzDeck Download Engine v2 adapter around a private SABnzbd instance.
@@ -3807,7 +3811,7 @@ class SabDownloadManager:
         for p in self.providers_getter():
             if not isinstance(p, dict):
                 continue
-            providers.append({k: p.get(k) for k in ("id", "name", "host", "port", "ssl", "username", "password_protected", "connections", "enabled", "role", "priority", "use_downloads", "use_browsing")})
+            providers.append({k: p.get(k) for k in ("id", "name", "host", "port", "ssl", "username", "password_protected", "connections", "enabled", "role", "priority", "use_downloads", "use_browsing", "use_previews", "use_recovery")})
         settings = self.settings_getter() or {}
         payload = {
             "providers": providers,
@@ -3817,21 +3821,42 @@ class SabDownloadManager:
         }
         return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
+    @staticmethod
+    def _managed_server_capacity(provider: dict[str, Any]) -> tuple[bool, int]:
+        role = str(provider.get('role') or 'primary').lower()
+        recovery = role == 'recovery'
+        downloads = bool(provider.get('use_downloads', not recovery))
+        use_recovery = bool(provider.get('use_recovery', True if recovery else downloads))
+        allowed = bool(use_recovery or downloads)
+        configured = _clamp_int(provider.get('connections'), 1, 100, 20)
+        needs_interactive_capacity = bool(provider.get('use_browsing', True) or provider.get('use_previews', True) or (recovery and allowed))
+        reserve = min(3, configured - 1) if needs_interactive_capacity else 0
+        return bool(provider.get('enabled', True) and allowed), max(1, configured - reserve)
+
     def _managed_server_expectations(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
         for index, provider in enumerate(self.providers_getter()):
             if not isinstance(provider, dict) or not provider.get("host"):
                 continue
             name = "NewzDeck-" + str(provider.get("id") or index)
-            configured = _clamp_int(provider.get("connections"), 1, 100, 20)
-            reserve = min(3, max(0, configured - 1)) if provider.get("use_browsing", True) else 0
+            enabled, connections = self._managed_server_capacity(provider)
             out[name] = {
-                "enabled": bool(provider.get("enabled", True) and provider.get("use_downloads", True)),
+                "enabled": enabled,
                 "display_name": str(provider.get("name") or provider.get("host") or name),
                 "host": str(provider.get("host") or ""),
-                "connections": max(1, configured - reserve),
+                "connections": connections,
             }
         return out
+
+    def _total_managed_download_capacity(self) -> int:
+        total = 0
+        for provider in self.providers_getter():
+            if not isinstance(provider, dict):
+                continue
+            enabled, connections = self._managed_server_capacity(provider)
+            if enabled:
+                total += connections
+        return total
 
     @staticmethod
     def _status_root(payload: dict[str, Any]) -> dict[str, Any]:
@@ -4146,7 +4171,7 @@ class SabDownloadManager:
         for index, provider in enumerate(self.providers_getter()):
             if not isinstance(provider, dict) or not provider.get("host"):
                 continue
-            if not bool(provider.get("enabled", True) and provider.get("use_downloads", True)):
+            if not self._managed_server_capacity(provider)[0]:
                 continue
             label = str(provider.get("name") or provider.get("host") or f"Provider {index + 1}")
             protected = str(provider.get("password_protected") or "")
@@ -4371,7 +4396,7 @@ class SabDownloadManager:
                 continue
             name = "NewzDeck-" + str(provider.get("id") or index)
             desired_names.add(name)
-            enabled = bool(provider.get("enabled", True) and provider.get("use_downloads", True))
+            enabled, connections = self._managed_server_capacity(provider)
             protected = str(provider.get("password_protected") or "")
             password: str | None = ""
             if protected:
@@ -4388,18 +4413,17 @@ class SabDownloadManager:
             role_base = {"primary": 0, "backup": 33, "recovery": 66}.get(role, 0)
             configured_priority = _clamp_int(provider.get("priority"), 1, 99, 10)
             sab_priority = min(99, role_base + min(32, configured_priority))
-            configured_connections = _clamp_int(provider.get("connections"), 1, 100, 20)
-            reserve = min(3, max(0, configured_connections - 1)) if provider.get("use_browsing", True) else 0
+            recovery_only = role == "recovery" or (not bool(provider.get("use_downloads", True)) and bool(provider.get("use_recovery", True)))
             args: dict[str, Any] = {
                 "section": "servers", "name": name,
                 "host": str(provider.get("host") or ""),
                 "port": str(_clamp_int(provider.get("port"), 1, 65535, 563)),
                 "username": str(provider.get("username") or ""),
-                "connections": str(max(1, configured_connections - reserve)),
+                "connections": str(connections),
                 "ssl": "1" if provider.get("ssl", True) else "0",
                 "enable": "1" if enabled else "0",
                 "priority": str(sab_priority),
-                "optional": "1" if role == "recovery" else "0",
+                "optional": "1" if recovery_only else "0",
             }
             if password is not None:
                 args["password"] = password
@@ -5659,7 +5683,7 @@ class SabDownloadManager:
         if not raw:
             return False
         source = Path(raw).expanduser()
-        if source.is_symlink():
+        if source.is_symlink() or source.is_junction():
             return False
         try:
             source = source.resolve(strict=False)
@@ -5672,15 +5696,6 @@ class SabDownloadManager:
             self._event("warning", "Flat output deferred: SAB folder identity mismatch", nzo_id=nzo_id)
             return False
         plan = dict(meta.get("flat_output_plan") or {})
-        # A crash may occur after deleting the emptied source folder and before
-        # recording the final state; in that case the durable plan is enough to
-        # confirm all promoted files still exist without touching anything.
-        if not source.is_dir():
-            if not plan or any(not (root / name).is_file() for name in plan.values()):
-                return False
-            finalized = plan
-        else:
-            finalized = None
         def save_plan(updated: dict[str, str]) -> None:
             with self.lock:
                 live = self._tracked().get(nzo_id)
@@ -5690,8 +5705,7 @@ class SabDownloadManager:
                 self._touch_job_locked(live)
                 self._save_state()
         try:
-            if finalized is None:
-                finalized = flatten_completed_folder(source, root, plan, save_plan)
+            finalized = flatten_completed_folder(source, root, plan, save_plan)
         except Exception as exc:
             self._event("warning", "Flat output deferred; completed NZB retained safely", nzo_id=nzo_id, error=str(exc)[:250])
             return False
@@ -5944,7 +5958,7 @@ class SabDownloadManager:
             return "The built-in download engine was temporarily unavailable while queueing this release."
         return "The built-in download engine could not queue this release."
 
-    def queue_nzb(self, provider_id: str, source_name: str, raw: bytes, automation_context: dict[str, Any] | None = None) -> dict[str, Any]:
+    def queue_nzb(self, provider_id: str, source_name: str, raw: bytes, automation_context: dict[str, Any] | None = None, *, job_name: str = "") -> dict[str, Any]:
         """Commit an NZB to NewzDeck immediately and hand it to SAB asynchronously.
 
         Interactive/Automation Grabs must never block an HTTP request on SAB startup.
@@ -5955,11 +5969,12 @@ class SabDownloadManager:
         files = list(parsed.get("files") or [])
         expected = sum(max(0, int(x.get("bytes", 0) or 0)) for x in files if isinstance(x, dict))
         passwords = list(parsed.get("passwords") or [])
-        job_name = str(parsed.get("name") or Path(source_name).stem)
+        resolved_job_name = str(job_name or "").strip() or str(parsed.get("name") or Path(source_name).stem)
         if isinstance(automation_context, dict):
             release_name = str(automation_context.get("release_title") or "").strip()
             if release_name:
-                job_name = release_name
+                resolved_job_name = release_name
+        job_name = resolved_job_name
         ticket = "pending-" + uuid.uuid4().hex
         pending_path = self.incoming_dir / f"{ticket}.nzb"
         pending_path.write_bytes(raw)
@@ -6028,15 +6043,19 @@ class SabDownloadManager:
                 # before NewzDeck considers another submission.
                 if not bool(meta.get("pending_before_ids_known")):
                     before = self._sab_ids_for_name(str(meta.get("name") or ""), timeout=1.0)
-                    if before is not None:
-                        with self.lock:
-                            live = self._tracked().get(ticket)
-                            if isinstance(live, dict):
+                    with self.lock:
+                        live = self._tracked().get(ticket)
+                        if isinstance(live, dict):
+                            if before is None or meta.get("pending_ambiguous_since"):
+                                live["pending_next_ts"] = time.time() + 2.0
+                            else:
                                 live["pending_before_ids"] = sorted(before)
                                 live["pending_before_ids_known"] = True
-                                self._touch_job_locked(live)
-                                self._save_state()
-                                meta = dict(live)
+                            self._touch_job_locked(live)
+                            self._save_state()
+                            meta = dict(live)
+                    if not meta.get("pending_before_ids_known"):
+                        continue
 
                 ambiguous_since = float(meta.get("pending_ambiguous_since") or 0.0)
                 if ambiguous_since > 0:
@@ -6106,6 +6125,15 @@ class SabDownloadManager:
                             self._save_state()
                     continue
                 raw = path.read_bytes()
+                # Persist the uncertain interval before the request. A runtime
+                # can exit after SAB accepts it but before it records the ID.
+                with self.lock:
+                    live = self._tracked().get(ticket)
+                    if not isinstance(live, dict) or not live.get("pending_submit"):
+                        continue
+                    live["pending_ambiguous_since"] = time.time()
+                    self._touch_job_locked(live)
+                    self._save_state()
                 try:
                     result = self._submit_nzb(
                         str(meta.get("provider_id") or ""), str(meta.get("source_name") or path.name), raw,
@@ -6130,8 +6158,7 @@ class SabDownloadManager:
                     self._event("info", "Completed queued SAB handoff", pending_id=ticket, nzo_id=real_id)
                 except Exception as exc:
                     attempts = int(meta.get("pending_attempts") or 0) + 1
-                    low = str(exc or "").casefold()
-                    ambiguous = "could not safely confirm whether sab accepted" in low
+                    ambiguous = isinstance(exc, SabSubmissionUncertain)
                     delay = 1.5 if ambiguous else min(15.0, 0.75 * (2 ** min(attempts - 1, 4)))
                     with self.lock:
                         live = self._tracked().get(ticket)
@@ -6139,8 +6166,8 @@ class SabDownloadManager:
                             live["pending_attempts"] = attempts
                             live["pending_next_ts"] = time.time() + delay
                             live["pending_last_error"] = str(exc)[:500]
-                            if ambiguous and not float(live.get("pending_ambiguous_since") or 0.0):
-                                live["pending_ambiguous_since"] = time.time()
+                            if not ambiguous:
+                                live["pending_ambiguous_since"] = 0.0
                             self._touch_job_locked(live)
                             self._save_state()
                     self._last_snapshot_ts = 0.0
@@ -6170,100 +6197,108 @@ class SabDownloadManager:
 
         safe_source = _safe_name(Path(source_name).stem, "NewzDeck") + ".nzb"
         path = self.incoming_dir / f"{int(time.time())}-{uuid.uuid4().hex[:10]}-{safe_source}"
-        path.write_bytes(raw)
-        settings = self.settings_getter() or {}
-        if flat_output_requested is None:
-            flat_output_requested = bool(
-                not bool(settings.get("extract_subfolder", True))
-                and str(settings.get("download_organization", "flat")) == "flat"
-                and not _is_smart_import_context(automation_context) and not browser_flat_images)
-        # SAB pp=3 means +Repair/+Unpack/Delete; pp=2 retains archive parts.
-        cleanup = bool(settings.get("cleanup_archives", False) or automation_context)
-        pp = 3 if cleanup else 2
-
-        # Direct loose-image selections need SAB for the proven transfer engine, but
-        # SAB always completes an NZB inside a job-named directory. Give those jobs a
-        # unique NewzDeck-owned internal name so completion cleanup can identify the
-        # staging directory unambiguously without depending on decoded filenames.
-        sab_job_name = _safe_name(name)
-        if browser_flat_images:
-            sab_job_name = _safe_name(f"NewzDeck Loose {uuid.uuid4().hex[:12]}")
-
-        before_ids = self._sab_ids_for_name(sab_job_name, timeout=1.6)
-        result: dict[str, Any] = {}
         try:
-            result = self._api("addlocalfile", name=str(path), nzbname=sab_job_name, cat="*", script="Default",
-                               priority=self._priority_value(priority), pp=pp, password=password or None, timeout=12)
-        except Exception as exc:
-            if not self._is_transient_control_error(exc):
-                raise
+            path.write_bytes(raw)
+            settings = self.settings_getter() or {}
+            if flat_output_requested is None:
+                flat_output_requested = bool(
+                    not bool(settings.get("extract_subfolder", True))
+                    and str(settings.get("download_organization", "flat")) == "flat"
+                    and not _is_smart_import_context(automation_context) and not browser_flat_images)
+            # SAB pp=3 means +Repair/+Unpack/Delete; pp=2 retains archive parts.
+            cleanup = bool(settings.get("cleanup_archives", False) or automation_context)
+            pp = 3 if cleanup else 2
 
-            # addlocalfile is not blindly retried: the reset may have happened *after*
-            # SAB accepted the NZB. First prove whether a new matching queue/history
-            # ID appeared. This prevents duplicate jobs after an ambiguous HTTP reset.
-            confirmed = self._confirm_new_sab_submission(sab_job_name, before_ids)
-            if confirmed:
-                result = {"nzo_ids": [confirmed]}
-                self._event("warning", "Recovered SAB addlocalfile response after localhost connection reset", nzo_id=confirmed)
-            else:
-                # If SAB can now be queried successfully and no new job exists, one
-                # retry is safe. If its state remains unknowable, fail closed with a
-                # human message rather than risking a duplicate submission.
-                current_ids = self._sab_ids_for_name(sab_job_name, timeout=1.6)
-                if before_ids is not None and current_ids is not None and not (current_ids - before_ids):
-                    time.sleep(0.25)
-                    try:
-                        result = self._api("addlocalfile", name=str(path), nzbname=sab_job_name, cat="*", script="Default",
-                                           priority=self._priority_value(priority), pp=pp, password=password or None, timeout=12)
-                    except Exception as retry_exc:
-                        if self._is_transient_control_error(retry_exc):
-                            confirmed = self._confirm_new_sab_submission(sab_job_name, before_ids)
-                            if confirmed:
-                                result = {"nzo_ids": [confirmed]}
-                            else:
-                                raise RuntimeError(self._friendly_submit_error(retry_exc) + " No duplicate was submitted; try Grab again in a moment.") from retry_exc
-                        else:
-                            raise
-                else:
-                    raise RuntimeError(self._friendly_submit_error(exc) + " NewzDeck could not safely confirm whether SAB accepted it, so it did not retry automatically. Check Downloads before trying Grab again.") from exc
+            # Direct loose-image selections need SAB for the proven transfer engine, but
+            # SAB always completes an NZB inside a job-named directory. Give those jobs a
+            # unique NewzDeck-owned internal name so completion cleanup can identify the
+            # staging directory unambiguously without depending on decoded filenames.
+            sab_job_name = _safe_name(name)
+            if browser_flat_images:
+                sab_job_name = _safe_name(f"NewzDeck Loose {uuid.uuid4().hex[:12]}")
 
-        ids = result.get("nzo_ids") if isinstance(result.get("nzo_ids"), list) else []
-        if not ids:
-            # Some versions wrap this in result.
-            wrapped = result.get("result") if isinstance(result.get("result"), dict) else {}
-            ids = wrapped.get("nzo_ids") if isinstance(wrapped.get("nzo_ids"), list) else []
-        if not ids:
-            confirmed = self._confirm_new_sab_submission(sab_job_name, before_ids, wait_seconds=1.2)
-            if confirmed:
-                ids = [confirmed]
-        if not ids:
-            raise RuntimeError(str(result.get("error") or "SABnzbd did not return a queue job ID"))
-        nzo_id = str(ids[0])
-        self._track_add(nzo_id, name=name, source_name=source_name, provider_id=provider_id,
-                        expected_bytes=expected_bytes, file_count=file_count, automation_context=automation_context,
-                        priority=priority, browser_flat_images=browser_flat_images,
-                        browser_flat_filenames=browser_flat_filenames,
-                        browser_flat_staging_name=sab_job_name if browser_flat_images else "",
-                        browser_group=browser_group, flat_output_requested=bool(flat_output_requested))
-        # Explicitly wake SAB after addlocalfile. This is idempotent when the queue is
-        # already running and avoids leaving a newly-added job behind a stale internal
-        # downloader pause after a service/engine hand-off.
-        if not bool(self.state.get("paused")):
+            before_ids = self._sab_ids_for_name(sab_job_name, timeout=1.6)
+            result: dict[str, Any] = {}
             try:
-                self._api("resume", timeout=3)
-            except Exception:
+                result = self._api("addlocalfile", name=str(path), nzbname=sab_job_name, cat="*", script="Default",
+                                   priority=self._priority_value(priority), pp=pp, password=password or None, timeout=12)
+            except Exception as exc:
+                if not self._is_transient_control_error(exc):
+                    raise
+
+                # addlocalfile is not blindly retried: the reset may have happened *after*
+                # SAB accepted the NZB. First prove whether a new matching queue/history
+                # ID appeared. This prevents duplicate jobs after an ambiguous HTTP reset.
+                confirmed = self._confirm_new_sab_submission(sab_job_name, before_ids)
+                if confirmed:
+                    result = {"nzo_ids": [confirmed]}
+                    self._event("warning", "Recovered SAB addlocalfile response after localhost connection reset", nzo_id=confirmed)
+                else:
+                    # If SAB can now be queried successfully and no new job exists, one
+                    # retry is safe. If its state remains unknowable, fail closed with a
+                    # human message rather than risking a duplicate submission.
+                    current_ids = self._sab_ids_for_name(sab_job_name, timeout=1.6)
+                    if before_ids is not None and current_ids is not None and not (current_ids - before_ids):
+                        time.sleep(0.25)
+                        try:
+                            result = self._api("addlocalfile", name=str(path), nzbname=sab_job_name, cat="*", script="Default",
+                                               priority=self._priority_value(priority), pp=pp, password=password or None, timeout=12)
+                        except Exception as retry_exc:
+                            if self._is_transient_control_error(retry_exc):
+                                confirmed = self._confirm_new_sab_submission(sab_job_name, before_ids)
+                                if confirmed:
+                                    result = {"nzo_ids": [confirmed]}
+                                else:
+                                    raise SabSubmissionUncertain(self._friendly_submit_error(retry_exc) + " NewzDeck could not safely confirm whether SAB accepted it. Check Downloads before retrying.") from retry_exc
+                            else:
+                                raise
+                    else:
+                        raise SabSubmissionUncertain(self._friendly_submit_error(exc) + " NewzDeck could not safely confirm whether SAB accepted it, so it did not retry automatically. Check Downloads before trying Grab again.") from exc
+
+            ids = result.get("nzo_ids") if isinstance(result.get("nzo_ids"), list) else []
+            if not ids:
+                # Some versions wrap this in result.
+                wrapped = result.get("result") if isinstance(result.get("result"), dict) else {}
+                ids = wrapped.get("nzo_ids") if isinstance(wrapped.get("nzo_ids"), list) else []
+            if not ids:
+                confirmed = self._confirm_new_sab_submission(sab_job_name, before_ids, wait_seconds=1.2)
+                if confirmed:
+                    ids = [confirmed]
+            if not ids:
+                if result.get("status") is False or result.get("error"):
+                    raise RuntimeError(str(result.get("error") or "SABnzbd rejected the NZB"))
+                raise SabSubmissionUncertain("SABnzbd did not return a job ID. NewzDeck could not safely confirm whether SAB accepted it. Check Downloads before retrying.")
+            nzo_id = str(ids[0])
+            try:
+                self._track_add(nzo_id, name=name, source_name=source_name, provider_id=provider_id,
+                                expected_bytes=expected_bytes, file_count=file_count, automation_context=automation_context,
+                                priority=priority, browser_flat_images=browser_flat_images,
+                                browser_flat_filenames=browser_flat_filenames,
+                                browser_flat_staging_name=sab_job_name if browser_flat_images else "",
+                                browser_group=browser_group, flat_output_requested=bool(flat_output_requested))
+            except Exception as exc:
+                raise SabSubmissionUncertain("SAB accepted the NZB, but NewzDeck could not save it to the local queue. Check Downloads before retrying.") from exc
+            # Explicitly wake SAB after addlocalfile. This is idempotent when the queue is
+            # already running and avoids leaving a newly-added job behind a stale internal
+            # downloader pause after a service/engine hand-off.
+            if not bool(self.state.get("paused")):
+                try:
+                    self._api("resume", timeout=3)
+                except Exception:
+                    pass
+            self.sync_event.set()
+            self._event("info", f"Submitted {name} to built-in SABnzbd", nzo_id=nzo_id)
+            return {"ok": True, "collection_id": nzo_id, "collection_name": _safe_name(name),
+                    "files": file_count, "added": [{"id": nzo_id, "filename": _safe_name(name), "collection_id": nzo_id}],
+                    "duplicates": [], "skipped": [], "warnings": [],
+                    "folder": str(self.download_dir_getter() if browser_flat_images else self.download_dir_getter() / _safe_name(name)),
+                    "engine": "SABnzbd", "engine_version": SAB_VERSION}
+
+        finally:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
                 pass
-        self.sync_event.set()
-        self._event("info", f"Submitted {name} to built-in SABnzbd", nzo_id=nzo_id)
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return {"ok": True, "collection_id": nzo_id, "collection_name": _safe_name(name),
-                "files": file_count, "added": [{"id": nzo_id, "filename": _safe_name(name), "collection_id": nzo_id}],
-                "duplicates": [], "skipped": [], "warnings": [],
-                "folder": str(self.download_dir_getter() if browser_flat_images else self.download_dir_getter() / _safe_name(name)),
-                "engine": "SABnzbd", "engine_version": SAB_VERSION}
 
     def add_nzb(self, provider_id: str, source_name: str, raw: bytes, automation_context: dict[str, Any] | None = None) -> dict[str, Any]:
         parsed = self.parse_nzb(raw, source_name)
@@ -6296,6 +6331,9 @@ class SabDownloadManager:
         name = _safe_name(collection_name or str(parsed.get("name") or "Imported NZB"))
         passwords = list(parsed.get("passwords") or [])
         raw = build_nzb_bytes(name, entries, str(passwords[0]) if passwords else "")
+        if parsed.get("archive_recovery"):
+            return self.queue_nzb(provider_id, str(parsed.get("source_name") or name + ".nzb"), raw,
+                                  automation_context=None, job_name=name)
         expected = sum(max(0, int(x.get("bytes", 0) or 0)) for x in entries if isinstance(x, dict))
         return self._submit_nzb(provider_id, str(parsed.get("source_name") or name + ".nzb"), raw, name=name,
                                 expected_bytes=expected, file_count=len(entries), automation_context=parsed.get("automation_context") if isinstance(parsed.get("automation_context"), dict) else None,
@@ -6420,6 +6458,40 @@ class SabDownloadManager:
                 if len(self._queue_sampler_failure_reasons)>20:
                     self._queue_sampler_failure_reasons=dict(sorted(self._queue_sampler_failure_reasons.items(),key=lambda kv:kv[1],reverse=True)[:20])
                 delay = 0.75
+
+    def allows_speculative_connections(self) -> bool:
+        """Permit optional NNTP work only when a fresh SAB sample shows an idle queue."""
+        with self._queue_sample_lock:
+            pair = self._queue_sample_pair
+            timestamp = float(self._queue_sample_ts or 0.0)
+            if pair is None or not timestamp or time.time() - timestamp > 3.0:
+                return False
+            queue_data = pair[0]
+        root = queue_data.get("queue", queue_data)
+        if not isinstance(root, dict):
+            return False
+        if root.get("_newzdeck_fresh", True) is False or root.get("slots") != []:
+            return False
+        try:
+            if int(root.get("noofslots_total", 0) or 0) > 0 or float(root.get("kbpersec", 0.0) or 0.0) > 1.0:
+                return False
+        except (TypeError, ValueError):
+            pass
+        status_text = str(root.get("status") or "").strip().casefold()
+        if status_text in {"downloading", "fetching", "repairing", "verifying", "extracting", "quickcheck", "moving"}:
+            return False
+        lock = getattr(self, "lock", None)
+        if lock is not None:
+            with lock:
+                tracked = self._tracked() if hasattr(self, "_tracked") else {}
+                if any(isinstance(v, dict) and v.get("pending_submit") and not v.get("terminal_status") for v in tracked.values()):
+                    return False
+        health = getattr(self, "_provider_health_cache", None)
+        health_ts = float(getattr(self, "_provider_health_ts", 0.0) or 0.0)
+        if isinstance(health, dict) and health and health_ts and time.time() - health_ts <= 15.0:
+            if int(health.get("active_connections", 0) or 0) > 0:
+                return False
+        return True
 
     def presentation_pulse(self, limit: int = 500) -> dict[str, Any]:
         """Bounded in-memory Queue progress without SAB control reads or reconciliation.
@@ -7518,12 +7590,7 @@ class SabDownloadManager:
             counts[status if status in counts else "queued"] += 1
         jobs.sort(key=self._display_order_key)
         collections.sort(key=self._display_order_key)
-        configured_capacity = sum(
-            max(1, _clamp_int(p.get("connections"), 1, 100, 20)
-                - (min(3, max(0, _clamp_int(p.get("connections"), 1, 100, 20) - 1)) if p.get("use_browsing", True) else 0))
-            for p in self.providers_getter()
-            if isinstance(p, dict) and p.get("enabled", True) and p.get("use_downloads", True)
-        )
+        configured_capacity = self._total_managed_download_capacity()
         telemetry = {
             "engine_label": f"SABnzbd {SAB_VERSION} • adapter {ADAPTER_VERSION} • control channel refreshing",
             "network_rate_bps": 0, "decode_rate_bps": 0, "disk_rate_bps": 0,
@@ -7656,7 +7723,7 @@ class SabDownloadManager:
                 self._snapshot_scope_native_live_builds += 1
                 self._snapshot_scope_native_terminal_skips += terminal_skips
                 self._snapshot_scope_native_last_projected_jobs = len(jobs)
-            configured_capacity = sum(max(1, _clamp_int(p.get("connections"), 1, 100, 20) - (min(3, max(0, _clamp_int(p.get("connections"), 1, 100, 20) - 1)) if p.get("use_browsing", True) else 0)) for p in self.providers_getter() if isinstance(p, dict) and p.get("enabled", True) and p.get("use_downloads", True))
+            configured_capacity = self._total_managed_download_capacity()
             result = {"paused": bool(self.state.get("paused")), "jobs": jobs, "counts": counts, "concurrent_downloads": 1,
                       "folder": str(self.download_dir_getter()), "total_speed_bps": 0, "average_speed_bps": 0,
                       "remaining_bytes": sum(max(0, int(j.get("expected_bytes", 0) or 0) - int(j.get("downloaded_bytes", 0) or 0)) for j in jobs if j.get("status") in {"queued", "downloading", "retry_wait"}),
@@ -8304,7 +8371,7 @@ class SabDownloadManager:
             foreground_slot = queue_by.get(foreground_id) or {}
             sab_eta = _duration_seconds(foreground_slot.get("timeleft"))
         eta = sab_eta if sab_eta > 0 else (int(remaining / total_speed) if total_speed > 0 else 0)
-        configured = sum(max(1, _clamp_int(p.get("connections"), 1, 100, 20) - (min(3, max(0, _clamp_int(p.get("connections"), 1, 100, 20) - 1)) if p.get("use_browsing", True) else 0)) for p in self.providers_getter() if isinstance(p, dict) and p.get("enabled", True) and p.get("use_downloads", True))
+        configured = self._total_managed_download_capacity()
         active_dl = counts.get("downloading", 0)
         reported_capacity = int(provider_health.get("capacity", 0) or 0)
         connection_capacity = max(configured, reported_capacity)
@@ -8472,9 +8539,49 @@ class SabDownloadManager:
             ids.append(job_id)
         return ids
 
+    def _cancel_pending_ticket(self, ticket: str, action: str) -> str:
+        if not re.fullmatch(r"pending-[0-9a-f]{32}", ticket):
+            return "Invalid pending download ID. Refresh Downloads."
+        claim_path = self.incoming_dir / f".{ticket}.submit.lock"
+        claim = self._try_kernel_file_lock(claim_path)
+        if claim is None:
+            return "SAB is receiving this download. Refresh Downloads before trying again."
+        try:
+            self._refresh_shared_state()
+            with self.lock:
+                entry = self._tracked().get(ticket)
+                if not isinstance(entry, dict) or entry.get("pending_ambiguous_since"):
+                    return "The SAB handoff may have completed. Refresh Downloads and select the current transfer."
+                self._tracked().pop(ticket, None)
+                self._mark_removed_locked(ticket, reason=action)
+                self._save_state()
+                self._last_snapshot = None
+                self._last_snapshot_ts = 0
+            self._remove_terminal_history_ids([ticket])
+            raw_path = str(entry.get("pending_path") or "")
+            if raw_path:
+                path = Path(raw_path)
+                if path.parent == self.incoming_dir and path.name == f"{ticket}.nzb":
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            return ""
+        finally:
+            self._release_kernel_file_lock(claim)
+
     def control(self, action: str, job_id: str = "", value: Any = None, job_ids: list[str] | None = None) -> dict[str, Any]:
         self._refresh_shared_state()
         ids = self._ids(job_id, job_ids)
+        if action in {"remove", "cancel"}:
+            pending_ids = [nzo for nzo in ids if nzo.startswith("pending-")]
+            if pending_ids:
+                reasons = [reason for nzo in pending_ids if (reason := self._cancel_pending_ticket(nzo, action))]
+                if reasons:
+                    raise ValueError(reasons[0])
+                ids = [nzo for nzo in ids if not nzo.startswith("pending-")]
+                if not ids:
+                    return self.snapshot()
 
         if action == "clear_completed":
             # v3.7.14: this is history cleanup, NEVER generic Remove. In particular,

@@ -7,6 +7,7 @@ range completeness, bounded socket fan-out, retries and terminal failures.
 """
 from __future__ import annotations
 import ast
+from contextlib import nullcontext
 import email.utils
 import math
 import pathlib
@@ -79,6 +80,7 @@ def normalize_subject(s):return s
 scope=globals().copy()
 scope.update({'NntpClient': FakeClient,'_provider_download_capacity':capacity,
               '_GROUP_SEARCH_LANES':threading.BoundedSemaphore(4),
+              '_track_interactive_client':lambda provider_id, client: nullcontext(),
               'unprotect_secret':lambda x:x})
 exec(compile(ast.Module(body=[cls],type_ignores=[]),str(ROOT/'src/app/server.py'),'exec'),scope)
 Manager=scope['GroupSearchManager']

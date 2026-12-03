@@ -19,8 +19,8 @@ tree=ast.parse(source)
 media_block=source[source.index('MEDIA_RE = re.compile('):source.index('def _smart_binary_expansion_headers(')]
 ctx={'__builtins__':__builtins__,'re':re,'Path':Path,'mimetypes':mimetypes,'email':email,'Any':Any,'time':time,'datetime':datetime}
 exec(compile(media_block,'production-media-classifier','exec'),ctx)
-needed=['_clean_yenc_source_name','_resolution_filename_media','_merge_overview_headers','_video_discovery_complete_count','_finish_progressive_video_page']
-selected=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in needed]
+needed=['_clean_yenc_source_name','_resolution_filename_media','_merge_overview_headers','_video_discovery_complete_count','_finish_progressive_video_page','_browse_page_bounds','_browse_page_cursor','_replace_progressive_browse_page','BrowseSessionCancelled']
+selected=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.ClassDef)) and n.name in needed]
 assert sorted(n.name for n in selected)==sorted(needed)
 mod=ast.Module(body=selected,type_ignores=[])
 exec(compile(ast.fix_missing_locations(mod),'production-video-functions','exec'),ctx)
@@ -78,6 +78,7 @@ class Diagnostics:
     def event(self,*args,**kwargs):self.events.append((args,kwargs))
 pool=Pool();cache={};lock=threading.RLock()
 ctx.update({'BROWSE_HEADER_POOL':pool,'ARTICLE_PAGE_CACHE':cache,'ARTICLE_PAGE_CACHE_LOCK':lock,
+ '_BROWSE_SESSION_LOCK':threading.RLock(),
  'VIDEO_DISCOVERY_TARGET':18,'VIDEO_DISCOVERY_MAX_HEADER_POSITIONS':3600,'VIDEO_DISCOVERY_MAX_PAGES':8,
  '_apply_cached_name_resolutions':lambda *a:None,
  '_browse_perf_add':lambda *a:None,'_browse_perf_counter':lambda *a:None,

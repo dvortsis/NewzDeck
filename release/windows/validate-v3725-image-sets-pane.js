@@ -6,10 +6,10 @@ const end=text.indexOf('function updateGroupRelatedButton(){',start);
 assert(start>=0&&end>start,'Missing production browse layout function');
 const fn=text.slice(start,end);
 function classList(initial=[]){const flags=new Set(initial);return{toggle:(name,on)=>{if(on)flags.add(name);else flags.delete(name)},remove:name=>flags.delete(name),contains:name=>flags.has(name)}}
-function element(initial=[]){return{classList:classList(initial),attrs:{},setAttribute(name,value){this.attrs[name]=value}}}
+function element(initial=[]){return{classList:classList(initial),attrs:{},toggleAttribute(name,on){if(on)this.attrs[name]="";else delete this.attrs[name]},setAttribute(name,value){this.attrs[name]=value}}}
 function controls(){return Object.fromEntries(['articleViewToggle','binaryViewToggle','binaryPackagesBtn','rawPostsBtn','galleryViewBtn','listViewBtn'].map(k=>[k,element()]))}
 let total=0;
-for(const kind of ['images','videos','media','all']){
+for(const kind of ['images','videos','media','archives','all']){
  for(const enabled of [false,true]){
   const view=element(),side=element(['open']),els=controls();
   view.querySelector=sel=>sel==='.preview-pane'?side:null;
@@ -17,22 +17,22 @@ for(const kind of ['images','videos','media','all']){
    state:{groupRelatedMedia:enabled,groupBinarySets:true},
    els,
    $:id=>id==='browseView'?view:null,
-   isAllPostsMode:()=>kind==='all',effectiveViewMode:()=>kind==='all'?'list':'gallery',
+   isAllPostsMode:()=>kind==='all',isArchiveMode:()=>kind==='archives',effectiveViewMode:()=>kind==='all'?'list':'gallery',
    document:{querySelector:()=>null},syncBinaryMinSizeToolbar:()=>{},updateGroupRelatedButton:()=>{}
   };
   vm.runInNewContext(fn+'; updateBrowseModeControls();',sandbox);
-  const hidden=kind==='all'||!enabled;
+  const hidden=kind==='all'||kind==='archives'||!enabled;
   assert.equal(view.classList.contains('all-posts-wide'),hidden,`Incorrect grid: ${kind}, sets=${enabled}`);
   assert.equal(side.attrs['aria-hidden'],String(hidden),`Incorrect accessibility: ${kind}, sets=${enabled}`);
   assert.equal(side.classList.contains('open'),!hidden,`Unexpected pane open state: ${kind}, sets=${enabled}`);
-  assert.equal(els.articleViewToggle.classList.contains('hidden'),kind==='all','Media controls changed');
+  assert.equal(els.articleViewToggle.classList.contains('hidden'),kind==='all'||kind==='archives','Media controls changed');
   assert.equal(els.binaryViewToggle.classList.contains('hidden'),kind!=='all','All Posts controls changed');
   total++;
  }
 }
 // Simulate OFF->ON->OFF on one persistent pane; toggling must restore layout.
 const view=element(),side=element(['open']),els=controls();view.querySelector=()=>side;
-const sandbox={state:{groupRelatedMedia:false,groupBinarySets:true},els,$:()=>view,isAllPostsMode:()=>false,effectiveViewMode:()=> 'gallery',document:{querySelector:()=>null},syncBinaryMinSizeToolbar:()=>{},updateGroupRelatedButton:()=>{}};
+const sandbox={state:{groupRelatedMedia:false,groupBinarySets:true},els,$:()=>view,isAllPostsMode:()=>false,isArchiveMode:()=>false,effectiveViewMode:()=> 'gallery',document:{querySelector:()=>null},syncBinaryMinSizeToolbar:()=>{},updateGroupRelatedButton:()=>{}};
 const ctx=vm.createContext(sandbox);
 vm.runInContext(fn+'; updateBrowseModeControls();',ctx);
 assert(view.classList.contains('all-posts-wide'));

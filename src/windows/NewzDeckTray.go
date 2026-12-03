@@ -132,6 +132,8 @@ type request struct {
 	Args       []string `json:"args"`
 	WorkingDir string   `json:"working_dir"`
 	LogPath    string   `json:"log_path"`
+	Token      string   `json:"token"`
+	Port       int      `json:"port"`
 }
 
 type app struct {
@@ -274,12 +276,23 @@ func openPath(path string) error {
 	return nil
 }
 
-func openApp() error {
+func launchAppArgs(args ...string) error {
 	exe := filepath.Join(a.appDir, "NewzDeck.exe")
-	cmd := exec.Command(exe)
+	if st, err := os.Stat(exe); err != nil || st.IsDir() {
+		return fmt.Errorf("NewzDeck launcher executable was not found")
+	}
+	cmd := exec.Command(exe, args...)
 	cmd.Dir = a.appDir
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x00000008}
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_ = cmd.Process.Release()
+	return nil
+}
+
+func openApp() error {
+	return launchAppArgs()
 }
 
 func downloadFolder() string {
@@ -530,6 +543,20 @@ func processRequest() {
 		} else {
 			result["pid"] = pid
 		}
+	case "replace_window":
+		tok := strings.TrimSpace(r.Token)
+		if len(tok) != 64 || strings.Trim(tok, "0123456789abcdef") != "" || r.Port < 1 || r.Port > 65535 {
+			result["ok"] = false
+			result["error"] = "Invalid replacement window handoff request"
+		} else if err := launchAppArgs("--replace-window="+tok, fmt.Sprintf("--backend-port=%d", r.Port)); err != nil {
+			result["ok"] = false
+			result["error"] = err.Error()
+		}
+	case "open_easynews":
+		if err := launchAppArgs("--open-easynews"); err != nil {
+			result["ok"] = false
+			result["error"] = err.Error()
+		}
 	case "exit":
 		procPostMessageW.Call(a.hwnd, wmClose, 0, 0)
 	default:
@@ -727,7 +754,7 @@ func main() {
 		os.Exit(1)
 	}
 	a.userRoot = argValue("--user-root", filepath.Join(os.Getenv("LOCALAPPDATA"), "NewzDeck"))
-	a.version = argValue("--version", "3.7.34")
+	a.version = argValue("--version", "3.7.35")
 	_ = os.MkdirAll(replyDir(), 0755)
 
 	mutex, ok := acquireMutex()
