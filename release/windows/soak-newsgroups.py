@@ -217,7 +217,7 @@ def main():
         load.stop.set()
         child.stdin.close()
         try:
-            child.wait(20)
+            child.wait(300)  # removing the temporary profile takes a while
         except subprocess.TimeoutExpired:
             child.kill()
     settled = rows[len(rows) // 2:]

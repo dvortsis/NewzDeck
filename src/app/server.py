@@ -1056,6 +1056,7 @@ _PREVIEW_CLEANUP_LAST = 0.0
 _PREVIEW_CLEANUP_RUNNING = False
 PREVIEW_CLEANUP_INTERVAL_SECONDS = 300.0
 PREVIEW_CACHE_MAX_BYTES = 4 * 1024 ** 3
+PREVIEW_CACHE_MAX_FILES = 10_000  # more only slows cleanup down
 PREVIEW_CACHE_LOW_DISK_BYTES = 2 * 1024 ** 3
 PREVIEW_CACHE_IN_USE_SECONDS = 600
 
@@ -6013,6 +6014,7 @@ def _close_preview_holder(holder: dict[str, Any] | None) -> None:
     if not holder or not holder.get("client"):
         return
     holder["closed"] = True
+    holder.pop("idle_timer", None)  # the timer points back here
     try:
         holder["client"].close()
     except Exception:
@@ -6331,6 +6333,7 @@ def thumbnail_cache_url(token: str, path: Path | None = None) -> str:
 
 THUMB_HELPER_EXE = APP_DIR / "NewzDeckThumb.exe"
 
+@functools.lru_cache(maxsize=1)
 def _physical_memory_bytes() -> int:
     try:
         if sys.platform == "win32":
@@ -7659,15 +7662,15 @@ def _trim_preview_cache(files: list[tuple[float, int, str]]) -> None:
             limit //= 8
     except OSError:
         pass
-    total = sum(size for _stamp, size, _path in files)
-    if total <= limit:
+    total, count = sum(size for _stamp, size, _path in files), len(files)
+    if total <= limit and count <= PREVIEW_CACHE_MAX_FILES:
         return
     with _preview_lock:
         used = {os.path.normcase(str(v.get("path", ""))): float(v.get("used", 0) or 0) for v in _preview_tokens.values()}
     recent = time.time() - PREVIEW_CACHE_IN_USE_SECONDS
     removed: set[str] = set()
     for stamp, size, path in sorted(files):
-        if total <= limit * 0.9:
+        if total <= limit * 0.9 and count <= PREVIEW_CACHE_MAX_FILES * 0.9:
             break
         key = os.path.normcase(path)
         if max(stamp, used.get(key, 0.0)) > recent:
@@ -7677,6 +7680,7 @@ def _trim_preview_cache(files: list[tuple[float, int, str]]) -> None:
         except OSError:
             continue
         total -= size
+        count -= 1
         removed.add(key)
     if removed:
         with _preview_lock:
@@ -14636,26 +14640,35 @@ AUTOMATION_MANAGER = AutomationManager()
 
 _PROCESS_MEMORY_LAST_ERROR = ""
 
+
+class _ProcessMemoryCounters(ctypes.Structure):
+    _fields_ = [("cb", ctypes.wintypes.DWORD), ("PageFaultCount", ctypes.wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+
+@functools.lru_cache(maxsize=1)
+def _process_memory_api():
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel32.GetCurrentProcess.argtypes = []
+    kernel32.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
+    get_memory = psapi.GetProcessMemoryInfo
+    get_memory.argtypes = [ctypes.wintypes.HANDLE, ctypes.POINTER(_ProcessMemoryCounters), ctypes.wintypes.DWORD]
+    get_memory.restype = ctypes.wintypes.BOOL
+    return kernel32, get_memory
+
+
 def _process_memory_bytes() -> int:
     """Return this backend's working set without silently truncating Win64 HANDLEs."""
     global _PROCESS_MEMORY_LAST_ERROR
     _PROCESS_MEMORY_LAST_ERROR = ""
     try:
         if sys.platform == "win32":
-            class PMC(ctypes.Structure):
-                _fields_ = [("cb", ctypes.wintypes.DWORD), ("PageFaultCount", ctypes.wintypes.DWORD),
-                            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
-                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                            ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            psapi = ctypes.WinDLL("psapi", use_last_error=True)
-            kernel32.GetCurrentProcess.argtypes = []
-            kernel32.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
-            get_memory = psapi.GetProcessMemoryInfo
-            get_memory.argtypes = [ctypes.wintypes.HANDLE, ctypes.POINTER(PMC), ctypes.wintypes.DWORD]
-            get_memory.restype = ctypes.wintypes.BOOL
-            pmc = PMC(); pmc.cb = ctypes.sizeof(PMC)
+            kernel32, get_memory = _process_memory_api()
+            pmc = _ProcessMemoryCounters(); pmc.cb = ctypes.sizeof(pmc)
             handle = kernel32.GetCurrentProcess()
             if get_memory(handle, ctypes.byref(pmc), pmc.cb):
                 return int(pmc.WorkingSetSize)

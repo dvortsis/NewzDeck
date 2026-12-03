@@ -944,6 +944,60 @@ def s4_a_drop_while_loading_a_photo_is_not_a_missing_photo():
         check(S.classify_nntp_failure(exc)['code'] == 'article_missing', exc)
 
 
+def left_behind(job, times=20):
+    """Count objects that only Python's rare full clean-up can free."""
+    import gc
+    job()
+    gc.collect()
+    gc.disable()
+    try:
+        for _ in range(times):
+            job()
+        return gc.collect()
+    finally:
+        gc.enable()
+
+
+@test
+def s7_repeated_work_leaves_nothing_behind():
+    check(left_behind(S._physical_memory_bytes) < 20, 'reading the PC memory size')
+    check(left_behind(S._process_memory_bytes) < 20, 'reading NewzDeck memory use')
+    import ctypes
+    before = len(ctypes._pointer_type_cache)
+    for _ in range(20):
+        S._process_memory_bytes()
+    check(len(ctypes._pointer_type_cache) == before, 'memory readings are kept forever')
+    provider = fx.FakeProvider(body=part_body)
+    fx.Client(S, provider, username='behind')
+    record = S.get_providers()[0]
+    real, S.PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS = S.PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS, 0.02
+
+    def fetch():
+        parts = [{'article': 5, 'message_id': '<behind@x>', 'part': 1, 'bytes': 20000}]
+        S.run_preview_task(S._assemble_segments, record, 'alt.behind', parts, ROOT / 'behind.bin', provider=record)
+        time.sleep(0.15)
+    try:
+        count = left_behind(fetch, 10)
+        check(count < 100, f'{count} objects after 10 closed thumbnail connections')
+    finally:
+        S.PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS = real
+
+
+@test
+def s5_temporary_previews_have_a_count_limit():
+    real, S.PREVIEW_CACHE_MAX_FILES = S.PREVIEW_CACHE_MAX_FILES, 50
+    try:
+        files = [preview_file(f'{n:024x}.jpg', 10, 3600 + 60 * (80 - n)) for n in range(80)]
+        with S._preview_lock:
+            S._preview_tokens.update({f.stem: {'path': str(f), 'created': time.time() - 4000} for f in files})
+        S.cleanup_preview_cache(force=True)
+        left = [f for f in files if f.exists()]
+        check(20 <= len(left) <= 50 and files[-1] in left and files[0] not in left, len(left))
+        check(not [f for f in files if not f.exists() and f.stem in S._preview_tokens], 'kept records of removed files')
+    finally:
+        S.PREVIEW_CACHE_MAX_FILES = real
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
