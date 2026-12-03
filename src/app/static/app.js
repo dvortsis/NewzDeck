@@ -2195,7 +2195,7 @@ function scheduleProgressiveBinaryCompletion(request,generation,attempt=0,reserv
   const delay=attempt<12?Math.min(900,220+attempt*70):attempt<45?1200:attempt<120?1800:2500;
   state.progressiveBinaryTimer=setTimeout(async()=>{
     state.progressiveBinaryTimer=null;if(generation!==state.galleryGeneration||group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken)return;
-    try{const data=await api('/api/articles',{...request,refresh:false,progressive:true},browseRequestOptions());
+    try{const data=await api('/api/articles',{...request,refresh:false,progressive:true,pending_status:true},browseRequestOptions());
       if(generation!==state.galleryGeneration||group!==state.selectedGroup||provider!==state.providerId||session!==state.browseSessionToken)return;
       if(data.smart_binary_pending){state.smartBinaryPending=true;scheduleProgressiveBinaryCompletion(request,generation,attempt+1,reservation);return}
       state.smartBinaryPending=false;progressivePageRequest=null;updateBrowseStop();

@@ -411,6 +411,45 @@ def d4_page_is_sent_before_it_is_indexed():
         S.AppHandler._header_index_settings_values = real_settings
 
 
+@test
+def d4_connection_is_free_while_posts_are_grouped():
+    client = fx.Client(S, fx.FakeProvider())
+    real, busy = S.group_articles, []
+
+    def watched(articles):
+        busy.append(sum(bool(h.get('busy')) for pool in S.BROWSE_HEADER_POOL.pools.values() for h in pool))
+        return real(articles)
+
+    S.group_articles = watched
+    try:
+        check(client.page(1)[0] == 200)
+    finally:
+        S.group_articles = real
+    check(busy == [0], f'connections held while grouping: {busy}')
+
+
+@test
+def d4_waiting_for_a_page_uses_a_small_reply():
+    provider = fx.FakeProvider()
+    client = fx.Client(S, provider)
+    status, page = client.page(1)
+    check(status == 200 and page['articles'])
+    with S.ARTICLE_PAGE_CACHE_LOCK:
+        for key, entry in S.ARTICLE_PAGE_CACHE.items():
+            if key[1] == client.group:
+                entry['payload'] = {**entry['payload'], 'smart_binary_pending': True}
+    commands = len(provider.log)
+    status, waiting = client.page(1, progressive=True, pending_status=True)
+    check(status == 200 and waiting == {'smart_binary_pending': True}, str(waiting)[:200])
+    status, full = client.page(1, progressive=True)
+    check(full['articles'] and len(provider.log) == commands, 'asked the provider again')
+    with S.ARTICLE_PAGE_CACHE_LOCK:
+        for key, entry in S.ARTICLE_PAGE_CACHE.items():
+            if key[1] == client.group:
+                entry['payload'] = {**entry['payload'], 'smart_binary_pending': False}
+    check(len(client.page(1, progressive=True, pending_status=True)[1]['articles']) == len(page['articles']))
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

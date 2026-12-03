@@ -16289,6 +16289,9 @@ class AppHandler(SimpleHTTPRequestHandler):
             if cached and time.time() - float(cached.get("cached_at", 0) or 0) <= ARTICLE_PAGE_CACHE_TTL_SECONDS:
                 payload = dict(cached.get("payload") or {})
                 if not payload.get("smart_binary_pending") or (progressive and (owned or not cancel_check.token)):
+                    if payload.get("smart_binary_pending") and bool(data.get("pending_status")):
+                        cancel_check()
+                        return self._json(200, {"smart_binary_pending": True})
                     grouped = annotate_spam_scores(payload.get("articles") or [])
                     grouped = annotate_cached_thumbnail_urls(provider_id, group, grouped)
                     if media_only:
@@ -16308,6 +16311,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         background_smart = None
         background_video = None
         video_job = ""
+        raw_articles = None
         overview_calls = 0; raw_header_count = 0; first_paint_deferred = False
         pool_started = time.perf_counter()
         try:
@@ -16361,16 +16365,17 @@ class AppHandler(SimpleHTTPRequestHandler):
                     if video_discovery and (fetch_end < high if direction == "oldest" else fetch_start > low):
                         background_video = (fetch_start, fetch_end, list(raw_articles))
                         video_job = secrets.token_hex(12)
-                    processing_started = time.perf_counter()
-                    _apply_cached_name_resolutions(provider_id, group, raw_articles)
-                    grouped_all = group_articles(raw_articles)
-                    articles = []
-                    for item in grouped_all:
-                        nums = [int(seg.get("article", 0) or 0) for seg in (item.get("segments") or [])]
-                        anchor_num = max(nums) if nums else int(item.get("article", 0) or 0)
-                        if start_num <= anchor_num <= end_num:
-                            articles.append(item)
-                    _browse_perf_add(_BROWSER_PERF_SERVER, mode, "article_processing", (time.perf_counter() - processing_started) * 1000.0)
+            # The connection is free again before the slower work on this PC.
+            if raw_articles is not None:
+                processing_started = time.perf_counter()
+                _apply_cached_name_resolutions(provider_id, group, raw_articles)
+                articles = []
+                for item in group_articles(raw_articles):
+                    nums = [int(seg.get("article", 0) or 0) for seg in (item.get("segments") or [])]
+                    anchor_num = max(nums) if nums else int(item.get("article", 0) or 0)
+                    if start_num <= anchor_num <= end_num:
+                        articles.append(item)
+                _browse_perf_add(_BROWSER_PERF_SERVER, mode, "article_processing", (time.perf_counter() - processing_started) * 1000.0)
         except BrowseSessionCancelled:
             raise
         except Exception as exc:
