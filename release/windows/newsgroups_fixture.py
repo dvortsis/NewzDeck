@@ -79,6 +79,7 @@ class FakeProvider:
         self.log, self.open, self.peak, self.refused = [], set(), 0, 0
         self.lock, self.password_ok, self.drop_next = threading.Lock(), True, 0
         self.goodbye = False
+        self.unknown_reply = b'500 unknown command\r\n'
         self.missing_groups = set()
         owner = self
 
@@ -161,7 +162,7 @@ class FakeProvider:
         elif name == 'GROUP':
             out.write(b'211 %d 1 %d %s' % (self.high, self.high, text.split()[1].encode()) + bytes((13, 10)))
         elif name == 'OVER' and not self.over:
-            out.write(b'500 unknown command\r\n')
+            out.write(self.unknown_reply)
         elif name in ('OVER', 'XOVER'):
             low, _, high = text.split()[1].partition('-')
             rows = [self.row(n) for n in range(int(low), int(high or low) + 1)]

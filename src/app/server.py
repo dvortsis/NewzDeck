@@ -2695,16 +2695,19 @@ class NntpClient:
             commands.pop(0)
         last_error = None
         for cmd in commands:
-            # A broken connection cannot answer the older command either.
-            code, msg, lines = self.command_multiline(cmd)
-            if code in (224, 225):
-                return parse_overview(lines, search_filter=search_filter)
-            if code in (420, 423):
-                return []
-            if code in (205, 400):
+            try:
+                code, msg, lines = self.command_multiline(cmd)
+            except OSError as exc:
+                if last_error is None:
+                    raise  # a broken connection cannot answer the older command either
+                raise NntpConnectionLost(str(exc) or "Connection closed by server") from exc
+            if code in (224, 225, 420, 423):
+                if cmd.startswith("XOVER") and last_error is not None:
+                    _OVER_UNSUPPORTED[server] = time.monotonic()
+                return parse_overview(lines, search_filter=search_filter) if code in (224, 225) else []
+            # 400 can mean "unknown command" or "goodbye". Only the older command's answer tells.
+            if code == 205 or (code == 400 and cmd.startswith("XOVER")):
                 raise NntpConnectionLost(f"Connection closed by server: {code} {msg}")
-            if code == 500 and cmd.startswith("OVER"):
-                _OVER_UNSUPPORTED[server] = time.monotonic()
             last_error = f"{code} {msg}"
         raise NntpError(f"Unable to load article overview: {last_error or 'unsupported'}")
 
@@ -2811,10 +2814,21 @@ class NntpClient:
             for raw in lines:
                 yield raw.rstrip(b'\r')
 
+    def _archive_overview_lines(self, low: int, high: int, wire_limit: int, deadline: float, cancel_check):
+        """Like _archive_probe_lines, using the older XOVER when the provider lacks OVER."""
+        if time.monotonic() - _OVER_UNSUPPORTED.get((self.host, self.port), -1e9) >= 3600:
+            lines = self._archive_probe_lines(f'OVER {low}-{high}', wire_limit, deadline, cancel_check)
+            first = next(lines, b'')
+            if first[:3] in (b'', b'224', b'420', b'423'):
+                yield first
+                yield from lines
+                return
+        yield from self._archive_probe_lines(f'XOVER {low}-{high}', wire_limit, deadline, cancel_check)
+
     def archive_header_sample(self, article: int, message_id: str, cancel_check) -> bytes:
         """Verify the segment against the provider before reading a bounded prefix."""
         deadline = time.monotonic() + 4
-        overview = self._archive_probe_lines(f'OVER {article}-{article}', 8 * 1024, deadline, cancel_check)
+        overview = self._archive_overview_lines(article, article, 8 * 1024, deadline, cancel_check)
         if not next(overview, b'').startswith(b'224 '):
             return b''
         record = parse_overview([next(overview, b'')])
@@ -2854,7 +2868,7 @@ class NntpClient:
     def sidecar_sample(self, article: int, message_id: str, filename: str, cancel_check) -> bytes:
         """Read a strictly bounded single-article sidecar (PAR2/SFV/NFO <= 64 KB)."""
         deadline = time.monotonic() + 4
-        overview = self._archive_probe_lines(f'OVER {article}-{article}', 8 * 1024, deadline, cancel_check)
+        overview = self._archive_overview_lines(article, article, 8 * 1024, deadline, cancel_check)
         if not next(overview, b'').startswith(b'224 '):
             return b''
         record = parse_overview([next(overview, b'')])
@@ -17118,7 +17132,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                     return {**result, 'reason': 'Provider did not return a group-local number for its known Message-ID.'}
                 low, high = max(1, article - 256), article + 256
                 response_deadline = min(deadline, time.monotonic() + 3)
-                lines = client._archive_probe_lines(f'OVER {low}-{high}', 320 * 1024, response_deadline, check)
+                lines = client._archive_overview_lines(low, high, 320 * 1024, response_deadline, check)
                 if not next(lines, b'').startswith(b'224 '):
                     return {**result, 'reason': 'Provider did not return an overview for this range.'}
                 headers = []

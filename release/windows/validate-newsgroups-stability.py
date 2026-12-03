@@ -876,6 +876,50 @@ def h1_off_switch():
         S.CONNECTION_BUDGET_ENABLED = True
 
 
+@test
+def d7_every_way_to_refuse_over_still_loads_pages():
+    for number, reply in enumerate((b'400 Unrecognized command', b'500 What?', b'501 Bad command', b'502 Not allowed', b'503 Not supported')):
+        S._OVER_UNSUPPORTED.clear()
+        provider = fx.FakeProvider(over=False)
+        provider.unknown_reply = reply + b'\r\n'
+        client = fx.Client(S, provider, username=f'over{number}')
+        status, data = client.page(1, limit=100)
+        check(status == 200 and data['articles'], (reply, status, data))
+        check(client.page(2, limit=100)[0] == 200)
+        check(provider.log.count('OVER') == 1, f'{reply}: OVER was sent {provider.log.count("OVER")} times')
+        check(provider.log.count('CONNECT') == 1, f'{reply}: reconnected for nothing')
+
+
+@test
+def d7_a_goodbye_is_not_mistaken_for_a_missing_command():
+    S._OVER_UNSUPPORTED.clear()
+    provider = fx.FakeProvider()
+    with S.browse_client(provider.record(username='bye'), probe_capabilities=False) as connection:
+        connection.group('alt.bye')
+        provider.goodbye = True
+        try:
+            connection.overview(1, 10)
+            check(False, 'the goodbye went unnoticed')
+        except S.NntpConnectionLost:
+            pass
+    check(not S._OVER_UNSUPPORTED, 'remembered a passing goodbye as a missing command')
+
+
+@test
+def d7_archive_checks_work_without_over():
+    def row(number):
+        return fx.header_row(number, '"a.part1.rar" yEnc (1/9)', size=700000)
+    for over, reply in ((True, b''), (False, b'400 Unrecognized command\r\n')):
+        S._OVER_UNSUPPORTED.clear()
+        provider = fx.FakeProvider(over=over, row=row, body=lambda target: [b'=ybegin part=1 total=9 line=128 size=6000000 name=a.part1.rar',
+                                                                            b'=ypart begin=1 end=700000'] + [b'x' * 128] * 5400)
+        provider.unknown_reply = reply
+        with S.browse_client(provider.record(username=f'arc{over}'), probe_capabilities=False) as connection:
+            connection.group('alt.arc')
+            data = connection.archive_header_sample(5, f'<{5:024x}@n.invalid>', lambda: None)
+        check(len(data) > 10000, (over, len(data), provider.log))
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
