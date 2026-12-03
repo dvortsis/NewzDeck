@@ -874,18 +874,31 @@ def _article_page_cache_article_budget() -> int:
         return 220000
     return 300000
 
+def _article_page_cache_byte_budget() -> int:
+    return min(400 * 1024 * 1024, _article_page_cache_article_budget() * 1800)
+
+
+def _article_page_bytes(entry: dict[str, Any]) -> int:
+    """Estimate a page's memory. Measured: about 1,450 bytes a post and 350 a part."""
+    size = entry.get("bytes")
+    if size is None:
+        articles = (entry.get("payload") or {}).get("articles") or []
+        size = entry["bytes"] = sum(1450 + 350 * len(a.get("segments") or ()) for a in articles)
+    return size
+
+
 def _trim_article_page_cache_locked() -> None:
-    total_articles = sum(len((entry.get("payload") or {}).get("articles") or []) for entry in ARTICLE_PAGE_CACHE.values())
-    article_budget = _article_page_cache_article_budget()
-    if len(ARTICLE_PAGE_CACHE) <= ARTICLE_PAGE_CACHE_MAX_ENTRIES and total_articles <= article_budget:
+    total = sum(map(_article_page_bytes, ARTICLE_PAGE_CACHE.values()))
+    budget = _article_page_cache_byte_budget()
+    if len(ARTICLE_PAGE_CACHE) <= ARTICLE_PAGE_CACHE_MAX_ENTRIES and total <= budget:
         return
     ordered = sorted(ARTICLE_PAGE_CACHE.items(), key=lambda kv: float(kv[1].get("cached_at", 0) or 0))
-    for key, entry in ordered:
-        if len(ARTICLE_PAGE_CACHE) <= ARTICLE_PAGE_CACHE_MAX_ENTRIES and total_articles <= article_budget:
+    # The newest page stays, because it is being shown or built.
+    for key, entry in ordered[:-1]:
+        if len(ARTICLE_PAGE_CACHE) <= ARTICLE_PAGE_CACHE_MAX_ENTRIES and total <= budget:
             break
-        removed = ARTICLE_PAGE_CACHE.pop(key, None)
-        if removed is not None:
-            total_articles -= len((removed.get("payload") or {}).get("articles") or [])
+        if ARTICLE_PAGE_CACHE.pop(key, None) is not None:
+            total -= _article_page_bytes(entry)
 
 # v3.6.7 browsing-session registry. Thumbnail/full-preview requests carry a
 # short-lived browser-session token so work from a group/view that the user has
@@ -14943,6 +14956,7 @@ def _replace_progressive_browse_page(cache_key, job_field, job_token, cancel_che
             payload = {**current, "smart_binary_pending": False, "video_discovery_pending": False,
                        "smart_binary_background_error": str(error)[:300]}
         ARTICLE_PAGE_CACHE[cache_key] = {"cached_at": time.time(), "payload": payload}
+        _trim_article_page_cache_locked()
 
 
 def _finish_progressive_smart_page(provider_id: str, provider: dict[str, Any], group: str, cache_key, info: dict[str, Any], low: int, high: int, page: int, page_count: int, limit: int, start_num: int, end_num: int, fetch_start: int, fetch_end: int, content_filter: str = "all", seed_articles: list[dict[str, Any]] | None = None, seed_start: int = 0, seed_end: int = 0, *, direction="newest", job_token="", cancel_check=None, header_budget=0) -> None:

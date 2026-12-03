@@ -77,7 +77,7 @@ class Diagnostics:
     events=[]
     def event(self,*args,**kwargs):self.events.append((args,kwargs))
 pool=Pool();cache={};lock=threading.RLock()
-ctx.update({'BROWSE_HEADER_POOL':pool,'ARTICLE_PAGE_CACHE':cache,'ARTICLE_PAGE_CACHE_LOCK':lock,
+ctx.update({'BROWSE_HEADER_POOL':pool,'ARTICLE_PAGE_CACHE':cache,'ARTICLE_PAGE_CACHE_LOCK':lock,'_trim_article_page_cache_locked':lambda:None,
  '_BROWSE_SESSION_LOCK':threading.RLock(),
  'VIDEO_DISCOVERY_TARGET':18,'VIDEO_DISCOVERY_MAX_HEADER_POSITIONS':3600,'VIDEO_DISCOVERY_MAX_PAGES':8,
  '_apply_cached_name_resolutions':lambda *a:None,

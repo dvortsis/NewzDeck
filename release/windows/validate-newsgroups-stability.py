@@ -621,6 +621,31 @@ def d7_changing_a_provider_forgets_its_missing_commands():
     check(not S._OVER_UNSUPPORTED)
 
 
+@test
+def s1_page_cache_is_limited_by_size():
+    post = lambda parts: {'article': 1, 'segments': [{'part': n} for n in range(parts)]}
+    with S.ARTICLE_PAGE_CACHE_LOCK:
+        kept = dict(S.ARTICLE_PAGE_CACHE)
+        S.ARTICLE_PAGE_CACHE.clear()
+        try:
+            budget = S._article_page_cache_byte_budget()
+            check(64 * 1024**2 <= budget <= 400 * 1024**2, budget)
+            # 100-part posts are few in number but large in memory.
+            for n in range(200):
+                S.ARTICLE_PAGE_CACHE[('big', n)] = {'cached_at': n, 'payload': {'articles': [post(2000)] * 20}}
+                S._trim_article_page_cache_locked()
+            total = sum(S._article_page_bytes(e) for e in S.ARTICLE_PAGE_CACHE.values())
+            check(total <= budget, f'{total} over {budget}')
+            check(('big', 199) in S.ARTICLE_PAGE_CACHE and ('big', 0) not in S.ARTICLE_PAGE_CACHE, 'newest must stay')
+            S.ARTICLE_PAGE_CACHE.clear()
+            S.ARTICLE_PAGE_CACHE[('huge', 1)] = {'cached_at': 1, 'payload': {'articles': [post(2_000_000)]}}
+            S._trim_article_page_cache_locked()
+            check(len(S.ARTICLE_PAGE_CACHE) == 1, 'the page being shown must stay')
+        finally:
+            S.ARTICLE_PAGE_CACHE.clear()
+            S.ARTICLE_PAGE_CACHE.update(kept)
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
