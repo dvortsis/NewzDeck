@@ -3711,7 +3711,13 @@ function applyNameResolutionResults(results){
   recordNameResolutionFailures(results);const byKey=new Map((results||[]).filter(r=>r?.resolved&&r.media?.filename).map(r=>[String(r.client_key||''),r]));let changed=0;if(byKey.size){for(const a of state.articles){const r=byKey.get(articleKey(a));if(r&&applyNameResolutionResultToArticle(a,r))changed++}state.articles=coalesceResolvedMultipartArticles(state.articles);articleSummaryStats=null;sortArticles(false);invalidateGalleryThumbnailIndices()}return changed;
 }
 function scheduleObfuscatedNameResolution(){
-  clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;if(state.browseStopped||!state.selectedGroup||state.searchMode||state.nameResolutionInFlight||state.smartBinaryPending)return;const now=Date.now(),delay=Math.max(420,state.nameResolutionBackoffUntil>now?state.nameResolutionBackoffUntil-now:0);const next=automaticNameResolutionCandidates(8);if(!next.items.length){if(state.nameResolutionDeferred.size&&state.nameResolutionBackoffUntil>now)state.nameResolutionTimer=setTimeout(()=>scheduleObfuscatedNameResolution(),delay+50);return}state.nameResolutionTimer=setTimeout(()=>resolveObfuscatedNames({manual:false}),delay);
+  clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;if(state.browseStopped||!state.selectedGroup||state.searchMode||state.nameResolutionInFlight||state.smartBinaryPending)return;const now=Date.now(),delay=Math.max(420,state.nameResolutionBackoffUntil>now?state.nameResolutionBackoffUntil-now:0);
+  // Looking through every loaded post takes a while, so it waits until the list is on screen.
+  state.nameResolutionTimer=setTimeout(()=>{
+    state.nameResolutionTimer=null;const next=automaticNameResolutionCandidates(8);
+    if(!next.items.length){if(state.nameResolutionDeferred.size&&state.nameResolutionBackoffUntil>Date.now())state.nameResolutionTimer=setTimeout(()=>scheduleObfuscatedNameResolution(),delay+50);return}
+    resolveObfuscatedNames({manual:false});
+  },delay);
 }
 function nameResolutionPayload(a){return{client_key:articleKey(a),article:a.article,message_id:a.message_id,subject:a.subject,from:a.from,date:a.date,bytes:a.bytes,multipart:a.multipart,raw_yenc_name:a.raw_yenc_name||'',segments:segmentPayload(a)}}
 function updateNameResolutionActivityDomInPlace(){
@@ -4487,7 +4493,7 @@ function renderList(items){
   els.articlesList.innerHTML=body+'<div class="list-blocks"></div>'+continuousSentinelMarkup();
   renderListBlocks(els.articlesList.querySelector('.list-blocks'),rows);
   els.articlesList.querySelector('.binary-package-filter')?.addEventListener('change',e=>{state.binaryPackageFilter=e.currentTarget.value;saveGroupPreferences({binary_package_filter:state.binaryPackageFilter});renderArticles({preserveScroll:false})});els.articlesList.querySelector('.binary-package-sort')?.addEventListener('change',e=>{state.binaryPackageSort=e.currentTarget.value;saveGroupPreferences({binary_package_sort:state.binaryPackageSort});renderArticles({preserveScroll:false})});const packageMinInput=els.articlesList.querySelector('.binary-package-min-size'),packageMinUnit=els.articlesList.querySelector('.binary-package-min-unit'),applyPackageMinSize=()=>{const value=Math.max(0,Math.min(1000000,Number(packageMinInput?.value||0)||0));state.binaryMinSizeValue=value;state.binaryMinSizeUnit=['MB','GB'].includes(packageMinUnit?.value)?packageMinUnit.value:'MB';saveUiSettings();renderArticles({preserveScroll:false})};packageMinInput?.addEventListener('change',applyPackageMinSize);packageMinInput?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}});packageMinUnit?.addEventListener('change',applyPackageMinSize);
-  els.articlesList.querySelector('.binary-resolve-btn')?.addEventListener('click',()=>resolveObfuscatedNames({manual:true}));updateNewContentBoundaryDom();scheduleObfuscatedNameResolution();
+  els.articlesList.querySelector('.binary-resolve-btn')?.addEventListener('click',()=>resolveObfuscatedNames({manual:true}));updateNewContentBoundaryDom();
 }
 
 function thumbnailTaskKey(index,pkey,role='item',generation=state.galleryGeneration,setKey=''){if(role==='set-cover'&&setKey)return relatedCoverTaskKey(setKey);return `${generation}|${state.thumbnailOrderRevision||0}|${role}|${index}|${pkey}`}
