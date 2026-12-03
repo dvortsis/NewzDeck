@@ -571,6 +571,56 @@ def h2_brief_status_gap_keeps_full_speed():
         S.DOWNLOAD_MANAGER = real
 
 
+@test
+def d7_group_counters_use_one_trip_and_survive_a_missing_group():
+    provider = fx.FakeProvider(delay=0.02)
+    client = fx.Client(S, provider)
+    names = [f'alt.count{n}' for n in range(20)]
+    status, reply = client.post('/api/groups/status', {'provider_id': 'p', 'groups': names})
+    check(status == 200 and [g['name'] for g in reply['groups']] == names, reply)
+    check(reply['groups'][0]['high'] == provider.high)
+    connects = provider.log.count('CONNECT')
+    check(client.post('/api/groups/status', {'provider_id': 'p', 'groups': names})[0] == 200)
+    check(provider.log.count('CONNECT') == connects, 'opened another connection')
+    odd = client.post('/api/groups/status', {'provider_id': 'p', 'groups': ['alt.a' + chr(13) + chr(10) + 'QUIT', 'alt.b c', 'alt.ok']})[1]
+    check([g['name'] for g in odd['groups']] == ['alt.ok'], odd)
+    provider.missing_groups = {'alt.count0', 'alt.count5'}
+    status, reply = client.post('/api/groups/status', {'provider_id': 'p', 'groups': names})
+    check(status == 200 and len(reply['groups']) == 18, len(reply['groups']))
+    provider.missing_groups = set()
+    # A dropped connection is replaced once, without an error.
+    provider.drop_all()
+    status, reply = client.post('/api/groups/status', {'provider_id': 'p', 'groups': names})
+    check(status == 200 and len(reply['groups']) == 20, reply)
+    # A provider that keeps failing is not asked 20 times.
+    provider.drop_all()
+    provider.drop_next = 50
+    before = provider.log.count('CONNECT')
+    status, reply = client.post('/api/groups/status', {'provider_id': 'p', 'groups': names})
+    check(status == 503 and provider.log.count('CONNECT') - before <= 2, (status, provider.log.count('CONNECT') - before))
+    provider.drop_next = 0
+    # A page still opens the right group afterwards.
+    check(client.page(1)[0] == 200)
+
+
+@test
+def d7_accented_subjects_are_readable():
+    row = lambda text: b'7\t' + text + b'\tJos\xe9 <p@x>\tTue, 01 Dec 2026 12:00:00 +0000\t<a@b>\t\t100\t1'
+    read = lambda text: S.parse_overview([row(text)])[0]
+    check(read(b'M\xfcnchen \x96 "a.jpg" yEnc (1/1)')['subject'] == 'M\u00fcnchen \u2013 "a.jpg" yEnc (1/1)')
+    check(read('M\u00fcnchen \u65e5\u672c'.encode())['subject'] == 'M\u00fcnchen \u65e5\u672c')
+    check(read(b'plain')['from'].startswith('Jos\u00e9'))
+    check(read(b'odd \x81\x8d byte')['article'] == 7)
+
+
+@test
+def d7_changing_a_provider_forgets_its_missing_commands():
+    S._OVER_UNSUPPORTED[('h', 1)] = time.monotonic()
+    record = fx.FakeProvider().record(id='forget')
+    S.save_providers([*S.get_providers(), record])
+    check(not S._OVER_UNSUPPORTED)
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

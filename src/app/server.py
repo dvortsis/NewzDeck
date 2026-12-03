@@ -2085,6 +2085,7 @@ def save_providers(providers: list[dict[str, Any]]) -> None:
     global _PROVIDERS_CACHE_MTIME_NS, _PROVIDERS_CACHE
     normalized = [dict(p) for p in providers if isinstance(p, dict)]
     json_write(PROVIDERS_FILE, normalized)
+    _OVER_UNSUPPORTED.clear()
     with _PROVIDERS_CACHE_LOCK:
         _PROVIDERS_CACHE = [dict(p) for p in normalized]
         _PROVIDERS_CACHE_MTIME_NS = _provider_file_mtime_ns()
@@ -2613,6 +2614,23 @@ class NntpClient:
         if selected and selected[0] == group_name:
             return selected[1]
         code, msg = self.command(f"GROUP {group_name}")
+        return self._group_reply(code, msg)
+
+    def groups(self, names: list[str]) -> Iterable[tuple[str, dict[str, int | str] | None]]:
+        """Ask about several groups in one trip. A missing group gives None."""
+        self._selected = None
+        self._send("\r\n".join(f"GROUP {name}" for name in names))
+        for name in names:
+            code, msg = self._read_status()
+            try:
+                yield name, self._group_reply(code, msg)
+            except NntpConnectionLost:
+                raise
+            except NntpError:
+                yield name, None
+
+    @staticmethod
+    def _group_reply(code: int, msg: str) -> dict[str, int | str]:
         if code in (205, 400):
             # RFC 3977: the server is closing this connection, often for being idle.
             raise NntpConnectionLost(f"Connection closed by server: {code} {msg}")
@@ -3141,7 +3159,8 @@ class BrowseHeaderClientPool:
                 client = track(holder["client"])
                 idle = time.monotonic() - float(holder.get("last_used", 0.0))
                 try:
-                    client.confirm_alive(group, 4.0 if idle > 5 else client.timeout)
+                    if group:
+                        client.confirm_alive(group, 4.0 if idle > 5 else client.timeout)
                 except NntpConnectionLost:
                     # Nothing was read yet, so one fresh connection can take over.
                     if cancel_check is not None:
@@ -3228,6 +3247,20 @@ def _post_fits_size(post: dict[str, Any], min_bytes: int, max_bytes: int) -> boo
     return not (min_bytes and size < min_bytes) and not (max_bytes and size > max_bytes)
 
 
+def _overview_text(raw: bytes) -> str:
+    """Read a header line as UTF-8, or field by field as Windows-1252 when it is not."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        fields = []
+        for field in raw.split(b"\t"):
+            try:
+                fields.append(field.decode("utf-8"))
+            except UnicodeDecodeError:
+                fields.append(field.decode("cp1252", errors="replace"))
+        return "\t".join(fields)
+
+
 def parse_overview(lines: Iterable[bytes], *, search_filter: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Decode headers, optionally skipping obvious nonmatches before media detection.
 
@@ -3244,7 +3277,7 @@ def parse_overview(lines: Iterable[bytes], *, search_filter: dict[str, Any] | No
     max_bytes = max(0, int(criteria.get("max_bytes", 0) or 0))
     dates = criteria.get("dates")
     for raw in lines:
-        cols = raw.decode("utf-8", errors="replace").split("\t")
+        cols = _overview_text(raw).split("\t")
         if len(cols) < 5:
             continue
         try:
@@ -16284,21 +16317,31 @@ class AppHandler(SimpleHTTPRequestHandler):
         seen = set()
         for value in raw_names:
             name = str(value or "").strip()[:300]
-            if name and name not in seen:
+            # Names share one request, so a space or line break would misalign the replies.
+            if name and name not in seen and not re.search(r"[\s\x00-\x1f]", name):
                 seen.add(name); names.append(name)
             if len(names) >= 50:
                 break
         if not names:
             return self._json(200, {"groups": [], "elapsed_ms": 0})
-        password = unprotect_secret(provider.get("password_protected", ""))
-        started = time.perf_counter(); groups = []
-        with NntpClient(provider["host"], provider["port"], bool(provider.get("ssl", True)), provider.get("username", ""), password) as client:
-            for name in names:
-                try:
-                    info = client.group(name)
-                    groups.append({"name": name, "articles": int(info.get("count", 0) or 0), "low": int(info.get("low", 0) or 0), "high": int(info.get("high", 0) or 0)})
-                except Exception as exc:
-                    DIAGNOSTICS.event("warning", "browse", f"Background group status failed: {exc}", provider_id=provider_id, group=name)
+        started = time.perf_counter(); found: dict[str, dict[str, Any]] = {}; missing: set[str] = set()
+        for attempt in range(2):
+            remaining = [name for name in names if name not in found and name not in missing]
+            try:
+                with BROWSE_HEADER_POOL.lease(provider, "") as client:
+                    for name, info in client.groups(remaining):
+                        if info is None:
+                            missing.add(name)
+                        else:
+                            found[name] = {"name": name, "articles": int(info.get("count", 0) or 0), "low": int(info.get("low", 0) or 0), "high": int(info.get("high", 0) or 0)}
+                break
+            except (NntpConnectionLost, OSError) as exc:
+                # The warm connection may have died while idle. One fresh try is enough.
+                if attempt:
+                    if not found:
+                        raise
+                    DIAGNOSTICS.event("warning", "browse", f"Background group status stopped early: {exc}", provider_id=provider_id)
+        groups = [found[name] for name in names if name in found]
         return self._json(200, {"groups": groups, "elapsed_ms": round((time.perf_counter() - started) * 1000)})
 
     def articles_api(self, data: dict[str, Any]):

@@ -4,15 +4,10 @@ Branch `feature/newsgroups-stability`. Local commits only. Never push without th
 
 Approved plan: [NEWSGROUPS_PLAN.md](NEWSGROUPS_PLAN.md).
 
-**Done:** Phase 1, Checkpoint A, 2.1 to 2.4. See [the progress log](NEWSGROUPS_PROGRESS.md).
+**Done:** Phase 1, Checkpoint A, Phase 2 (2.1 to 2.5). See [the progress log](NEWSGROUPS_PROGRESS.md).
 
-## Rest of Phase 2
 
-| Step | What to do | Watch out for |
-| --- | --- | --- |
-| 2.5 (D7) | Clear `_OVER_UNSUPPORTED` when a provider is saved, deleted or reconnected. Send group counter checks together over the pool. Read subjects as UTF-8, then Windows-1252 | One missing group must not stop the others. A dropped connection retries once, then stops |
-
-Then continue with Phase 3: 3.1 list window, 3.2 50,000-post pause and Continue, 3.3 connection budget, 3.4 page cache size limit, Checkpoint B.
+**Next:** Phase 3: 3.1 list window, 3.2 50,000-post pause and Continue, 3.3 connection budget, 3.4 page cache size limit, Checkpoint B.
 
 ## Later notes
 

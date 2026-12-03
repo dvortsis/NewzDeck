@@ -79,6 +79,7 @@ class FakeProvider:
         self.log, self.open, self.peak, self.refused = [], set(), 0, 0
         self.lock, self.password_ok, self.drop_next = threading.Lock(), True, 0
         self.goodbye = False
+        self.missing_groups = set()
         owner = self
 
         class Handler(socketserver.StreamRequestHandler):
@@ -154,6 +155,8 @@ class FakeProvider:
             out.write(b'281 ok\r\n' if self.password_ok else b'481 wrong password\r\n')
         elif name == 'CAPABILITIES':
             out.write(('101 list\r\n' + '\r\n'.join(self.capabilities) + '\r\n.\r\n').encode())
+        elif name == 'GROUP' and text.split()[1] in self.missing_groups:
+            out.write(b'411 no such group\r\n')
         elif name == 'GROUP':
             out.write(b'211 %d 1 %d %s' % (self.high, self.high, text.split()[1].encode()) + bytes((13, 10)))
         elif name == 'OVER' and not self.over:

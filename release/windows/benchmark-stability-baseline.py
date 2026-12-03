@@ -21,7 +21,7 @@ def load_parser():
     tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
     functions = {
         'decode_header_value', 'parse_overview', 'detect_media',
-        '_recognized_media_mime', 'multipart_info',
+        '_recognized_media_mime', 'multipart_info', '_overview_text',
     }
     constants = {
         'MEDIA_RE', 'BINARY_FILE_RE', 'COMMON_BINARY_EXTS', 'PART_PATTERN',

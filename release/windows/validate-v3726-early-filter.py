@@ -5,7 +5,7 @@ import ast, email.header, pathlib, re
 from typing import Any, Iterable
 root=pathlib.Path(__file__).resolve().parents[2]
 src=(root/'src/app/server.py').read_text(encoding='utf-8');tree=ast.parse(src)
-fns=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('parse_overview','_part_may_fit_size')]
+fns=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('parse_overview','_part_may_fit_size','_overview_text')]
 counters={'media':0, 'multipart':0}
 def decode(value):
     chunks=email.header.decode_header(value)

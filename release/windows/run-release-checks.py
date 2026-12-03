@@ -40,6 +40,9 @@ def run(item):
     return item, code, output, time.time() - started
 
 
+sys.stdout.reconfigure(errors="replace")
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument('--only', default='')
