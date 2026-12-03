@@ -79,6 +79,67 @@ def t1_cancel_check_still_stops_old_work():
         raise AssertionError('Stop did not cancel')
 
 
+@test
+def s4_dropped_connection_is_replaced_silently():
+    provider = fx.FakeProvider()
+    client = fx.Client(S, provider)
+    check(client.page(1)[0] == 200, 'first page failed')
+    provider.drop_all()
+    status, data = client.page(2)
+    check(status == 200, f'page after a drop returned {status}: {data.get("error")}')
+    # Some providers say goodbye with a 400 line before closing.
+    provider.log.clear()
+    provider.goodbye = True
+    status, data = client.page(3)
+    check(status == 200, f'page after a 400 goodbye returned {status}: {data.get("error")}')
+    check(provider.log.count('CONNECT') == 1, f'reconnected {provider.log.count("CONNECT")} times')
+
+
+@test
+def s4_reused_connection_does_not_repeat_group():
+    provider = fx.FakeProvider()
+    client = fx.Client(S, provider)
+    client.page(1)
+    provider.log.clear()
+    client.page(2)
+    check(provider.log == ['GROUP', 'OVER'], provider.log)
+
+
+@test
+def s4_error_codes_say_whether_to_retry():
+    provider = fx.FakeProvider()
+    client = fx.Client(S, provider)
+    provider.password_ok = False
+    status, data = client.page(1)
+    check(status == 400 and data.get('code') == 'authentication', (status, data))
+    check(provider.log.count('CONNECT') == 1, 'a wrong password was tried again')
+    provider.password_ok = True
+    provider.drop_next = 50
+    status, data = client.page(2)
+    check(status == 503 and data.get('code') == 'connection', (status, data))
+    check('local' not in data['error'], data['error'])
+    check(provider.log.count('CONNECT') <= 3, 'kept reconnecting')
+    provider.drop_next = 0
+    check(client.page(3)[0] == 200, 'did not recover')
+    status, data = client.post('/api/articles', {'provider_id': 'p', 'group': ''})
+    check(status == 400, (status, data))
+
+
+@test
+def d7_over_is_not_retried_when_missing():
+    provider = fx.FakeProvider(over=False)
+    client = fx.Client(S, provider)
+    client.page(1)
+    provider.log.clear()
+    client.page(2)
+    check(provider.log == ['GROUP', 'XOVER'], provider.log)
+
+
+@test
+def d2_encryption_settings_are_shared():
+    check(S._shared_ssl_context() is S._shared_ssl_context(), 'built twice')
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

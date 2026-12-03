@@ -232,7 +232,7 @@ def main():
                 # Non-indexed group still errors cleanly when offline (does not fabricate results)
                 unindexed_scope = {"provider_id": "p-idx", "group": "alt.idx.notindexed", "browse_session": "offline-idx.2"}
                 post_json(port, "/api/browse/session", unindexed_scope)
-                err_res = post_json(port, "/api/articles", {**unindexed_scope, "limit": 100, "page": 1}, status=400)
+                err_res = post_json(port, "/api/articles", {**unindexed_scope, "limit": 100, "page": 1}, status=503)
                 assert err_res.get("error"), err_res
 
                 # Search endpoint & rebuild & clear preserve bookmarks/saved_searches

@@ -237,7 +237,8 @@ VIDEO_THUMB_SAMPLE_MB = 24
 PREVIEW_WORKER_COUNT = 80
 PREVIEW_SOCKET_TIMEOUT = 7.0
 BROWSE_HEADER_POOL_SIZE = 2
-BROWSE_HEADER_IDLE_CLOSE_SECONDS = 10.0
+BROWSE_HEADER_IDLE_CLOSE_SECONDS = 60.0
+BROWSE_HEADER_IDLE_CLOSE_SMALL_ACCOUNT_SECONDS = 10.0
 SMART_BROWSE_WORKER_COUNT = 2
 PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS = 3.0
 NAME_RESOLUTION_WORKER_COUNT = 3
@@ -869,13 +870,15 @@ def register_browse_session(provider_id: str, group: str, token: str, *, stop: b
             if current["stopped"] or current["group"] != group or current["provider"] != provider_id:
                 raise BrowseSessionCancelled("Browsing request superseded by a newer newsgroup session")
             return {"ok": True, "provider_id": provider_id, "group": group, "browse_session": token}
-        if current:
-            for client in current["clients"]:
-                client.abort()
         _BROWSE_SESSIONS[owner] = {
             "token": token, "sequence": sequence, "provider": provider_id, "group": group,
             "stopped": stop, "clients": set(), "updated": time.monotonic(),
         }
+        # Replace the record before closing sockets. Cancellation checks do not take
+        # the lock, so a closed socket must already belong to a replaced session.
+        if current:
+            for client in current["clients"]:
+                client.abort()
         if len(_BROWSE_SESSIONS) > 512:
             stale = sorted(_BROWSE_SESSIONS, key=lambda key: _BROWSE_SESSIONS[key]["updated"])
             for victim in stale:
@@ -2110,6 +2113,9 @@ def decode_header_value(value: str) -> str:
 class NntpError(RuntimeError):
     pass
 
+class NntpConnectionLost(NntpError):
+    """The provider closed the connection before answering."""
+
 class SegmentFetchError(NntpError):
     """Structured failure for one article segment across one or more providers."""
     def __init__(self, message: str, *, code: str = "segment_failed", label: str = "Segment unavailable", retryable: bool = False, suggestion: str = "", attempts: list[dict[str, Any]] | None = None):
@@ -2314,6 +2320,21 @@ def _download_article_cache_budget_mb(active_jobs: int = 1) -> tuple[int, int]:
     per_job = max(DOWNLOAD_ARTICLE_CACHE_MIN_PER_JOB_MB, min(512, total // jobs))
     return total, per_job
 
+_SSL_CONTEXT_LOCK = threading.Lock()
+_SSL_CONTEXT: tuple[float, ssl.SSLContext] | None = None
+
+def _shared_ssl_context() -> ssl.SSLContext:
+    """Reuse the verified TLS settings. Building them costs about 22 ms per connection."""
+    global _SSL_CONTEXT
+    with _SSL_CONTEXT_LOCK:
+        # Rebuild hourly so newly trusted certificates are picked up.
+        if _SSL_CONTEXT is None or time.monotonic() - _SSL_CONTEXT[0] > 3600:
+            _SSL_CONTEXT = (time.monotonic(), ssl.create_default_context())
+        return _SSL_CONTEXT[1]
+
+# Servers that rejected OVER as an unknown command. Forgotten after an hour.
+_OVER_UNSUPPORTED: dict[tuple[str, int], float] = {}
+
 class NntpClient:
     def __init__(self, host: str, port: int, use_ssl: bool, username: str = "", password: str = "", timeout: float = 20.0, probe_capabilities: bool = True):
         self.host = host
@@ -2332,6 +2353,7 @@ class NntpClient:
         self.probe_capabilities = probe_capabilities
         self._aborted = False
         self._state_lock = threading.RLock()
+        self._selected: tuple[str, dict[str, int | str]] | None = None
 
     def __enter__(self):
         self.connect()
@@ -2361,7 +2383,7 @@ class NntpClient:
             with self._state_lock:
                 if self._aborted:
                     raise BrowseSessionCancelled("Browsing connection cancelled")
-                conn = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False) if self.use_ssl else raw
+                conn = _shared_ssl_context().wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False) if self.use_ssl else raw
                 self.sock = conn
             if self.use_ssl:
                 conn.do_handshake()
@@ -2466,7 +2488,7 @@ class NntpClient:
         else:
             line = self.file.readline()
         if not line:
-            raise NntpError("Connection closed by server")
+            raise NntpConnectionLost("Connection closed by server")
         return line.rstrip(b"\r\n")
 
     def _read_status(self) -> tuple[int, str]:
@@ -2497,8 +2519,28 @@ class NntpClient:
             return code, msg, self._read_multiline()
         return code, msg, []
 
+    def confirm_alive(self, group_name: str, timeout: float) -> None:
+        """Select the group on a reused connection, failing fast if it died while idle.
+
+        The answer is handed to the next group() call, so this adds no round trip.
+        """
+        self.sock.settimeout(timeout)
+        try:
+            self._selected = None
+            selected = self.group(group_name)
+        except (ConnectionError, TimeoutError, ssl.SSLError, OSError) as exc:
+            raise NntpConnectionLost(str(exc) or "Connection closed by server") from exc
+        self.sock.settimeout(self.timeout)
+        self._selected = (group_name, selected)
+
     def group(self, group_name: str) -> dict[str, int | str]:
+        selected, self._selected = self._selected, None
+        if selected and selected[0] == group_name:
+            return selected[1]
         code, msg = self.command(f"GROUP {group_name}")
+        if code in (205, 400):
+            # RFC 3977: the server is closing this connection, often for being idle.
+            raise NntpConnectionLost(f"Connection closed by server: {code} {msg}")
         if code != 211:
             raise NntpError(f"Unable to open group: {code} {msg}")
         parts = msg.split()
@@ -2526,20 +2568,23 @@ class NntpClient:
     def overview(self, start: int, end: int, *, search_filter: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         if end < start:
             return []
+        server = (self.host, self.port)
         commands = [f"OVER {start}-{end}", f"XOVER {start}-{end}"]
+        if time.monotonic() - _OVER_UNSUPPORTED.get(server, -1e9) < 3600:
+            commands.pop(0)
         last_error = None
         for cmd in commands:
-            try:
-                code, msg, lines = self.command_multiline(cmd)
-                if code in (224, 225):
-                    return parse_overview(lines, search_filter=search_filter)
-                if code == 423:
-                    return []
-                last_error = f"{code} {msg}"
-            except Exception as exc:
-                if self._aborted:
-                    raise
-                last_error = str(exc)
+            # A broken connection cannot answer the older command either.
+            code, msg, lines = self.command_multiline(cmd)
+            if code in (224, 225):
+                return parse_overview(lines, search_filter=search_filter)
+            if code in (420, 423):
+                return []
+            if code in (205, 400):
+                raise NntpConnectionLost(f"Connection closed by server: {code} {msg}")
+            if code == 500 and cmd.startswith("OVER"):
+                _OVER_UNSUPPORTED[server] = time.monotonic()
+            last_error = f"{code} {msg}"
         raise NntpError(f"Unable to load article overview: {last_error or 'unsupported'}")
 
     def compressed_overview(self, start: int, end: int, *, search_filter: dict[str, Any]) -> list[dict[str, Any]] | None:
@@ -2907,7 +2952,8 @@ class BrowseHeaderClientPool:
     Page loads used to reconnect/authenticate/select the group for every request.
     Two short-lived pooled connections remove that setup latency while still
     leaving the overwhelming majority of a high-connection account available to
-    previews/downloads. Idle sessions are closed automatically after ten seconds.
+    previews/downloads. Idle sessions close after a minute, or after ten seconds on
+    accounts with few connections.
     """
     def __init__(self, max_per_provider: int = BROWSE_HEADER_POOL_SIZE):
         self.max_per_provider = max(1, int(max_per_provider))
@@ -2964,13 +3010,14 @@ class BrowseHeaderClientPool:
             try: old.cancel()
             except Exception: pass
         marker = object(); holder["idle_marker"] = marker
+        seconds = float(holder.get("idle_seconds", BROWSE_HEADER_IDLE_CLOSE_SECONDS))
         def expire() -> None:
             client = None
             with self.cond:
                 if holder.get("busy") or holder.get("idle_marker") is not marker:
                     return
                 idle = time.monotonic() - float(holder.get("last_used", 0.0))
-                if idle < BROWSE_HEADER_IDLE_CLOSE_SECONDS - 0.05:
+                if idle < seconds - 0.05:
                     return
                 holder["closed"] = True; holder["idle_timer"] = None; holder["idle_marker"] = None
                 client = holder.get("client"); holder["client"] = None
@@ -2982,7 +3029,7 @@ class BrowseHeaderClientPool:
                 if client: client.close()
             except Exception:
                 pass
-        timer = threading.Timer(BROWSE_HEADER_IDLE_CLOSE_SECONDS, expire)
+        timer = threading.Timer(seconds, expire)
         timer.daemon = True; holder["idle_timer"] = timer; timer.start()
 
     def acquire(self, provider: dict[str, Any], group: str, cancel_check=None, tracking=None) -> tuple[tuple[Any, ...], dict[str, Any], NntpClient]:
@@ -3009,20 +3056,35 @@ class BrowseHeaderClientPool:
                     if remaining <= 0:
                         raise TimeoutError("Timed out waiting for an interactive NNTP header connection")
                     self.cond.wait(timeout=min(0.05 if cancel_check is not None else 0.25, remaining))
+        def track(client: NntpClient) -> NntpClient:
+            if cancel_check is not None:
+                tracking.enter_context(cancel_check.track(client))
+            return client
         try:
-            if create:
+            client = None
+            if not create:
+                client = track(holder["client"])
+                idle = time.monotonic() - float(holder.get("last_used", 0.0))
+                try:
+                    client.confirm_alive(group, 4.0 if idle > 5 else client.timeout)
+                except NntpConnectionLost:
+                    # Nothing was read yet, so one fresh connection can take over.
+                    if cancel_check is not None:
+                        cancel_check()
+                    if holder.get('retired'):
+                        raise BrowseSessionCancelled('Provider connection was replaced')
+                    client.close()
+                    client = None
+            if client is None:
                 password = unprotect_secret(provider.get("password_protected", ""))
                 client = NntpClient(provider["host"], provider["port"], bool(provider.get("ssl", True)), provider.get("username", ""), password, timeout=15.0, probe_capabilities=False)
                 holder["client"] = client
-            else:
-                client = holder["client"]
-            if cancel_check is not None:
-                tracking.enter_context(cancel_check.track(client))
-            if create:
-                client.connect(cancel_check=cancel_check)
+                track(client).connect(cancel_check=cancel_check)
             if holder.get('retired'):
                 raise BrowseSessionCancelled('Provider connection was replaced')
             holder["last_used"] = time.monotonic()
+            small = max(1, int(provider.get("connections", 20) or 20)) < 8
+            holder["idle_seconds"] = BROWSE_HEADER_IDLE_CLOSE_SMALL_ACCOUNT_SECONDS if small else BROWSE_HEADER_IDLE_CLOSE_SECONDS
             return key, holder, client
         except Exception:
             if tracking is not None:
@@ -14450,6 +14512,36 @@ def _user_safe_error_message(exc: Exception, *, operation: str = "request") -> s
     return text or "The operation could not be completed."
 
 
+_PROVIDER_ERROR_TEXT = {
+    "connection": "Your news provider closed the connection. Try again in a moment.",
+    "timeout": "Your news provider did not answer in time. Try again in a moment.",
+    "connection_refused": "Your news provider refused the connection. Try again in a moment.",
+    "dns": "Your news provider's address could not be found. Check your internet connection.",
+    "tls": "A secure connection to your news provider could not be made.",
+    "connection_limit": "Your news provider says too many connections are open. Try again in a moment.",
+}
+_PROVIDER_ERROR_PATHS = ("/api/articles", "/api/groups", "/api/group-search/", "/api/preview/", "/api/thumbnail/")
+
+
+def _provider_error_reply(path: str, exc: Exception) -> tuple[int, dict[str, Any]] | None:
+    """Tell the page whether a provider problem is worth retrying.
+
+    Passing problems return 503. Everything else keeps 400 so a wrong password
+    or missing article is never retried. Other pages talk to local services and
+    keep their own wording.
+    """
+    if not path.startswith(_PROVIDER_ERROR_PATHS):
+        return None
+    if not isinstance(exc, (NntpError, ConnectionError, TimeoutError, ssl.SSLError, socket.gaierror)):
+        return None
+    code = classify_nntp_failure(exc)["code"]
+    if isinstance(exc, NntpConnectionLost):
+        code = "connection"
+    if code in _PROVIDER_ERROR_TEXT:
+        return 503, {"error": _PROVIDER_ERROR_TEXT[code], "code": code, "retryable": True}
+    return 400, {"error": _user_safe_error_message(exc), "code": code, "retryable": False}
+
+
 def _probe_local_newzdeck_backend(port: int, timeout: float = 0.35) -> dict[str, Any] | None:
     """Probe another localhost NewzDeck backend without trusting the shared port file."""
     try:
@@ -15563,6 +15655,9 @@ class AppHandler(SimpleHTTPRequestHandler):
                 DIAGNOSTICS.event("warning", "http", "Request failed", path=parsed.path, error=str(exc))
             except Exception:
                 pass
+            reply = _provider_error_reply(parsed.path, exc)
+            if reply is not None:
+                return self._json(*reply)
             return self._json(400, {"error": _user_safe_error_message(exc)})
         except Exception as exc:
             safe_print("Unexpected error:", repr(exc))
@@ -16047,7 +16142,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             if isinstance(exc, (TimeoutError, socket.timeout)) or "timed out" in str(exc).casefold():
                 _browse_perf_counter(mode, "article_timeouts", 1)
             acct = _provider_account_key(provider)
-            if not bool(data.get("require_online")) and HEADER_INDEX.has_group_data(acct, group):
+            # Saved headers stand in for an unreachable provider, not for a program error.
+            if isinstance(exc, (NntpError, OSError)) and not bool(data.get("require_online")) and HEADER_INDEX.has_group_data(acct, group):
                 offline = HEADER_INDEX.browse_offline(
                     acct, group, limit=limit, page=requested_page, direction=direction
                 )

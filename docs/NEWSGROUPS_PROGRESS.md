@@ -24,3 +24,5 @@ Measured December 2, 2026 with `release/windows/benchmark-newsgroups.py`. All 48
 | Step | Result | Surprise | Next |
 | --- | --- | --- | --- |
 | 0 Safe start | Saved the working copy. Added the test provider, benchmark and one-command release checks | Encryption and compression are not in the test provider yet. Gauges move into the steps that use them | 1.1 |
+| 1.1 Decode lock (T1) | 6 at once: 10 → 45 MB/s. 16 at once: 9 → 48 | Stop closed connections before marking the session stopped, so work could report a network error instead of "stopped". Order reversed | 1.2 |
+| 1.2, 1.3 Dropped connections (S4, D2, part of D7) | A dropped connection is replaced silently. Passing provider problems return 503 and are retried. A wrong password is never retried. `OVER` is not re-tried when missing | One old test expected error 400 for an unreachable provider. It now expects 503 | 1.4 |

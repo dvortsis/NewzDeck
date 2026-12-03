@@ -78,6 +78,7 @@ class FakeProvider:
         self.max_connections, self.row, self.body = max_connections, row, body or (lambda target: None)
         self.log, self.open, self.peak, self.refused = [], set(), 0, 0
         self.lock, self.password_ok, self.drop_next = threading.Lock(), True, 0
+        self.goodbye = False
         owner = self
 
         class Handler(socketserver.StreamRequestHandler):
@@ -140,6 +141,10 @@ class FakeProvider:
         self.log.append(name)
         if self.delay:
             time.sleep(self.delay)
+        if self.goodbye:
+            self.goodbye = False
+            out.write(b'400 idle timeout, closing\r\n')
+            return False
         if self.drop_next:
             self.drop_next -= 1
             return False
@@ -150,7 +155,7 @@ class FakeProvider:
         elif name == 'CAPABILITIES':
             out.write(('101 list\r\n' + '\r\n'.join(self.capabilities) + '\r\n.\r\n').encode())
         elif name == 'GROUP':
-            out.write(b'211 %d 1 %d alt.x\r\n' % (self.high, self.high))
+            out.write(b'211 %d 1 %d %s' % (self.high, self.high, text.split()[1].encode()) + bytes((13, 10)))
         elif name == 'OVER' and not self.over:
             out.write(b'500 unknown command\r\n')
         elif name in ('OVER', 'XOVER'):
@@ -172,8 +177,11 @@ class FakeProvider:
 class Client:
     """Talk to a running NewzDeck server the way the page does."""
 
-    def __init__(self, server, provider, group='alt.x', **record):
-        self.group = group
+    made = 0
+
+    def __init__(self, server, provider, group='', **record):
+        Client.made += 1  # a new group per client, so pages never come from another test's cache
+        self.group = group or f'alt.x{Client.made}'
         server.get_providers = lambda: [provider.record(**record)]
         self.httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.AppHandler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
