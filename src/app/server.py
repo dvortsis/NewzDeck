@@ -897,12 +897,20 @@ class BrowseCancellation:
         self.preempted = False
         self.clients = set()
 
+    def _live(self) -> bool:
+        current = _BROWSE_SESSIONS.get(self.owner)
+        valid = not self.token or (current and not current["stopped"] and current["token"] == self.token
+                                   and current["group"] == self.group and current["provider"] == self.provider)
+        return bool(valid and not self.disconnected and not self.preempted)
+
     def __call__(self) -> None:
+        # Runs for every decoded line, so live work must not queue for the lock.
+        # Session records are replaced, never edited, so this read is consistent.
+        # Callers that publish a result hold the lock themselves.
+        if self._live():
+            return
         with _BROWSE_SESSION_LOCK:
-            current = _BROWSE_SESSIONS.get(self.owner)
-            valid = not self.token or (current and not current["stopped"] and current["token"] == self.token
-                                       and current["group"] == self.group and current["provider"] == self.provider)
-            if valid and not self.disconnected and not self.preempted:
+            if self._live():
                 return
             if self.on_cancel:
                 self.on_cancel()
