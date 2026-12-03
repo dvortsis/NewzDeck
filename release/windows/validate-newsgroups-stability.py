@@ -920,6 +920,30 @@ def d7_archive_checks_work_without_over():
         check(len(data) > 10000, (over, len(data), provider.log))
 
 
+@test
+def s4_a_drop_while_loading_a_photo_is_not_a_missing_photo():
+    provider = fx.FakeProvider(body=part_body)
+    fx.Client(S, provider, username='lost')
+    record = S.get_providers()[0]
+
+    def fetch(name):
+        parts = [{'article': 5, 'message_id': '<lost@x>', 'part': 1, 'bytes': 20000}]
+        return S.run_preview_task(S._assemble_segments, record, 'alt.lost', parts, ROOT / name, provider=record)
+    fetch('lost-0.bin')
+    for number in range(1, 3):  # the warm connection dies while idle, then while asking
+        if number == 1:
+            provider.drop_all()
+        else:
+            provider.drop_next = 1
+        check(fetch(f'lost-{number}.bin')[0] == 20000)
+    provider.body = lambda target: None
+    try:
+        fetch('lost-3.bin')
+        check(False, 'a missing article was not reported')
+    except S.NntpError as exc:
+        check(S.classify_nntp_failure(exc)['code'] == 'article_missing', exc)
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

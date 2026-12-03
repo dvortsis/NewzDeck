@@ -2573,12 +2573,12 @@ class NntpClient:
     def _send(self, command: str):
         sock = self.sock
         if not sock:
-            raise NntpError("Not connected")
+            raise NntpConnectionLost("Not connected")
         sock.sendall(command.encode("utf-8") + b"\r\n")
 
     def _readline(self) -> bytes:
         if not self.file:
-            raise NntpError("Not connected")
+            raise NntpConnectionLost("Not connected")
         if self._read_ahead:
             nl = self._read_ahead.find(b"\n")
             if nl >= 0:
@@ -4144,12 +4144,16 @@ def retrieve_segment_body(client: NntpClient, segment: dict[str, Any]) -> list[b
     if article is not None and str(article).strip():
         try:
             return client.body(int(article))
+        except (NntpConnectionLost, OSError):
+            raise  # a lost connection says nothing about the article
         except Exception as exc:
             first_error = exc
     message_id = str(segment.get("message_id", "") or "").strip()
     if message_id:
         try:
             return client.body(message_id)
+        except (NntpConnectionLost, OSError):
+            raise
         except Exception as exc:
             if first_error:
                 raise NntpError(f"Article body unavailable by number or Message-ID: {first_error}; {exc}")
@@ -4178,6 +4182,8 @@ def retrieve_segment_body_iter(client: NntpClient, segment: dict[str, Any]):
                 yielded = True
                 yield line
             return
+        except (NntpConnectionLost, OSError):
+            raise  # a lost connection says nothing about the article
         except Exception as exc:
             if yielded:
                 raise
@@ -4186,6 +4192,8 @@ def retrieve_segment_body_iter(client: NntpClient, segment: dict[str, Any]):
         try:
             yield from client.body_iter(message_id)
             return
+        except (NntpConnectionLost, OSError):
+            raise
         except Exception as exc:
             if first_error:
                 raise NntpError(f"Article body unavailable by number or Message-ID: {first_error}; {exc}")
