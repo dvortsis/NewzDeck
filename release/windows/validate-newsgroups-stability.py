@@ -337,6 +337,80 @@ def s8_idle_web_connections_end():
         S.AppHandler.IDLE_SECONDS = before
 
 
+def index_posts(first, count):
+    return [{'article': n, 'message_id': f'<{n}@x>', 'subject': f'Album "IMG_{n}.jpg" yEnc (1/1)', 'from': 'P <p@x>',
+             'date': f'Tue, 01 Dec 2026 {n // 3600 % 24:02d}:{n // 60 % 60:02d}:{n % 60:02d} +0000', 'bytes': 739000,
+             'media': {'kind': 'image', 'filename': f'IMG_{n}.jpg', 'extension': 'jpg'}, 'complete': True,
+             'segments': [{'article': n, 'message_id': f'<{n}@x>', 'part': 1, 'bytes': 739000}],
+             'segment_count': 1, 'segment_total': 1} for n in range(first, first + count)]
+
+
+@test
+def s3_full_index_saves_quickly():
+    import sqlite3
+    from header_index import LocalHeaderIndex
+    folder = ROOT / 'idx'
+    folder.mkdir()
+    store = LocalHeaderIndex(folder)
+    store.set_group_enabled('a', 'alt.x', True)
+    slow, number, trims = [], 1, 0
+    while trims < 4:
+        started = time.perf_counter()
+        result = store.ingest_articles('a', 'alt.x', index_posts(number, 1500), range_start=number, range_end=number + 1499,
+                                       group_low=1, group_high=10**7, limit_mb=32)
+        slow.append((time.perf_counter() - started) * 1000)
+        trims += bool(result['evicted'])
+        number += 1500
+    check(max(slow) < 2500, f'slowest save {max(slow):.0f} ms')
+    check(store.disk_usage_bytes() < 32 * 1024 * 1024 * 1.3, store.disk_usage_bytes())
+    status = store.status('a', 'alt.x')
+    check(status['group']['high_article'] == number - 1, 'newest posts were removed')
+    found = store.search('a', f'IMG_{number - 1}')
+    check(found['total'] == 1 and store.search('a', 'IMG_1.jpg')['total'] == 0, found['total'])
+    check(store.rebuild()['ok'], 'the index failed its integrity check')
+
+
+@test
+def s3_old_index_files_still_work():
+    import sqlite3
+    from contextlib import closing
+    from header_index import LocalHeaderIndex
+    folder = ROOT / 'idx-old'
+    folder.mkdir()
+    with closing(sqlite3.connect(folder / LocalHeaderIndex.DB_NAME)) as conn:
+        conn.execute('PRAGMA auto_vacuum=NONE')
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('CREATE TABLE filler (x)')
+        conn.commit()
+    store = LocalHeaderIndex(folder)
+    store.set_group_enabled('a', 'alt.x', True)
+    for number in range(1, 9001, 1500):
+        store.ingest_articles('a', 'alt.x', index_posts(number, 1500), limit_mb=-2_000_000)
+    check(store.disk_usage_bytes() < 3_500_000, store.disk_usage_bytes())
+    check(store.search('a', 'IMG_9000')['total'] == 1 and store.rebuild()['ok'])
+
+
+@test
+def d4_page_is_sent_before_it_is_indexed():
+    client = fx.Client(S, fx.FakeProvider())
+    saved, real = [], S.HEADER_INDEX.ingest_articles
+    real_settings, S.AppHandler._header_index_settings_values = S.AppHandler._header_index_settings_values, lambda self: (True, 256)
+    S.HEADER_INDEX.ingest_articles = lambda *a, **k: (time.sleep(0.8), saved.append(1))
+    try:
+        started = time.perf_counter()
+        check(client.page(1)[0] == 200)
+        check(time.perf_counter() - started < 0.6, 'the page waited for the index')
+        S.HEADER_INDEX_WRITER.settled()
+        check(saved == [1], saved)
+        for number in range(200):
+            S.HEADER_INDEX_WRITER.submit('a', 'g', [])
+        check(len(S.HEADER_INDEX_WRITER.pending) <= S.HEADER_INDEX_WRITER.MAX_PENDING, 'the waiting list has no limit')
+        S.HEADER_INDEX_WRITER.pending.clear()
+    finally:
+        S.HEADER_INDEX.ingest_articles = real
+        S.AppHandler._header_index_settings_values = real_settings
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

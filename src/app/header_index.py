@@ -125,6 +125,8 @@ class LocalHeaderIndex:
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path, timeout=4.0)) as conn:
             conn.row_factory = sqlite3.Row
+            # Takes effect only while the file is new.
+            conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA busy_timeout=4000")
@@ -308,43 +310,68 @@ class LocalHeaderIndex:
             (cnt, lo, hi, clipped_json, account_key, group_name),
         )
 
+    @staticmethod
+    def _page_stats(conn: sqlite3.Connection) -> tuple[int, int, int]:
+        """Return page size, total pages and free pages."""
+        return tuple(int(conn.execute(f"PRAGMA {name}").fetchone()[0]) for name in ("page_size", "page_count", "freelist_count"))
+
     def _enforce_storage_cap(self, conn: sqlite3.Connection, limit_bytes: int) -> int:
-        evicted = 0
+        """Remove the oldest posts until the index fills at most 90% of its limit.
+
+        SQLite reuses the space of removed rows, so the file is never rewritten.
+        Trimming well below the limit means most saves do not trim at all.
+        """
         cap = max(256 * 1024, int(limit_bytes))
-        if self.disk_usage_bytes() <= cap:
+        size, pages, free = self._page_stats(conn)
+        if (pages - free) * size <= cap:
+            self._shrink_file(conn, cap)
             return 0
-        try:
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        except sqlite3.Error:
-            pass
-        for _ in range(80):
-            if self.disk_usage_bytes() <= cap:
+        target = cap * 0.9
+        evicted = 0
+        for _ in range(12):
+            size, pages, free = self._page_stats(conn)
+            used = (pages - free) * size
+            if used <= target:
                 break
-            total_row = conn.execute("SELECT COUNT(*) FROM headers").fetchone()
-            total_rows = int(total_row[0] or 0) if total_row else 0
+            total_rows = int(conn.execute("SELECT COUNT(*) FROM headers").fetchone()[0] or 0)
             if total_rows <= 0:
                 break
-            batch_size = max(50, min(250, total_rows // 4))
+            share = min(0.5, (used - target) / used * 1.05)
             rows = conn.execute(
                 "SELECT id, account_key, group_name FROM headers ORDER BY date_ts ASC, article ASC LIMIT ?",
-                (batch_size,),
+                (max(50, int(total_rows * share)),),
             ).fetchall()
-            if not rows:
-                break
-            ids = [(int(r["id"]),) for r in rows]
             touched = {(str(r["account_key"]), str(r["group_name"])) for r in rows}
             with conn:
-                conn.executemany("DELETE FROM headers WHERE id = ?", ids)
+                conn.executemany("DELETE FROM headers WHERE id = ?", [(int(r["id"]),) for r in rows])
                 for acct, grp in touched:
                     self._refresh_group_aggregates(conn, acct, grp)
-            evicted += len(ids)
-            try:
-                conn.commit()
+                if self.fts5_available():
+                    # Full-text search keeps removed words until they are merged away.
+                    conn.execute("INSERT INTO headers_fts(headers_fts, rank) VALUES('merge', -400)")
+            evicted += len(rows)
+        self._shrink_file(conn, cap)
+        return evicted
+
+    def _shrink_file(self, conn: sqlite3.Connection, cap: int) -> None:
+        """Give back only the space above the limit, and empty a large write-ahead log."""
+        try:
+            path = self._db_path()
+            wal = path.with_name(path.name + "-wal")
+            if wal.is_file() and wal.stat().st_size > min(cap // 8, 8 * 1024 * 1024):
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            size, pages, free = self._page_stats(conn)
+            extra = min(free, (pages * size - cap) // size + 1) if pages * size > cap else 0
+            if extra > 0 and int(conn.execute("PRAGMA auto_vacuum").fetchone()[0]) == 2:
+                conn.execute(f"PRAGMA incremental_vacuum({extra})").fetchall()
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            elif extra > 0 and free > pages * 0.3:
+                # An index made before 3.7.36, or a much lower limit. Rare, so one rewrite is fine.
+                conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
                 conn.execute("VACUUM")
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except sqlite3.Error:
-                pass
-        return evicted
+        except (OSError, sqlite3.Error):
+            pass
 
     def ingest_articles(
         self,

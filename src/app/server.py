@@ -465,6 +465,57 @@ def _start_desktop_window_handoff(port: int) -> str:
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 HEADER_INDEX = LocalHeaderIndex(DATA_DIR, portable=PORTABLE)
+
+
+class HeaderIndexWriter:
+    """Save browsed pages to the local index after the page was sent."""
+
+    MAX_PENDING = 64
+
+    def __init__(self, index) -> None:
+        self.index = index
+        self.cond = threading.Condition()
+        self.pending: list[tuple[tuple, dict[str, Any]]] = []
+        self.busy = False
+        self.dropped = 0
+        self.thread: threading.Thread | None = None
+
+    def submit(self, account: Any, group: str, articles: list[dict[str, Any]], **options) -> None:
+        with self.cond:
+            if len(self.pending) >= self.MAX_PENDING:
+                self.pending.pop(0)
+                self.dropped += 1
+                if self.dropped in (1, 10, 100) or self.dropped % 1000 == 0:
+                    DIAGNOSTICS.event("warning", "browse", f"Local header index is behind; {self.dropped} pages were not saved", group=group)
+            self.pending.append(((account, group, articles), options))
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self._run, daemon=True, name="newzdeck-header-index")
+                self.thread.start()
+            self.cond.notify_all()
+
+    def _run(self) -> None:
+        while True:
+            with self.cond:
+                self.busy = False
+                self.cond.notify_all()
+                if not self.pending and not self.cond.wait_for(lambda: self.pending, timeout=30):
+                    self.thread = None
+                    return
+                args, options = self.pending.pop(0)
+                self.busy = True
+            try:
+                self.index.ingest_articles(*args, **options)
+            except Exception as exc:
+                DIAGNOSTICS.event("warning", "browse", f"Local header indexing failed: {exc}", group=args[1])
+
+    def settled(self, timeout: float = 5.0):
+        """Return the index once earlier pages are saved, for readers and settings."""
+        with self.cond:
+            self.cond.wait_for(lambda: not self.pending and not self.busy, timeout=timeout)
+        return self.index
+
+
+HEADER_INDEX_WRITER = HeaderIndexWriter(HEADER_INDEX)
 _rotate_backend_startup_log()
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -15955,7 +16006,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             acct = _provider_account_key(removed_provider)
             if acct and not any(_provider_account_key(p) == acct for p in providers):
                 try:
-                    HEADER_INDEX.clear(account_key=acct)
+                    HEADER_INDEX_WRITER.settled().clear(account_key=acct)
                 except Exception:
                     pass
         return self._json(200, {"ok": True})
@@ -15979,7 +16030,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             except Exception:
                 acct = ""
         enabled, limit_mb = self._header_index_settings_values()
-        snapshot = HEADER_INDEX.status(acct or None, group or None)
+        snapshot = HEADER_INDEX_WRITER.settled().status(acct or None, group or None)
         return self._json(200, {**snapshot, "enabled": enabled, "limit_mb": limit_mb})
 
     def header_index_group_api(self, data: dict[str, Any]):
@@ -15988,7 +16039,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not provider_id or not group:
             raise ValueError("Provider and newsgroup are required")
         acct = _provider_account_key(provider_by_id(provider_id))
-        group_state = HEADER_INDEX.set_group_enabled(acct, group, bool(data.get("enabled", False)))
+        group_state = HEADER_INDEX_WRITER.settled().set_group_enabled(acct, group, bool(data.get("enabled", False)))
         enabled, limit_mb = self._header_index_settings_values()
         return self._json(200, {"ok": True, "group": group_state, "enabled": enabled, "limit_mb": limit_mb})
 
@@ -15998,7 +16049,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             raise ValueError("Provider is required")
         acct = _provider_account_key(provider_by_id(provider_id))
         group = str(data.get("group") or "").strip() or None
-        res = HEADER_INDEX.search(
+        res = HEADER_INDEX_WRITER.settled().search(
             acct,
             query=str(data.get("query") or ""),
             group=group,
@@ -16030,10 +16081,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                 acct = _provider_account_key(provider_by_id(provider_id))
             except Exception:
                 acct = ""
-        return self._json(200, HEADER_INDEX.clear(acct or None, group))
+        return self._json(200, HEADER_INDEX_WRITER.settled().clear(acct or None, group))
 
     def header_index_rebuild_api(self, data: dict[str, Any]):
-        return self._json(200, HEADER_INDEX.rebuild())
+        return self._json(200, HEADER_INDEX_WRITER.settled().rebuild())
 
     def _provider_from_payload(self, data: dict[str, Any]) -> dict[str, Any]:
         if data.get("provider_id"):
@@ -16328,8 +16379,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 _browse_perf_counter(mode, "article_timeouts", 1)
             acct = _provider_account_key(provider)
             # Saved headers stand in for an unreachable provider, not for a program error.
-            if isinstance(exc, (NntpError, OSError)) and not bool(data.get("require_online")) and HEADER_INDEX.has_group_data(acct, group):
-                offline = HEADER_INDEX.browse_offline(
+            if isinstance(exc, (NntpError, OSError)) and not bool(data.get("require_online")) and HEADER_INDEX_WRITER.settled().has_group_data(acct, group):
+                offline = HEADER_INDEX_WRITER.settled().browse_offline(
                     acct, group, limit=limit, page=requested_page, direction=direction
                 )
                 if offline:
@@ -16405,17 +16456,14 @@ class AppHandler(SimpleHTTPRequestHandler):
         paging = payload.get("paging") or {}
         if payload.get("smart_binary_pending") or payload.get("smart_binary_background_error") or paging.get("video_discovery_scan"):
             return
-        try:
-            idx_enabled, idx_limit_mb = self._header_index_settings_values()
-            if idx_enabled:
-                HEADER_INDEX.ingest_articles(
-                    _provider_account_key(provider), group, articles,
-                    range_start=paging.get("start", 0), range_end=paging.get("end", 0),
-                    group_low=paging.get("low", 0), group_high=paging.get("high", 0),
-                    limit_mb=idx_limit_mb,
-                )
-        except (OSError, ValueError, sqlite3.Error) as exc:
-            DIAGNOSTICS.event("warning", "browse", f"Local header indexing failed: {exc}", group=group)
+        idx_enabled, idx_limit_mb = self._header_index_settings_values()
+        if idx_enabled:
+            HEADER_INDEX_WRITER.submit(
+                _provider_account_key(provider), group, articles,
+                range_start=paging.get("start", 0), range_end=paging.get("end", 0),
+                group_low=paging.get("low", 0), group_high=paging.get("high", 0),
+                limit_mb=idx_limit_mb,
+            )
 
     def article_name_resolution_api(self, data: dict[str, Any]):
         provider_id = str(data.get("provider_id", ""))
