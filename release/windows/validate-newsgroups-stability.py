@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Newsgroups stability checks. Each test names the review item it protects."""
 import io
+import os
+import socket
 import sys
 import threading
 import time
@@ -217,6 +219,122 @@ def f3_old_searches_are_released():
     manager._prune()
     check('0' not in manager.jobs, 'an idle search was kept')
     check('1' in manager.jobs and '2' not in manager.jobs, list(manager.jobs))
+
+
+def preview_file(name, size, age_seconds):
+    path = S.CACHE_DIR / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'x' * size)
+    stamp = time.time() - age_seconds
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+@test
+def s5_temporary_previews_have_a_size_limit():
+    before = S.PREVIEW_CACHE_MAX_BYTES
+    S.PREVIEW_CACHE_MAX_BYTES = 1_000_000
+    try:
+        files = [preview_file(f'{n:024x}.mp4', 200_000, 3600 + 60 * (10 - n)) for n in range(10)]
+        watched = files[0]
+        with S._preview_lock:
+            S._preview_tokens[watched.stem] = {'path': str(watched), 'created': time.time() - 4000, 'used': time.time()}
+        building = preview_file('now.mp4.part', 300_000, 1)
+        S.cleanup_preview_cache(force=True)
+        left = [f for f in files if f.exists()]
+        check(watched.exists(), 'a preview being watched was removed')
+        check(building.exists(), 'a file being written was removed')
+        check(sum(f.stat().st_size for f in left) + 300_000 <= 1_000_000, f'{len(left)} files left')
+        check(files[-1] in left, 'the newest preview was removed first')
+    finally:
+        S.PREVIEW_CACHE_MAX_BYTES = before
+
+
+@test
+def s6_build_locks_are_released():
+    import gc
+    for number in range(500):
+        with S._preview_build_lock(f'lock-{number}'):
+            pass
+    gc.collect()
+    check(not [k for k in list(S._preview_build_locks) if str(k).startswith('lock-')], len(S._preview_build_locks))
+    first = S._preview_build_lock('same')
+    check(first is S._preview_build_lock('same'), 'two locks for one preview')
+
+
+@test
+def s6_thumbnail_list_forgets_no_answers():
+    S._THUMB_CATALOG_READY = True
+    size = len(S._THUMB_CATALOG)
+    for number in range(200):
+        check(S.thumbnail_prefers_full_preview(f'{number:032x}') is False)
+    check(len(S._THUMB_CATALOG) == size, 'remembered thumbnails that do not exist')
+
+
+@test
+def s6_old_markers_are_removed():
+    S.THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    old = [S.THUMB_CACHE_DIR / f'{"a" * 32}.small.json', S.THUMB_CACHE_DIR / f'{"b" * 32}.full']
+    new = S.THUMB_CACHE_DIR / f'{"c" * 32}.full'
+    for path in (*old, new):
+        path.write_text('{}')
+    for path in old:
+        os.utime(path, (time.time() - 90 * 86400,) * 2)
+    S.cleanup_thumbnail_cache(force=True)
+    check(not any(p.exists() for p in old) and new.exists(), 'wrong markers removed')
+
+
+@test
+def s6_thumbnail_removed_during_scan_stays_removed():
+    token = 'd' * 32
+    S.THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    path = S.THUMB_CACHE_DIR / f'{token}.jpg'
+    path.write_bytes(bytes.fromhex('ffd8ff') + b'x' * 100)
+    real, S.image_dimensions = S.image_dimensions, lambda p: (S._thumbnail_catalog_remove(token), (10, 10))[1]
+    S._THUMB_CATALOG_BUILDING = True
+    try:
+        S._thumbnail_catalog_build()
+    finally:
+        S.image_dimensions = real
+    check(token not in S._THUMB_CATALOG, 'a removed thumbnail came back')
+
+
+@test
+def s7_name_lookup_connections_close():
+    body = fx.yenc(b'0123456789' * 50, name='set.sfv')
+    provider = fx.FakeProvider(body=lambda target: body)
+    record = provider.record()
+    item = {'article': 5, 'message_id': '<5@n>', 'bytes': 700, 'segments': [{'article': 5, 'message_id': '<5@n>', 'part': 1, 'bytes': 700}]}
+    worker = threading.Thread(target=lambda: (S._probe_small_metadata(record, 'alt.x', item, 'set.sfv'), time.sleep(5)), daemon=True)
+    worker.start()
+    deadline = time.time() + 2
+    while not provider.commands('BODY') and time.time() < deadline:
+        time.sleep(0.02)
+    check(provider.commands('BODY'), provider.log)
+    deadline = time.time() + S.PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS + 1.5
+    while provider.open and time.time() < deadline:
+        time.sleep(0.05)
+    check(not provider.open, 'the connection stayed open')
+
+
+@test
+def s8_idle_web_connections_end():
+    client = fx.Client(S, fx.FakeProvider())
+    before, S.AppHandler.IDLE_SECONDS = S.AppHandler.IDLE_SECONDS, 0.3
+    try:
+        sock = socket.create_connection(('127.0.0.1', client.httpd.server_port))
+        sock.settimeout(3)
+        started = time.perf_counter()
+        check(sock.recv(1) == b'', 'the idle connection stayed open')
+        check(time.perf_counter() - started < 2)
+        # A slow answer is not an idle connection.
+        real, S.AppHandler.articles_api = S.AppHandler.articles_api, lambda self, data: (time.sleep(1), self._json(200, {'ok': 1}))[1]
+        try:
+            check(client.page(1)[0] == 200)
+        finally:
+            S.AppHandler.articles_api = real
+    finally:
+        S.AppHandler.IDLE_SECONDS = before
 
 
 def main():

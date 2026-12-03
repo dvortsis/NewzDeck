@@ -989,6 +989,9 @@ _PREVIEW_CLEANUP_LOCK = threading.Lock()
 _PREVIEW_CLEANUP_LAST = 0.0
 _PREVIEW_CLEANUP_RUNNING = False
 PREVIEW_CLEANUP_INTERVAL_SECONDS = 300.0
+PREVIEW_CACHE_MAX_BYTES = 4 * 1024 ** 3
+PREVIEW_CACHE_LOW_DISK_BYTES = 2 * 1024 ** 3
+PREVIEW_CACHE_IN_USE_SECONDS = 600
 
 def _provider_group_cache_signature(provider: dict[str, Any]) -> str:
     raw = json.dumps({
@@ -4711,6 +4714,8 @@ def _probe_small_metadata(provider: dict[str, Any], group: str, item: dict[str, 
             cancel_check()
         return [], ""
     finally:
+        # This runs on a name-lookup thread, which has no other idle timer.
+        _arm_preview_worker_idle_close()
         temp.unlink(missing_ok=True)
 
 def _representative_name_probe_targets(item: dict[str, Any]) -> list[int | str]:
@@ -5519,7 +5524,8 @@ def _signature_media(path: Path, generated_filename: str) -> dict[str, Any] | No
 
 _preview_lock = threading.Lock()
 _preview_tokens: dict[str, dict[str, Any]] = {}
-_preview_build_locks: dict[str, threading.Lock] = {}
+# A lock disappears once no build holds or waits for it.
+_preview_build_locks: "weakref.WeakValueDictionary[str, threading.Lock]" = weakref.WeakValueDictionary()
 _preview_worker_local = threading.local()
 PREVIEW_EXECUTOR = ThreadPoolExecutor(max_workers=PREVIEW_WORKER_COUNT, thread_name_prefix="usenet-preview")
 # v3.6.8: visible very-large multipart images may borrow a very small number
@@ -5873,6 +5879,8 @@ def thumbnail_prefers_full_preview(token: str) -> bool:
         entry = _thumbnail_catalog_get(token)
         if entry is not None and "full" in entry:
             return bool(entry.get("full"))
+        if _THUMB_CATALOG_READY:
+            return False
     except NameError:
         entry = None
     try:
@@ -6072,6 +6080,9 @@ def _thumbnail_catalog_token_from_path(path: Path) -> str:
         return name[:-11]
     return path.stem
 
+# Removed while the scan was running, so the scan must not bring them back.
+_THUMB_CATALOG_REMOVED: set[str] = set()
+
 def _thumbnail_catalog_build() -> None:
     global _THUMB_CATALOG_READY, _THUMB_CATALOG_BUILDING, _THUMB_CATALOG_SCAN_FILES
     built: dict[str, dict[str, Any]] = {}
@@ -6109,6 +6120,9 @@ def _thumbnail_catalog_build() -> None:
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             continue
     with _THUMB_CATALOG_LOCK:
+        for token in _THUMB_CATALOG_REMOVED:
+            built.pop(token, None)
+        _THUMB_CATALOG_REMOVED.clear()
         # Preserve entries learned while the background scan was running.
         for token, current in _THUMB_CATALOG.items():
             built.setdefault(token, {}).update(current)
@@ -6162,6 +6176,8 @@ def _thumbnail_catalog_register_full(token: str, value: bool = True) -> None:
 def _thumbnail_catalog_remove(token: str) -> None:
     with _THUMB_CATALOG_LOCK:
         _THUMB_CATALOG.pop(token,None)
+        if _THUMB_CATALOG_BUILDING:
+            _THUMB_CATALOG_REMOVED.add(token)
 
 def _thumbnail_catalog_clear() -> None:
     global _THUMB_CATALOG_READY, _THUMB_CATALOG_BUILDING
@@ -6467,6 +6483,18 @@ def cleanup_thumbnail_cache(max_age_days: int = 60, *, force: bool = False) -> N
             entries: list[tuple[float, int, Path]] = []
             total = 0
             changed = False
+            for pattern in ("*.small.json", "*.full"):
+                try:
+                    markers = list(THUMB_CACHE_DIR.glob(pattern))
+                except OSError:
+                    markers = []
+                for marker in markers:
+                    try:
+                        if marker.stat().st_mtime < cutoff:
+                            marker.unlink(missing_ok=True)
+                            _thumbnail_catalog_remove(marker.name.split(".", 1)[0])
+                    except OSError:
+                        pass
             try:
                 paths = list(THUMB_CACHE_DIR.glob("*.jpg"))
             except OSError:
@@ -7013,11 +7041,20 @@ def prepare_video_thumbnail(provider: dict[str, Any], group: str, segments: list
             _preview_tokens[token] = {"path": str(sample_path), "mime": mime, "filename": filename, "created": time.time()}
         frame_started = time.perf_counter(); frame_url = _try_ffmpeg_frame(sample_path, thumb_token, cancel_check)
         _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, "video_thumbnail_frame", (time.perf_counter() - frame_started) * 1000.0)
+        sample_size = sample_path.stat().st_size
+        if frame_url:
+            # The page only needs the sample when it has to make the picture itself.
+            with _preview_lock:
+                _preview_tokens.pop(token, None)
+            try:
+                sample_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         cleanup_preview_cache()
         return {
-            "kind": "video", "filename": filename, "sample_url": f"/media/{token}", "thumbnail_url": frame_url,
+            "kind": "video", "filename": filename, "sample_url": "" if frame_url else f"/media/{token}", "thumbnail_url": frame_url,
             "thumbnail_token": thumb_token, "browser_supported": ext in {"mp4", "m4v", "webm", "mov"},
-            "partial": fetched < len(segments), "sample_size": sample_path.stat().st_size,
+            "partial": fetched < len(segments), "sample_size": sample_size,
             "cached": bool(frame_url), "method": "ffmpeg" if frame_url else "browser",
         }
     finally:
@@ -7181,6 +7218,42 @@ def run_preview_task(func, *args, perf_mode: str | None = None, perf_stage_prefi
             else:
                 _FOREGROUND_PREVIEWS -= 1
 
+def _trim_preview_cache(files: list[tuple[float, int, str]]) -> None:
+    """Keep temporary previews under their size limit, oldest first.
+
+    Files written or watched recently stay, because a build or player may need them.
+    """
+    limit = PREVIEW_CACHE_MAX_BYTES
+    try:
+        if shutil.disk_usage(CACHE_DIR).free < PREVIEW_CACHE_LOW_DISK_BYTES:
+            limit //= 8
+    except OSError:
+        pass
+    total = sum(size for _stamp, size, _path in files)
+    if total <= limit:
+        return
+    with _preview_lock:
+        used = {os.path.normcase(str(v.get("path", ""))): float(v.get("used", 0) or 0) for v in _preview_tokens.values()}
+    recent = time.time() - PREVIEW_CACHE_IN_USE_SECONDS
+    removed: set[str] = set()
+    for stamp, size, path in sorted(files):
+        if total <= limit * 0.9:
+            break
+        key = os.path.normcase(path)
+        if max(stamp, used.get(key, 0.0)) > recent:
+            continue
+        try:
+            os.unlink(path)
+        except OSError:
+            continue
+        total -= size
+        removed.add(key)
+    if removed:
+        with _preview_lock:
+            for token in [k for k, v in _preview_tokens.items() if os.path.normcase(str(v.get("path", ""))) in removed]:
+                _preview_tokens.pop(token, None)
+
+
 def cleanup_preview_cache(max_age_hours: int = 12, *, force: bool = False):
     """Rate-limit and background full-preview cache maintenance.
 
@@ -7215,6 +7288,7 @@ def cleanup_preview_cache(max_age_hours: int = 12, *, force: bool = False):
                     Path(raw_path).unlink(missing_ok=True)
                 except OSError:
                     pass
+            remaining: list[tuple[float, int, str]] = []
             try:
                 entries = list(os.scandir(CACHE_DIR))
             except OSError:
@@ -7226,8 +7300,11 @@ def cleanup_preview_cache(max_age_hours: int = 12, *, force: bool = False):
                     st = entry.stat()
                     if st.st_mtime < cutoff:
                         Path(entry.path).unlink(missing_ok=True)
+                    else:
+                        remaining.append((st.st_mtime, st.st_size, entry.path))
                 except OSError:
                     pass
+            _trim_preview_cache(remaining)
         finally:
             with _PREVIEW_CLEANUP_LOCK:
                 _PREVIEW_CLEANUP_RUNNING = False
@@ -15071,6 +15148,19 @@ GRAB_OPERATIONS = ManualGrabOperations()
 class AppHandler(SimpleHTTPRequestHandler):
     server_version = f"NewzDeck/{APP_VERSION}"
     protocol_version = "HTTP/1.1"
+    # Longer than Chromium keeps an unused connection, so the browser closes first.
+    IDLE_SECONDS = 360.0
+
+    def handle_one_request(self):
+        self.connection.settimeout(self.IDLE_SECONDS)
+        super().handle_one_request()
+
+    def parse_request(self):
+        ok = super().parse_request()
+        # Only waiting for the next request is limited. Uploads, long answers and
+        # paused videos may take as long as they need.
+        self.connection.settimeout(None)
+        return ok
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(STATIC_DIR), **kwargs)
@@ -17894,6 +17984,8 @@ class AppHandler(SimpleHTTPRequestHandler):
     def serve_media(self, token: str, attachment: bool = False):
         with _preview_lock:
             item = _preview_tokens.get(token)
+            if item:
+                item["used"] = time.time()
         if not item:
             candidates = list(CACHE_DIR.glob(f"{token}.*"))
             candidates = [p for p in candidates if not p.name.endswith(".part")]
