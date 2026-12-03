@@ -1307,6 +1307,27 @@ def _settings_json_write(value: Any) -> None:
             except Exception:
                 pass
 
+_SETTINGS_READ_LOCK = threading.Lock()
+_SETTINGS_READ: tuple[Any, dict[str, Any]] = (None, {})
+
+
+def current_settings() -> dict[str, Any]:
+    """Return the saved settings, reading the file only when it changed."""
+    global _SETTINGS_READ
+    try:
+        info = SETTINGS_FILE.stat()
+        stamp = (str(SETTINGS_FILE), info.st_mtime_ns, info.st_size)
+    except OSError:
+        return {}
+    with _SETTINGS_READ_LOCK:
+        if _SETTINGS_READ[0] != stamp:
+            raw = json_read(SETTINGS_FILE, None)
+            if not isinstance(raw, dict):
+                return {}
+            _SETTINGS_READ = (stamp, raw)
+        return dict(_SETTINGS_READ[1])
+
+
 def json_write(path: Path, value: Any) -> None:
     _atomic_text_write(path, json.dumps(value, indent=2, ensure_ascii=False))
 
@@ -6656,10 +6677,13 @@ def _track_browse_client(cancel_check, client):
 
 
 def _replace_browse_output(source: Path, destination: Path, cancel_check) -> None:
-    with _BROWSE_SESSION_LOCK:
-        if cancel_check is not None:
-            cancel_check()
-        source.replace(destination)
+    # A slow disk or virus scanner must not hold the lock every browse task shares.
+    # A file finished just after Stop is complete and named by its content, so it is safe to keep.
+    if cancel_check is not None:
+        cancel_check()
+    source.replace(destination)
+    if cancel_check is not None:
+        cancel_check()
 
 
 def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments: list[dict[str, Any]], output_path: Path, max_bytes: int | None = None, max_segments: int | None = None, cancel_check=None) -> tuple[int, int]:
@@ -7190,7 +7214,7 @@ class _AccountCapacityLimiter:
     @staticmethod
     def _ceiling(provider: dict[str, Any]) -> int:
         configured = max(1, int(provider.get("connections", 20) or 20))
-        permits = getattr(DOWNLOAD_MANAGER, "allows_speculative_connections", None)
+        permits = getattr(DOWNLOAD_MANAGER, "recently_idle", None) or getattr(DOWNLOAD_MANAGER, "allows_speculative_connections", None)
         downloads_idle = True if not callable(permits) else bool(permits())
         if downloads_idle:
             return configured
@@ -16047,7 +16071,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         return self._json(200, {"ok": True})
 
     def _header_index_settings_values(self) -> tuple[bool, int]:
-        s = json_read(SETTINGS_FILE, {})
+        s = current_settings()
         enabled = bool(s.get("header_index_enabled", False))
         try:
             limit_mb = max(32, min(4096, int(s.get("header_index_limit_mb", 256) or 256)))
@@ -16848,7 +16872,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         cached = cached_preview_result(full_token, filename, media)
         if cached:
             return self._json(200, cached)
-        settings = json_read(SETTINGS_FILE, {"preview_limit_mb": DEFAULT_PREVIEW_LIMIT_MB})
+        settings = current_settings()
         max_mb = max(10, min(4096, int(settings.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB))))
         preload = bool(data.get("preload"))
         try:
@@ -16895,7 +16919,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             if cached:
                 _browse_perf_counter(mode, "thumbnail_cache_hits", 1)
                 return self._json(200, timed_payload({"kind": "image", "filename": media.get("filename") or "image", **cached}))
-            settings = json_read(SETTINGS_FILE, {"preview_limit_mb": DEFAULT_PREVIEW_LIMIT_MB})
+            settings = current_settings()
             max_mb = max(10, min(4096, int(settings.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB))))
             requested_lanes = max(1, min(3, int(data.get("thumbnail_lanes", 1) or 1)))
             configured_connections = max(1, int(provider.get("connections", 20) or 20))
@@ -17732,7 +17756,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             raise ValueError("Select at least one media item")
         if len(items) > 50:
             raise ValueError("Download up to 50 items at a time")
-        settings = json_read(SETTINGS_FILE, {"preview_limit_mb": DEFAULT_PREVIEW_LIMIT_MB})
+        settings = current_settings()
         max_mb = max(10, min(4096, int(settings.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB))))
         saved = []
         errors = []

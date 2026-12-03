@@ -6459,19 +6459,32 @@ class SabDownloadManager:
                     self._queue_sampler_failure_reasons=dict(sorted(self._queue_sampler_failure_reasons.items(),key=lambda kv:kv[1],reverse=True)[:20])
                 delay = 0.75
 
+    def recently_idle(self) -> bool:
+        """Like allows_speculative_connections, but a gap under 30 s keeps the last idle answer."""
+        verdict = self._idle_verdict()
+        if verdict is None:
+            return time.time() - float(getattr(self, "_idle_confirmed_ts", 0.0)) <= 30.0
+        self._idle_confirmed_ts = time.time() if verdict else 0.0
+        return verdict
+
     def allows_speculative_connections(self) -> bool:
         """Permit optional NNTP work only when a fresh SAB sample shows an idle queue."""
+        return self._idle_verdict() is True
+
+    def _idle_verdict(self) -> bool | None:
+        """True when idle, False when busy, None when the sample is missing or old."""
         with self._queue_sample_lock:
             pair = self._queue_sample_pair
             timestamp = float(self._queue_sample_ts or 0.0)
-            if pair is None or not timestamp or time.time() - timestamp > 3.0:
-                return False
+            if pair is None or not timestamp:
+                return None
+            old = time.time() - timestamp > 3.0
             queue_data = pair[0]
         root = queue_data.get("queue", queue_data)
-        if not isinstance(root, dict):
+        if not isinstance(root, dict) or root.get("slots") != []:
             return False
-        if root.get("_newzdeck_fresh", True) is False or root.get("slots") != []:
-            return False
+        if old or root.get("_newzdeck_fresh", True) is False:
+            return None
         try:
             if int(root.get("noofslots_total", 0) or 0) > 0 or float(root.get("kbpersec", 0.0) or 0.0) > 1.0:
                 return False

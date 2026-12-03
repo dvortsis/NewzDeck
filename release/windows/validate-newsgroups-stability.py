@@ -501,6 +501,76 @@ def d5_name_file_is_saved_later_and_on_exit():
         S._atomic_text_write = real
 
 
+@test
+def h2_slow_rename_does_not_hold_other_work():
+    import threading
+    folder = ROOT / 'rename'
+    folder.mkdir()
+    source, target = folder / 'a', folder / 'b'
+    source.write_bytes(b'x')
+    renaming, release = threading.Event(), threading.Event()
+
+    class Slow(type(source)):
+        def replace(self, other):
+            renaming.set()
+            release.wait(5)
+            return super().replace(other)
+
+    checks = []
+    worker = threading.Thread(target=S._replace_browse_output, args=(Slow(source), target, lambda: checks.append(1)))
+    worker.start()
+    check(renaming.wait(2))
+    free = S._BROWSE_SESSION_LOCK.acquire(timeout=0.5)
+    if free:
+        S._BROWSE_SESSION_LOCK.release()
+    release.set()
+    worker.join(5)
+    check(free, 'other work waited for the rename')
+    check(target.read_bytes() == b'x' and len(checks) == 2, f'cancel checks: {len(checks)}')
+
+
+@test
+def h2_settings_are_read_once_per_change():
+    reads, real = [], S.json_read
+    S.json_write(S.SETTINGS_FILE, {'preview_limit_mb': 50})
+    S.json_read = lambda path, default: (reads.append(path), real(path, default))[1]
+    try:
+        for _ in range(20):
+            check(S.current_settings()['preview_limit_mb'] == 50)
+        check(len(reads) <= 1, len(reads))
+        S.current_settings()['preview_limit_mb'] = 1
+        check(S.current_settings()['preview_limit_mb'] == 50, 'a caller changed the shared copy')
+        S.json_write(S.SETTINGS_FILE, {'preview_limit_mb': 75})
+        check(S.current_settings()['preview_limit_mb'] == 75, 'a saved change was missed')
+    finally:
+        S.json_read = real
+
+
+@test
+def h2_brief_status_gap_keeps_full_speed():
+    import threading
+    from sab_engine import SabDownloadManager
+    sab = SabDownloadManager.__new__(SabDownloadManager)
+    sab._queue_sample_lock, sab._queue_sample_ts = threading.Lock(), time.time()
+    sab._queue_sample_pair = ({'queue': {'slots': []}}, {})
+    real, S.DOWNLOAD_MANAGER = S.DOWNLOAD_MANAGER, sab
+    ceiling = lambda: S._ACCOUNT_CAPACITY._ceiling({'host': 'h', 'connections': 30})
+    try:
+        check(ceiling() == 30)
+        sab._queue_sample_ts = time.time() - 10
+        check(ceiling() == 30, 'a short gap slowed previews')
+        check(not sab.allows_speculative_connections(), 'background work must wait for a fresh status')
+        sab._idle_confirmed_ts = time.time() - 31
+        check(ceiling() == 10, 'an old status was trusted')
+        sab._idle_confirmed_ts = time.time()
+        sab._queue_sample_ts, sab._queue_sample_pair = time.time(), ({'queue': {'slots': [{'nzo_id': 'x'}]}}, {})
+        check(ceiling() == 10, 'a running download must slow previews at once')
+        sab._queue_sample_ts = time.time() - 10
+        check(ceiling() == 10, 'a gap after a download started must stay slow')
+    finally:
+        S.DOWNLOAD_MANAGER = real
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

@@ -398,7 +398,9 @@ async function waitForPage(browser, profile) {
   const portFile = path.join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 120 && browser.exitCode === null; i++) {
     if (fs.existsSync(portFile)) {
-      const [port] = fs.readFileSync(portFile, 'utf8').split(/\r?\n/);
+      let port = '';
+      // Windows may lock the file while the browser is still writing it.
+      try { [port] = fs.readFileSync(portFile, 'utf8').split(/\r?\n/); } catch { }
       if (Number(port)) {
         const response = await fetch(`http://127.0.0.1:${port}/json/list`);
         const page = (await response.json()).find(target => target.type === 'page');
