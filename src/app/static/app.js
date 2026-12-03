@@ -1465,7 +1465,7 @@ function markArticleUnseen(a){setArticlesSeen([a],false,{toastResult:true})}
 function markSelectedSeen(seen=true){const items=[...state.selectedItems.values()];if(!items.length){toast('Select one or more posts first.','error');return}setArticlesSeen(items,seen,{toastResult:true})}
 function markAllCurrentGroupSeen(){if(!state.selectedGroup)return;const high=groupCurrentHigh();if(!high){toast('Load the newsgroup first.','error');return}articleSummaryStats=null;const rec=readStateFor();rec.seen_through=Math.max(Number(rec.seen_through||0),high);rec.seen_articles=[];rec.unseen_articles=[];rec.acknowledged_high=Math.max(Number(rec.acknowledged_high||0),high);rec.updated_ts=Date.now();state.currentSeenArticles=new Set();state.currentUnseenArticles=new Set();state.groupSeenHigh[seenKey(state.selectedGroup)]=rec.acknowledged_high;saveUiSettings();renderArticles({preserveScroll:true});renderGroups();toast('All current posts marked as seen.','success')}
 function jumpToFirstUnseen(){if(!state.selectedGroup||!state.articles.length){toast('Load a newsgroup first.','error');return}const matches=filteredArticles({ignoreStatus:true});const target=matches.find(({a})=>!isArticleSeen(a));if(!target){toast('No unseen posts are loaded for the current filters.','success');return}if(state.articleStatusFilter==='seen'){state.articleStatusFilter='all';if(els.articleStatusFilter)els.articleStatusFilter.value='all';renderArticles({preserveScroll:true})}requestAnimationFrame(()=>{const node=galleryWindow?.positions.has(articleKey(target.a))||listRowNode(target.index);if(!node){state.articleStatusFilter='unseen';if(els.articleStatusFilter)els.articleStatusFilter.value='unseen';renderArticles({preserveScroll:true});requestAnimationFrame(()=>scrollUnseenNode(target.index));return}scrollUnseenNode(target.index)});captureCurrentGroupState()}
-function scrollUnseenNode(index){const key=articleKey(state.articles[index]);const mounted=setMediaWindowPosition(galleryWindow,key,null,true);const node=listRowNode(index);if(!node)return;if(!mounted)node.scrollIntoView({block:'center',behavior:'smooth'});node.classList.add('jump-highlight');setTimeout(()=>node.classList.remove('jump-highlight'),1400)}
+function scrollUnseenNode(index){const key=articleKey(state.articles[index]);const mounted=setMediaWindowPosition(galleryWindow,key,null,true);const node=listRowNode(index);if(!node)return;if(!mounted)node.scrollIntoView({block:'center',behavior:listBlocks?'auto':'smooth'});node.classList.add('jump-highlight');setTimeout(()=>node.classList.remove('jump-highlight'),1400)}
 function mergeTrackedGroupStatus(groups=[]){for(const g of groups){if(!g?.name)continue;state.trackedGroupStatus[seenKey(g.name)]=g;const existing=state.groups.find(x=>x.name===g.name);if(existing)Object.assign(existing,g)}renderGroups()}
 async function refreshTrackedGroupStatus({quiet=true}={}){if(!state.providerId||activeDownloadTraffic())return;const names=[...new Set([...state.favorites,...currentProviderRecentNames(),...(state.selectedGroup?[state.selectedGroup]:[])])].filter(Boolean).slice(0,50);if(!names.length)return;try{const data=await api('/api/groups/status',{provider_id:state.providerId,groups:names});mergeTrackedGroupStatus(data.groups||[])}catch(e){if(!quiet)toast(e.message,'error')}}
 function startTrackedGroupRefresh(){if(state.groupStatusRefreshTimer)clearInterval(state.groupStatusRefreshTimer);state.groupStatusRefreshTimer=setInterval(()=>refreshTrackedGroupStatus({quiet:true}),180000);setTimeout(()=>refreshTrackedGroupStatus({quiet:true}),3500)}
@@ -4395,15 +4395,18 @@ function renderListBlocks(host,units){
 function mountListBlock(block){
   if(block.mounted||!listBlocks)return;
   block.mounted=true;
+  const before=block.node.getBoundingClientRect(),above=before.bottom<=els.articlesList.getBoundingClientRect().top;
   block.node.innerHTML=listBlocks.units.slice(block.start,block.end).map(listUnitMarkup).join('');
   block.node.style.height='';
   wireArticleRows(block.node);wireBinarySetRows(block.node);
   placeListBoundary(block);
+  // Rows above the view may be taller or shorter than estimated. Keep the view still.
+  if(above)els.articlesList.scrollTop+=block.node.getBoundingClientRect().height-before.height;
 }
 function unmountListBlock(block){
   // A block holding the keyboard focus stays, so the focus is not lost.
   if(!block.mounted||block.node.contains(document.activeElement))return;
-  block.node.style.height=block.node.offsetHeight+'px';
+  block.node.style.height=block.node.getBoundingClientRect().height+'px';
   block.node.textContent='';
   block.mounted=false;
 }

@@ -167,6 +167,7 @@ jobs:
           $env:NEWZDECK_BENCH_BROWSER = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
           if (-not (Test-Path -LiteralPath $env:NEWZDECK_BENCH_BROWSER -PathType Leaf)) { throw 'Chrome is required for the Windows browser regression checks.' }
           node release/windows/validate-browse-stability.js --browser
+          node release/windows/validate-newsgroups-list.js --browser
           node release/windows/validate-spam-filter-ui.js
           node release/windows/validate-interface-design.js
 
