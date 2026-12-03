@@ -63,6 +63,30 @@ async function listFixture() {
   await new Promise(r => setTimeout(r, 1500));
   check(visible().some(r => r.dataset.index === '25000'), 'jump did not reach its post');
 
+  // At 50,000 posts loading pauses. Continue starts the next batch and frees this one.
+  state.articles = Array.from({ length: 50000 }, (_, i) => post(60000 - i));
+  Object.assign(state, { continuousMode: true, articlePage: 167, loadedPages: new Set([1, 166, 167]), activeView: 'browse', browseStopped: false,
+    articlePaging: { page: 167, has_next: true, next_page: 168, page_count: 400, direction: 'newest' } });
+  const pages = [];
+  window.fetch = async (url, options) => {
+    if (String(url).includes('/api/articles')) pages.push(JSON.parse(options.body).page);
+    const body = String(url).endsWith('/api/articles') ? { articles: [post(9000), post(8999)], group: { name: 'alt.fixture' },
+      paging: { page: 168, has_next: false, page_count: 400, direction: 'newest' } } : {};
+    return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  };
+  renderArticles({ preserveScroll: false }); await settle();
+  check(!automaticBrowseAllowed(), 'loading must pause at the limit');
+  const text = document.getElementById('continuousSentinel').textContent;
+  check(text.includes('50,000 posts from pages 1 to 167') && text.includes('Continue'), text);
+  await loadOlderArticles({ automatic: true });
+  check(!pages.length, 'background loading ignored the limit');
+  document.getElementById('continueBatchBtn').click();
+  for (let i = 0; i < 40 && state.articles.length !== 2; i++) await new Promise(r => setTimeout(r, 50));
+  check(pages[0] === 168 && state.articles.length === 2, `Continue loaded ${pages} and kept ${state.articles.length}`);
+  check(state.loadedPages.size === 1 && browseWindowStart === 168 && state.selectedItems.has(key), 'the new batch must start clean and keep the selection');
+  check(!document.getElementById('continueBatchBtn'), 'Continue must go away');
+  state.continuousMode = false;
+
   // Package rows, then leaving List view.
   state.groupBinarySets = true; state.binaryPackageFilter = 'all';
   state.articles = Array.from({ length: 300 }, (_, i) => post(300 - i));

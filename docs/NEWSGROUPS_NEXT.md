@@ -4,10 +4,10 @@ Branch `feature/newsgroups-stability`. Local commits only. Never push without th
 
 Approved plan: [NEWSGROUPS_PLAN.md](NEWSGROUPS_PLAN.md).
 
-**Done:** Phase 1, Checkpoint A, Phase 2, 3.1, 3.4. See [the progress log](NEWSGROUPS_PROGRESS.md).
+**Done:** Phase 1, Checkpoint A, Phase 2, 3.1, 3.2, 3.4. See [the progress log](NEWSGROUPS_PROGRESS.md).
 
 
-**Next:** 3.2 pause at 50,000 posts with Continue, 3.3 connection budget, then Checkpoint B (2-hour memory run).
+**Next:** 3.3 connection budget, then Checkpoint B (2-hour memory run).
 
 ## Later notes
 

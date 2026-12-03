@@ -2135,11 +2135,19 @@ function resetAutomaticBrowse(){
 function pauseAutomaticBrowse(){
   if(autoBrowseDemand)autoBrowseDemand.paused=true;
 }
+// A browser tab slows down with too many posts, so loading pauses here until Continue.
+const BROWSE_BATCH_POSTS=50000;
+function browseBatchFull(){return !state.searchMode&&state.articles.length>=BROWSE_BATCH_POSTS}
+function continueBrowseBatch(){
+  if(!hasNextBrowsePage()||state.continuousLoading||state.smartBinaryPending||browseForegroundLoading)return;
+  state.browseStopped=false;
+  return loadArticles({page:nextBrowsePage(),append:false,pageJump:true});
+}
 function automaticBrowseAllowed(){
   return !!(activeBrowseSession&&state.activeView==='browse'&&!document.hidden&&!browseForegroundLoading
     &&!continuousJumpHeld()&&state.selectedGroup&&!state.searchMode&&state.continuousMode&&!state.browseStopped&&!state.browseOfflineIndex
     &&!state.continuousLoading&&!state.smartBinaryPending&&!archiveForegroundCount&&hasNextBrowsePage()
-    &&!autoBrowseDemand?.paused);
+    &&!browseBatchFull()&&!autoBrowseDemand?.paused);
 }
 function reserveAutomaticBrowse(page){
   if(!automaticBrowseAllowed())return null;
@@ -2291,6 +2299,7 @@ async function loadArticles({page=null,append=false,refresh=false,pageJump=false
 async function loadOlderArticles({automatic=false}={}){
   if(state.searchMode){goToArticlePage(state.articlePage+1);return}
   if(!hasNextBrowsePage()||state.continuousLoading||state.smartBinaryPending||browseForegroundLoading)return;
+  if(browseBatchFull()){if(!automatic)await continueBrowseBatch();return}
   const page=nextBrowsePage();
   let reservation=null;
   if(automatic){
@@ -2760,6 +2769,10 @@ function continuousSentinelMarkup(){
   if(!state.articlePaging)return '';
   if(state.browseOfflineIndex)return '<div id="continuousSentinel" class="continuous-sentinel"><span>Showing saved headers. Reconnect to continue cataloguing.</span></div>';
   if(!hasNextBrowsePage())return `<div id="continuousSentinel" class="continuous-sentinel done"><span>Reached the ${oldest?'newest':'oldest'} headers retained by this provider</span></div>`;
+  if(browseBatchFull()){
+    const last=Math.max(browseWindowStart,...state.loadedPages);
+    return `<div id="continuousSentinel" class="continuous-sentinel"><span>Showing ${state.articles.length.toLocaleString()} posts from pages ${browseWindowStart.toLocaleString()} to ${last.toLocaleString()}. Continue loads ${forward} posts and clears these from the list. Selected items stay selected.</span><button id="continueBatchBtn" type="button">Continue</button></div>`;
+  }
   const paused=state.browseStopped||autoBrowseDemand?.paused;
   return `<div id="continuousSentinel" class="continuous-sentinel"><span>${paused?'Catalogue paused':`Cataloguing ${forward} headers in the background`}</span><button id="loadOlderInlineBtn" type="button">${paused?'Resume catalogue':`Load ${forward} now`}</button></div>`;
 }
@@ -2773,6 +2786,8 @@ function armContinuousAfterJump(delayMs=1350){
   state.continuousJumpTimer=setTimeout(()=>{state.continuousJumpTimer=null;if(!continuousJumpHeld()){wireCatalogueControls();scheduleCatalogue();}},Math.max(380,Number(delayMs||0)+40));
 }
 function wireCatalogueControls(){
+  const next=$('continueBatchBtn');
+  if(next)next.onclick=continueBrowseBatch;
   const load=$('loadOlderInlineBtn');
   if(load)load.onclick=()=>state.browseStopped||autoBrowseDemand?.paused?resumeCatalogue():loadOlderArticles();
   scheduleCatalogue();
