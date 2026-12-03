@@ -5,7 +5,7 @@ import ast, email.header, pathlib, re
 from typing import Any, Iterable
 root=pathlib.Path(__file__).resolve().parents[2]
 src=(root/'src/app/server.py').read_text(encoding='utf-8');tree=ast.parse(src)
-fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='parse_overview')
+fns=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('parse_overview','_part_may_fit_size')]
 counters={'media':0, 'multipart':0}
 def decode(value):
     chunks=email.header.decode_header(value)
@@ -19,7 +19,7 @@ def multipart(subject):
     counters['multipart']+=1
     return None
 namespace={'re':re,'decode_header_value':decode,'detect_media':detect,'multipart_info':multipart,'Any':Any,'Iterable':Iterable}
-exec(compile(ast.Module(body=[fn],type_ignores=[]),str(root/'src/app/server.py'),'exec'),namespace)
+exec(compile(ast.Module(body=fns,type_ignores=[]),str(root/'src/app/server.py'),'exec'),namespace)
 parse=namespace['parse_overview']
 lines=[]
 def make(n,subj,poster,bytes_count):

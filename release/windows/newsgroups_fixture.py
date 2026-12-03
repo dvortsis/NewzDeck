@@ -199,5 +199,9 @@ class Client:
                                            'smart_binaries': True, 'progressive': False, 'content_filter': 'all', **extra})
 
 
+def recent_date():
+    return time.strftime('%a, %d %b %Y %H:%M:%S +0000', time.gmtime(time.time() - 3600))
+
+
 def seeded_bytes(size, seed=1):
     return random.Random(seed).randbytes(size)

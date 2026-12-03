@@ -21,6 +21,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 source = (ROOT/'src/app/server.py').read_text(encoding='utf-8')
 tree = ast.parse(source)
 cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GroupSearchManager')
+helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('_part_may_fit_size', '_post_fits_size')]
 class NntpError(RuntimeError): pass
 class Diagnostic:
     def provider_result(self, *a, **kw): pass
@@ -82,7 +83,7 @@ scope.update({'NntpClient': FakeClient,'_provider_download_capacity':capacity,
               '_GROUP_SEARCH_LANES':threading.BoundedSemaphore(4),
               '_track_interactive_client':lambda provider_id, client: nullcontext(),
               'unprotect_secret':lambda x:x})
-exec(compile(ast.Module(body=[cls],type_ignores=[]),str(ROOT/'src/app/server.py'),'exec'),scope)
+exec(compile(ast.Module(body=[*helpers, cls],type_ignores=[]),str(ROOT/'src/app/server.py'),'exec'),scope)
 Manager=scope['GroupSearchManager']
 
 def reset(mode='normal',total=19227,connections=52):

@@ -3123,6 +3123,36 @@ class BrowseHeaderClientPool:
 
 BROWSE_HEADER_POOL = BrowseHeaderClientPool()
 
+def _part_may_fit_size(subject: str, multipart: dict[str, int] | None, size: int, min_bytes: int, max_bytes: int) -> bool:
+    """Size filters describe the whole post, but the provider lists its parts.
+
+    All yEnc parts except the last are the same size, so one of them estimates the
+    post. The last part says nothing and is kept until the parts are grouped.
+    """
+    total = int((multipart or {}).get("total", 0) or 0)
+    if total <= 1 or "yenc" not in subject.casefold():
+        return not (min_bytes and size < min_bytes) and not (max_bytes and size > max_bytes)
+    if int(multipart.get("part", 0) or 0) == total:
+        return True
+    if min_bytes and size * total * 1.1 < min_bytes:
+        return False
+    return not (max_bytes and size * (total - 1) * 0.9 > max_bytes)
+
+
+def _post_fits_size(post: dict[str, Any], min_bytes: int, max_bytes: int) -> bool:
+    """Check a grouped post, estimating the size of one with missing parts."""
+    if not (min_bytes or max_bytes):
+        return True
+    size = max(0, int(post.get("bytes", 0) or 0))
+    count, total = int(post.get("segment_count", 1) or 1), int(post.get("segment_total", 1) or 1)
+    if total > count:
+        parts = [int(x.get("part", 0) or 0) for x in (post.get("segments") or []) if isinstance(x, dict)]
+        if parts == [total]:
+            return False  # Only the short last part is known, so its post was filtered out or is unknown.
+        size = size * total // max(1, count)
+    return not (min_bytes and size < min_bytes) and not (max_bytes and size > max_bytes)
+
+
 def parse_overview(lines: Iterable[bytes], *, search_filter: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Decode headers, optionally skipping obvious nonmatches before media detection.
 
@@ -3137,6 +3167,7 @@ def parse_overview(lines: Iterable[bytes], *, search_filter: dict[str, Any] | No
     poster = str(criteria.get("poster") or "").strip().casefold()
     min_bytes = max(0, int(criteria.get("min_bytes", 0) or 0))
     max_bytes = max(0, int(criteria.get("max_bytes", 0) or 0))
+    dates = criteria.get("dates")
     for raw in lines:
         cols = raw.decode("utf-8", errors="replace").split("\t")
         if len(cols) < 5:
@@ -3158,8 +3189,15 @@ def parse_overview(lines: Iterable[bytes], *, search_filter: dict[str, Any] | No
             continue
         if poster and poster not in sender.casefold():
             continue
-        if min_bytes and bytes_count < min_bytes: continue
+        if dates is not None and len(dates) < 4000:
+            dates.append(date)
+        # One part larger than the limit already makes the post too large.
         if max_bytes and bytes_count > max_bytes: continue
+        mp = None
+        if min_bytes or max_bytes:
+            if "yenc" in subject.casefold():
+                mp = multipart_info(subject)
+            if not _part_may_fit_size(subject, mp, bytes_count, min_bytes, max_bytes): continue
         try:
             lines_count = int(re.sub(r"\D", "", cols[7])) if len(cols) > 7 else 0
         except ValueError:
@@ -3167,7 +3205,8 @@ def parse_overview(lines: Iterable[bytes], *, search_filter: dict[str, Any] | No
         media = detect_media(subject)
         if images_only and (media or {}).get("kind") != "image":
             continue
-        mp = multipart_info(subject)
+        if mp is None:
+            mp = multipart_info(subject)
         result.append({
             "article": article_no,
             "subject": subject,
@@ -7217,6 +7256,14 @@ class GroupSearchManager:
     MAX_COMPRESSED_CHUNK_SIZE = 32000
     MAX_LANES = 4
     MAX_JOBS = 8
+    # About 1.2 KB each in memory.
+    MAX_MATCH_HEADERS = 200_000
+    MAX_RETAINED_HEADERS = 300_000
+    IDLE_SECONDS = 3600
+    # Post dates can be wrong, so a search ends only after two blocks that are
+    # almost entirely older than the limit, with two days to spare.
+    DATE_SLACK_SECONDS = 2 * 86400
+    OLD_BLOCKS_TO_STOP = 2
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -7225,8 +7272,10 @@ class GroupSearchManager:
     def _public(self, job: dict[str, Any]) -> dict[str, Any]:
         total = max(0, int(job.get("total_headers", 0) or 0))
         scanned = max(0, int(job.get("scanned_headers", 0) or 0))
-        pct = 100.0 if total == 0 and job.get("status") == "completed" else (min(100.0, scanned * 100.0 / total) if total else 0.0)
+        pct = 100.0 if job.get("status") == "completed" and (total == 0 or job.get("reached_date_limit")) else (min(100.0, scanned * 100.0 / total) if total else 0.0)
         return {
+            "reached_date_limit": bool(job.get("reached_date_limit")),
+            "reached_match_limit": bool(job.get("reached_match_limit")),
             "id": job.get("id", ""),
             "provider_id": job.get("provider_id", ""),
             "group": job.get("group", ""),
@@ -7289,8 +7338,7 @@ class GroupSearchManager:
         if poster and poster not in str(article.get("from") or "").casefold(): return False
         size = max(0, int(article.get("bytes", 0) or 0))
         min_bytes = max(0, int(filters.get("min_bytes", 0) or 0)); max_bytes = max(0, int(filters.get("max_bytes", 0) or 0))
-        if min_bytes and size < min_bytes: return False
-        if max_bytes and size > max_bytes: return False
+        if not _part_may_fit_size(str(article.get("subject") or ""), article.get("multipart"), size, min_bytes, max_bytes): return False
         exts = filters.get("extensions") or []
         if isinstance(exts, str): exts = [x.strip().lower().lstrip(".") for x in re.split(r"[,\s]+", exts) if x.strip()]
         if exts and str(media.get("extension") or "").lower().lstrip(".") not in {str(x).lower().lstrip(".") for x in exts}: return False
@@ -7301,12 +7349,40 @@ class GroupSearchManager:
         return True
 
     @staticmethod
+    def _only_last_part(article: dict[str, Any], filters: dict[str, Any]) -> bool:
+        """With a size filter, a last part alone does not show that its post matched."""
+        if not (filters.get("min_bytes") or filters.get("max_bytes")):
+            return False
+        multipart = article.get("multipart") or {}
+        return int(multipart.get("total", 0) or 0) > 1 and multipart.get("part") == multipart.get("total")
+
+    @staticmethod
     def _logical_key(article: dict[str, Any]) -> str:
         if article.get("multipart") and article.get("media"):
             return "mp|" + normalize_subject(str(article.get("subject", ""))) + "|" + str(article.get("from", "")).casefold()
         return "single|" + str(article.get("message_id") or article.get("article") or "")
 
+    @classmethod
+    def _block_is_older(cls, dates: list[str], age_days: int) -> bool:
+        sample = dates[::max(1, len(dates) // 60)]
+        stamps = [ts for ts in (cls._article_timestamp({"date": x}) for x in sample) if ts]
+        if len(stamps) < 20:
+            return False
+        cutoff = time.time() - age_days * 86400 - cls.DATE_SLACK_SECONDS
+        return sum(ts < cutoff for ts in stamps) >= len(stamps) * 0.95
+
     def _prune(self):
+        now = time.time()
+        finished = sorted(
+            (j for j in self.jobs.values() if j.get("status") in {"completed", "cancelled", "failed"}),
+            key=lambda j: float(j.get("last_used") or j.get("completed_at") or 0), reverse=True,
+        )
+        kept = 0
+        for position, job in enumerate(finished):
+            kept += int(job.get("match_headers", 0) or 0)
+            idle = now - float(job.get("last_used") or job.get("completed_at") or now)
+            if idle > self.IDLE_SECONDS or (position and kept >= self.MAX_RETAINED_HEADERS):
+                self.jobs.pop(str(job.get("id")), None)
         if len(self.jobs) < self.MAX_JOBS:
             return
         candidates = sorted(
@@ -7336,6 +7412,7 @@ class GroupSearchManager:
                 "matches": [], "grouped_cache": None, "started_at": time.time(), "completed_at": 0, "error": "",
                 "cancel_event": threading.Event(), "clients": set(),
                 "workers": 1, "active_workers": 0, "overview_requests": 0, "retry_count": 0,
+                "reached_date_limit": False, "reached_match_limit": False, "last_used": time.time(),
             }
             self.jobs[job_id] = job
         threading.Thread(target=self._run, args=(job_id,), name=f"group-search-{job_id[:6]}", daemon=True).start()
@@ -7387,6 +7464,10 @@ class GroupSearchManager:
                             "min_bytes": filters.get("min_bytes", 0), "max_bytes": filters.get("max_bytes", 0)}
             cancel_event = job["cancel_event"]
         stop_event = threading.Event()
+        # Enough was found. Lanes finish the block they are reading, then stop.
+        enough = threading.Event()
+        age_days = int(filters.get("age_days", 0) or 0)
+        old_blocks = [0]
         errors: list[BaseException] = []
         errors_lock = threading.Lock()
         cursor_lock = threading.Lock()
@@ -7436,7 +7517,7 @@ class GroupSearchManager:
                         break
                 if not acquired: return
                 with self.lock: job["active_workers"] += 1
-                while not (cancel_event.is_set() or stop_event.is_set()):
+                while not (cancel_event.is_set() or stop_event.is_set() or enough.is_set()):
                     with cursor_lock:
                         if cursor[0] < low: break
                         end = cursor[0]
@@ -7448,22 +7529,24 @@ class GroupSearchManager:
                     used_compression = False
                     for attempt in range(3):
                         if cancel_event.is_set() or stop_event.is_set(): break
+                        dates: list[str] = []
+                        block_filter = {**quick_filter, "dates": dates} if age_days else quick_filter
                         try:
                             if client is None:
                                 client = connect_client()
                                 with self.lock: job["clients"].add(client)
                             started = time.perf_counter()
                             if allow_compressed and any(cap.split(" ", 1)[0].upper() == "XZVER" for cap in client.capabilities):
-                                raw = client.compressed_overview(start, end, search_filter=quick_filter)
+                                raw = client.compressed_overview(start, end, search_filter=block_filter)
                                 used_compression = raw is not None
                                 allow_compressed = used_compression
                             # Adaptive increases are safe only with a bounded
                             # fallback to the proven 5,000-header request size.
                             if raw is None:
                                 if end - start + 1 > (self.CHUNK_SIZE if attempt else self.MAX_CHUNK_SIZE):
-                                    raw = client.overview_chunked(start, end, chunk_size=self.CHUNK_SIZE, search_filter=quick_filter)
+                                    raw = client.overview_chunked(start, end, chunk_size=self.CHUNK_SIZE, search_filter=block_filter)
                                 else:
-                                    raw = client.overview(start, end, search_filter=quick_filter)
+                                    raw = client.overview(start, end, search_filter=block_filter)
                             elapsed = time.perf_counter() - started
                             with self.lock:
                                 job["overview_requests"] += 1
@@ -7492,10 +7575,18 @@ class GroupSearchManager:
                         job["matches"].extend(found)
                         job["grouped_cache"] = None
                         job["match_headers"] += len(found)
-                        job["match_keys"].update(self._logical_key(article) for article in found)
+                        job["match_keys"].update(self._logical_key(article) for article in found if not self._only_last_part(article, filters))
                         # Progress counts probed article-number positions, including
                         # unavailable numbers; no range is omitted or double counted.
                         job["scanned_headers"] += end - start + 1
+                        if age_days and self._block_is_older(dates, age_days):
+                            old_blocks[0] += 1
+                            if old_blocks[0] >= self.OLD_BLOCKS_TO_STOP:
+                                job["reached_date_limit"] = True
+                                enough.set()
+                        if job["match_headers"] >= self.MAX_MATCH_HEADERS:
+                            job["reached_match_limit"] = True
+                            enough.set()
                     max_chunk = self.MAX_COMPRESSED_CHUNK_SIZE if used_compression else self.MAX_CHUNK_SIZE
                     growth = 4000 if used_compression else 1000
                     chunk = min(chunk, max_chunk)
@@ -7553,7 +7644,7 @@ class GroupSearchManager:
             if errors: raise errors[0]
             with self.lock:
                 job["status"] = "cancelled" if cancel_event.is_set() else "completed"
-                if not cancel_event.is_set(): job["scanned_headers"] = total
+                if not cancel_event.is_set() and not enough.is_set(): job["scanned_headers"] = total
                 job["completed_at"] = time.time()
         except Exception as exc:
             DIAGNOSTICS.event("error", "search", str(exc), provider_id=provider_id, group=group)
@@ -7596,15 +7687,19 @@ class GroupSearchManager:
             if not job:
                 raise ValueError("Search job not found")
             public = self._public(job)
+            job["last_used"] = time.time()
+            sizes = (int((job.get("filters") or {}).get("min_bytes", 0) or 0), int((job.get("filters") or {}).get("max_bytes", 0) or 0))
             terminal = job.get("status") in {"completed", "cancelled", "failed"}
             cached_grouped = job.get("grouped_cache") if terminal else None
             raw = [] if cached_grouped is not None else list(job.get("matches", []))
-        grouped = list(cached_grouped) if cached_grouped is not None else group_articles(raw)
+        grouped = list(cached_grouped) if cached_grouped is not None else [x for x in group_articles(raw) if _post_fits_size(x, *sizes)]
         if terminal and cached_grouped is None:
             with self.lock:
                 current = self.jobs.get(job_id)
                 if current is not None and current.get("status") in {"completed", "cancelled", "failed"}:
                     current["grouped_cache"] = list(grouped)
+                    # The grouped copy replaces the raw one.
+                    current["matches"] = []
         total = len(grouped)
         page_count = max(1, (total + page_size - 1) // page_size) if total else 0
         if page_count:
@@ -7626,7 +7721,7 @@ class GroupSearchManager:
 
 def normalize_search_filters(filters: dict[str, Any] | None) -> dict[str, Any]:
     f = dict(filters or {}); kind = str(f.get("kind") or "all").lower()
-    if kind not in {"all", "images", "videos", "media"}: kind = "all"
+    if kind not in {"all", "images", "videos", "media", "archives"}: kind = "all"
     def n(name):
         try: return max(0, int(f.get(name, 0) or 0))
         except Exception: return 0
