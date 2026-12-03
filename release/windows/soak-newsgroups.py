@@ -22,7 +22,7 @@ from pathlib import Path
 
 import newsgroups_fixture as fx
 
-GROWTH_LIMIT = 5.0  # percent, after the first quarter of the run
+GROWTH_LIMIT = 5.0  # percent, over the second half of the run
 
 
 def serve(record):
@@ -34,6 +34,13 @@ def serve(record):
     account = S._provider_account_key(record)
     for number in range(60):
         S.HEADER_INDEX.set_group_enabled(account, f'alt.soak{number}', True)
+    # Start with full lists and all threads, as late in a long day.
+    S._store_name_resolution_entries([(f'{n:064x}', {'filename': f'file{n}.jpg', 'subject': 'x' * 60, 'source': 'yEnc header', 'confidence': 'high',
+                                                     'ts': time.time() - 9999, 'archive_names': [], 'metadata_names': []}) for n in range(12000)])
+    together = threading.Barrier(S.PREVIEW_WORKER_COUNT + 1)
+    for _ in range(S.PREVIEW_WORKER_COUNT):
+        S.PREVIEW_EXECUTOR.submit(together.wait)
+    together.wait()
     httpd = S.ThreadingHTTPServer(('127.0.0.1', 0), S.AppHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     print(json.dumps({'port': httpd.server_port, 'pid': os.getpid()}), flush=True)
@@ -41,7 +48,7 @@ def serve(record):
         if line.strip() != 'stats':
             break
         disk = sum(f.stat().st_size for f in Path(S.CACHE_DIR).rglob('*') if f.is_file())
-        print(json.dumps({'threads': threading.active_count(), 'connections': S.CONNECTION_BUDGET.in_use(record),
+        print(json.dumps({'python_blocks': sys.getallocatedblocks(), 'tokens': len(S._preview_tokens), 'names': len(S._NAME_RESOLUTION_CACHE), 'threads': threading.active_count(), 'connections': S.CONNECTION_BUDGET.in_use(record),
                           'pages_saved': len(S.ARTICLE_PAGE_CACHE), 'preview_disk_mb': round(disk / 1e6, 1),
                           'index_mb': round(S.HEADER_INDEX.disk_usage_bytes() / 1e6, 1)}), flush=True)
     httpd.shutdown()
@@ -213,7 +220,7 @@ def main():
             child.wait(20)
         except subprocess.TimeoutExpired:
             child.kill()
-    settled = rows[len(rows) // 4:]
+    settled = rows[len(rows) // 2:]
     third = max(1, len(settled) // 3)
     failed = not settled
     for name in ('memory_mb', 'handles', 'threads'):
