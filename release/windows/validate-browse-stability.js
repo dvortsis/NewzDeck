@@ -1078,7 +1078,7 @@ async function workspaceAuditFixture(makeImage) {
     return new Response(JSON.stringify(data));
   };
   state.providerId = 'audit';
-  state.selectedGroup = 'alt.binaries.pictures.movie-posters';
+  state.selectedGroup = 'alt.binaries.pictures.example';
   state.continuousMode = false;
   state.providers = [{ id: 'audit', name: 'Fixture provider', connections: 8 }];
   state.automation = automation;
