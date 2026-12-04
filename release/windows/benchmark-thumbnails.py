@@ -55,10 +55,15 @@ def serve_provider(options):
         number = int(target[1:25], 16) if target.startswith('<') else int(target)  # header_row's Message-ID holds the number
         return bodies[(number - 1) // count % len(bodies)][(number - 1) % count]
 
+    def date(n):
+        # Each post a second apart, newest last, as in a real group. With one date
+        # for all posts, later pages went above the view and the test never saw them.
+        return time.strftime('%a, %d %b %Y %H:%M:%S +0000', time.gmtime(time.time() - 3600 - (total - n)))
+
     def row(n):
         if n > total:
             return None
-        return fx.header_row(n, f'"IMG_{(n - 1) // count:06d}.jpg" yEnc ({(n - 1) % count + 1}/{count})', 500_000 // count, fx.recent_date())
+        return fx.header_row(n, f'"IMG_{(n - 1) // count:06d}.jpg" yEnc ({(n - 1) % count + 1}/{count})', 500_000 // count, date(n))
     provider = fx.FakeProvider(delay=options.delay, high=total, body=body, row=row)
     print(provider.port, flush=True)
     for _ in sys.stdin:
