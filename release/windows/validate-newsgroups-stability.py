@@ -1270,6 +1270,69 @@ def t3_a_busy_gallery_leaves_a_ready_connection_for_clicks():
         S._preview_worker_local.rank = S.SLOT_WORK
 
 
+@test
+def t4_a_photo_gives_back_its_connection_before_shrinking():
+    photo = fx.yenc(fx.seeded_bytes(20000))
+    provider = fx.FakeProvider(body=lambda target: photo)
+    client = fx.Client(S, provider, username='shrink', connections=1)
+    hold, reached = threading.Event(), []
+    def shrink(source, token, cancel=None):
+        reached.append(token)
+        if len(reached) == 1:
+            hold.wait(10)  # the first photo is slow to shrink
+        return {'thumbnail_token': token, 'thumbnail_url': f'/thumb/{token}', 'cached': True}
+    ceiling, S._AccountCapacityLimiter._ceiling = S._AccountCapacityLimiter._ceiling, staticmethod(lambda p: 1)
+    maker, S.create_native_thumbnail = S.create_native_thumbnail, shrink
+    first = threading.Thread(target=client.post, args=('/api/thumbnail/image', thumb_job('shrink1')['request']))
+    try:
+        first.start()
+        for _ in range(100):
+            if reached:
+                break
+            time.sleep(0.05)
+        started = time.perf_counter()
+        status, data = client.post('/api/thumbnail/image', thumb_job('shrink2')['request'])
+        took = time.perf_counter() - started
+    finally:
+        hold.set()
+        first.join(10)
+        S._AccountCapacityLimiter._ceiling, S.create_native_thumbnail = staticmethod(ceiling), maker
+    check(status == 200 and data.get('thumbnail_url') and took < 2, ('the second photo must not wait for the first to shrink', status, data, took))
+    check(provider.peak <= 1, f'{provider.peak} connections on a 1-connection account')
+
+
+@test
+def t4_normal_photos_shrink_more_at_once_than_big_ones():
+    running, most, lock = [0], {}, threading.Lock()
+    def work(source, output, size, timeout):
+        with lock:
+            running[0] += 1
+            most[kind] = max(most.get(kind, 0), running[0])
+        time.sleep(0.15)
+        with lock:
+            running[0] -= 1
+        return {'visual_blank': True}
+    sizes = {'normal': (4000, 3000), 'big': (10000, 8000), 'unknown': None}
+    source = S.CACHE_DIR / 'shrink-test.jpg'
+    source.write_bytes(b'x')
+    saved = S.THUMB_HELPER_POOL.run, S.image_dimensions, S.THUMB_HELPER_EXE, S.remember_thumbnail_full_fallback
+    S.THUMB_HELPER_POOL.run, S.THUMB_HELPER_EXE, S.remember_thumbnail_full_fallback = work, S.Path(sys.executable), lambda token: None
+    try:
+        for kind, dims in sizes.items():
+            S.image_dimensions = lambda path, dims=dims: dims
+            threads = [threading.Thread(target=S.create_native_thumbnail, args=(source, f'{kind}{n:028d}')) for n in range(16)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+    finally:
+        S.THUMB_HELPER_POOL.run, S.image_dimensions, S.THUMB_HELPER_EXE, S.remember_thumbnail_full_fallback = saved
+        source.unlink()
+    check(most == {'normal': S.THUMB_SHRINK_COUNT, 'big': S.THUMB_DECODE_WORKER_COUNT, 'unknown': S.THUMB_DECODE_WORKER_COUNT}, most)
+    check(S.THUMB_DECODE_WORKER_COUNT <= S.THUMB_SHRINK_COUNT <= 2 * S.THUMB_DECODE_WORKER_COUNT, 'memory still limits normal photos')
+    check(len(S.THUMB_HELPER_POOL.workers) == S.THUMB_SHRINK_COUNT, 'one helper for each photo that may shrink at once')
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

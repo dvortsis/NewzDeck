@@ -59,7 +59,10 @@ def main():
         print(f"{'PASS' if code == 0 else 'FAIL'}  {seconds:6.1f}s  {Path(script).name}{extra}", flush=True)
         if code:
             failed += 1
-            print('      ' + '\n      '.join(output.strip().splitlines()[-12:]), flush=True)
+            lines = output.strip().splitlines()
+            # Failed lines first: the last lines alone may all be passes.
+            shown = [line for line in lines[:-12] if 'FAIL' in line] + lines[-12:]
+            print('      ' + '\n      '.join(shown), flush=True)
     with ThreadPoolExecutor(args.jobs) as pool:
         for result in pool.map(run, together):
             report(result)

@@ -112,6 +112,7 @@ def main():
         peak()
         S._BROWSER_PERF_SERVER.clear()
         click.clear()
+        S._THUMB_DECODE_PEAK, before = 0, (S._THUMB_DECODE_RUNS, S._THUMB_DECODE_WAIT_MS, S._THUMB_DECODE_MS)
         most, done = [0], threading.Event()
 
         def watch():
@@ -123,6 +124,9 @@ def main():
         done.set()
         print(f'{mode}: {run.stdout.strip()} {run.stderr.strip()[-600:]} most on the server {most[0]}, provider connections {peak()}', flush=True)
         print('  opening a photo, ms:', click, flush=True)
+        runs, waited, worked = (now - then for now, then in zip((S._THUMB_DECODE_RUNS, S._THUMB_DECODE_WAIT_MS, S._THUMB_DECODE_MS), before))
+        print(f'  shrinking: {runs} photos, {S._THUMB_DECODE_PEAK} of {S.THUMB_SHRINK_COUNT} at once, '
+              f'average wait for a turn {waited / max(1, runs):.0f} ms, average work {worked / max(1, runs):.0f} ms', flush=True)
         print('  middle / slowest ms:', {stage: f'{sorted(v)[len(v) // 2]:.0f}/{max(v):.0f}' for (_, stage), v in S._BROWSER_PERF_SERVER.items() if v and max(v) >= 5}, flush=True)
     source.kill()
     fx.finish(root)

@@ -6181,6 +6181,17 @@ def _preview_worker_client(provider: dict[str, Any], group: str, force_reconnect
     holder["last_used"] = now
     return client
 
+def _preview_network_done() -> None:
+    """The download is finished. Give the connection and its slot back before slow local work.
+
+    Only for work that does not use the network again afterwards.
+    """
+    _arm_preview_worker_idle_close()
+    release = getattr(_preview_worker_local, "release_slot", None)
+    _preview_worker_local.release_slot = None
+    if release is not None:
+        release()
+
 def _preview_build_lock(token: str) -> threading.Lock:
     with _preview_lock:
         lock = _preview_build_locks.get(token)
@@ -6409,7 +6420,8 @@ def _physical_memory_bytes() -> int:
     except Exception:
         return 0
 
-def _thumbnail_decode_worker_count() -> int:
+def _thumbnail_decode_caps() -> tuple[int, int]:
+    """How many photos memory allows to shrink at once, and how many the processors do."""
     ram = _physical_memory_bytes()
     gb = ram / (1024 ** 3) if ram else 8.0
     if gb <= 8: ram_cap = 2
@@ -6418,10 +6430,23 @@ def _thumbnail_decode_worker_count() -> int:
     elif gb <= 64: ram_cap = 6
     else: ram_cap = 8
     cpu_cap = max(2, min(8, max(1, int(os.cpu_count() or 4)) // 2))
+    return ram_cap, cpu_cap
+
+def _thumbnail_decode_worker_count() -> int:
+    ram_cap, cpu_cap = _thumbnail_decode_caps()
     return max(2, min(ram_cap, cpu_cap))
 
+# Big photos, and photos whose size cannot be read, use the strict memory limit.
 THUMB_DECODE_WORKER_COUNT = _thumbnail_decode_worker_count()
 THUMB_DECODE_SEMAPHORE = threading.BoundedSemaphore(THUMB_DECODE_WORKER_COUNT)
+# Normal photos need much less memory, so up to twice as many may shrink at once.
+# Without this, a busy gallery waited for a turn as long as the work itself took.
+THUMB_NORMAL_MEGAPIXELS = 25
+_ram_cap, _cpu_cap = _thumbnail_decode_caps()
+THUMB_SHRINK_COUNT = max(THUMB_DECODE_WORKER_COUNT, min(_cpu_cap, 2 * _ram_cap))
+THUMB_SHRINK_SEMAPHORE = threading.BoundedSemaphore(THUMB_SHRINK_COUNT)
+# A photo waits at most this long for a turn. Its provider connection is already free by then.
+THUMB_DECODE_WAIT_SECONDS = 10
 
 # v3.6.8 persistent native thumbnail workers. The helper accepts newline-delimited
 # JSON jobs in --worker mode so Windows process startup and executable/Defender setup
@@ -6527,12 +6552,12 @@ def _thumbnail_helper_stat(key: str, amount: int = 1) -> None:
 def thumbnail_helper_stats() -> dict[str, Any]:
     with _THUMB_HELPER_STATS_LOCK:
         result = dict(_THUMB_HELPER_STATS)
-    result["workers"] = THUMB_DECODE_WORKER_COUNT
+    result["workers"] = THUMB_SHRINK_COUNT
     result["process_launches_avoided"] = max(0, int(result.get("jobs",0)) - int(result.get("process_starts",0)))
     result["reuse_rate_percent"] = round(100.0 * int(result.get("reused_jobs",0)) / max(1, int(result.get("jobs",0))), 1)
     return result
 
-THUMB_HELPER_POOL = _ThumbnailHelperPool(THUMB_DECODE_WORKER_COUNT)
+THUMB_HELPER_POOL = _ThumbnailHelperPool(THUMB_SHRINK_COUNT)
 
 # RAM-resident thumbnail/suppression catalog. Existing persistent cache files are
 # scanned once in the background, then article-page annotation is normally just a
@@ -6675,7 +6700,7 @@ def thumbnail_decode_stats() -> dict[str, Any]:
         avg_wait = _THUMB_DECODE_WAIT_MS / max(1, _THUMB_DECODE_RUNS)
         avg_decode = _THUMB_DECODE_MS / max(1, _THUMB_DECODE_RUNS)
         return {
-            "workers": THUMB_DECODE_WORKER_COUNT, "active": _THUMB_DECODE_ACTIVE, "peak": _THUMB_DECODE_PEAK,
+            "workers": THUMB_SHRINK_COUNT, "big_photo_workers": THUMB_DECODE_WORKER_COUNT, "active": _THUMB_DECODE_ACTIVE, "peak": _THUMB_DECODE_PEAK,
             "runs": _THUMB_DECODE_RUNS, "average_wait_ms": round(avg_wait, 1), "average_decode_ms": round(avg_decode, 1),
             "wic_runs": _THUMB_DECODE_WIC_RUNS, "fallback_runs": _THUMB_DECODE_FALLBACK_RUNS,
             "physical_memory_bytes": _physical_memory_bytes(), "helper": thumbnail_helper_stats(),
@@ -6714,9 +6739,14 @@ def create_native_thumbnail(source: Path, token: str, cancel_check=None) -> dict
             return remember_small_image(token, dims[0], dims[1])
     megapixels = ((dims[0] * dims[1]) / 1_000_000.0) if dims else 0.0
     timeout_seconds = 20 if megapixels <= 25 else (32 if megapixels <= 60 else 45)
+    big = not dims or megapixels > THUMB_NORMAL_MEGAPIXELS
     wait_started = time.monotonic()
-    acquired = THUMB_DECODE_SEMAPHORE.acquire(timeout=30)
-    if not acquired:
+    # Big photos take the big-photo turn first, then the general one. Always in that order, so two photos can never block each other forever.
+    if big and not THUMB_DECODE_SEMAPHORE.acquire(timeout=THUMB_DECODE_WAIT_SECONDS):
+        return None
+    if not THUMB_SHRINK_SEMAPHORE.acquire(timeout=max(0.0, wait_started + THUMB_DECODE_WAIT_SECONDS - time.monotonic())):
+        if big:
+            THUMB_DECODE_SEMAPHORE.release()
         return None
     waited_ms = (time.monotonic() - wait_started) * 1000.0
     with _THUMB_DECODE_STATE_LOCK:
@@ -6767,7 +6797,7 @@ def create_native_thumbnail(source: Path, token: str, cancel_check=None) -> dict
                 "thumbnail_token": token, "thumbnail_url": "", "cached": False, "visual_blank": True,
                 "width": source_width, "height": source_height, "method": "native-blank-fallback",
                 "decode_method": str(meta.get("method") or "native"), "decode_ms": round(decode_ms, 1),
-                "decode_wait_ms": round(waited_ms, 1), "decode_workers": THUMB_DECODE_WORKER_COUNT,
+                "decode_wait_ms": round(waited_ms, 1), "decode_workers": THUMB_SHRINK_COUNT,
             }
         if not temp.exists() or temp.stat().st_size <= 0:
             temp.unlink(missing_ok=True)
@@ -6793,7 +6823,7 @@ def create_native_thumbnail(source: Path, token: str, cancel_check=None) -> dict
             "thumbnail_width": thumb_width, "thumbnail_height": thumb_height,
             "method": "native-wic" if str(meta.get("method") or "").casefold() == "wic" else "native",
             "decode_method": str(meta.get("method") or "native"), "decode_ms": round(decode_ms, 1),
-            "decode_wait_ms": round(waited_ms, 1), "decode_workers": THUMB_DECODE_WORKER_COUNT,
+            "decode_wait_ms": round(waited_ms, 1), "decode_workers": THUMB_SHRINK_COUNT,
         }
     except (OSError, subprocess.SubprocessError, ValueError):
         temp.unlink(missing_ok=True)
@@ -6804,7 +6834,9 @@ def create_native_thumbnail(source: Path, token: str, cancel_check=None) -> dict
     finally:
         with _THUMB_DECODE_STATE_LOCK:
             _THUMB_DECODE_ACTIVE = max(0, _THUMB_DECODE_ACTIVE - 1)
-        THUMB_DECODE_SEMAPHORE.release()
+        THUMB_SHRINK_SEMAPHORE.release()
+        if big:
+            THUMB_DECODE_SEMAPHORE.release()
 
 def _mark_thumbnail_stats_dirty() -> None:
     global _THUMB_STATS_DIRTY
@@ -7427,6 +7459,8 @@ def prepare_image_thumbnail(provider: dict[str, Any], group: str, segments: list
                 provider, group, segments, source_path,
                 max_bytes=max_mb * 1024 * 1024 + 1, cancel_check=cancel_check, parallel_lanes=parallel_lanes,
             )
+            # Nothing below uses the network, so a photo waiting to shrink does not hold a connection.
+            _preview_network_done()
             transfer_ms = (time.monotonic() - transfer_started) * 1000.0
             _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, "thumbnail_body", transfer_ms)
             _browse_perf_counter(perf_mode, "thumbnail_body_bytes", int(written))
@@ -7620,7 +7654,9 @@ class _AccountCapacityLimiter:
             self._cond.notify_all()
 
     @contextmanager
-    def acquire(self, provider: dict[str, Any] | None, *, speculative: bool = False, cancel_check=None, timeout: float = 4.0, rank: int = SLOT_CLICK):
+    def acquire(self, provider: dict[str, Any] | None, *, speculative: bool = False, cancel_check=None, timeout: float = 4.0, rank: int = SLOT_CLICK,
+                ticket: dict[str, Any] | None = None):
+        """Take one connection slot. With `ticket`, ticket["release"]() gives it back early."""
         if not provider:
             yield True
             return
@@ -7648,17 +7684,25 @@ class _AccountCapacityLimiter:
                 if remaining <= 0:
                     raise TimeoutError("Provider interactive connection pool busy")
                 self._cond.wait(timeout=min(0.05 if cancel_check is not None else 0.2, remaining))
+        held = [acquired]
+
+        def release() -> None:
+            with self._cond:
+                if not held[0]:
+                    return
+                held[0] = False
+                current = int(self._in_use.get(key, 0))
+                if current <= 1:
+                    self._in_use.pop(key, None)
+                else:
+                    self._in_use[key] = current - 1
+                self._cond.notify_all()
+        if ticket is not None:
+            ticket["release"] = release
         try:
             yield acquired
         finally:
-            if acquired:
-                with self._cond:
-                    current = int(self._in_use.get(key, 0))
-                    if current <= 1:
-                        self._in_use.pop(key, None)
-                    else:
-                        self._in_use[key] = current - 1
-                    self._cond.notify_all()
+            release()
 
 
 _ACCOUNT_CAPACITY = _AccountCapacityLimiter()
@@ -7682,9 +7726,11 @@ def run_preview_task(func, *args, perf_mode: str | None = None, perf_stage_prefi
             _FOREGROUND_PREVIEWS += 1
             preempt = _BACKGROUND_PREVIEW
     submitted = time.perf_counter()
+    ticket: dict[str, Any] = {}
     def _run():
         worker_started = time.perf_counter()
         _preview_worker_local.rank = rank
+        _preview_worker_local.release_slot = ticket.get("release")
         if perf_mode is not None:
             _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, f"{perf_stage_prefix}_executor_wait", (worker_started - submitted) * 1000.0)
         try:
@@ -7698,12 +7744,13 @@ def run_preview_task(func, *args, perf_mode: str | None = None, perf_stage_prefi
         finally:
             if perf_mode is not None:
                 _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, f"{perf_stage_prefix}_worker", (time.perf_counter() - worker_started) * 1000.0)
+            _preview_worker_local.release_slot = None
             _arm_preview_worker_idle_close()
     try:
         if preempt is not None:
             preempt.preempt()
         with _ACCOUNT_CAPACITY.acquire(provider, speculative=(speculative_cancel is not None),
-                                       cancel_check=speculative_cancel or cancel_check, rank=rank, timeout=slot_wait) as admitted:
+                                       cancel_check=speculative_cancel or cancel_check, rank=rank, timeout=slot_wait, ticket=ticket) as admitted:
             if not admitted:
                 return {"deferred": True, "reason": "preview-busy"}
             return PREVIEW_EXECUTOR.submit(_run).result()
