@@ -4663,6 +4663,25 @@ function scanThumbnailDemand(){
     if(demanded>=demandTarget&&!visible&&((down&&r.top>root.bottom)||(!down&&r.bottom<root.top)))break;
   }
   state.thumbGeometry=geometry;state.thumbGeometryTs=performance.now();
+  queueThumbnailsAhead(holders,demanded,demandTarget,down,down?marginAfter:marginBefore);
+}
+// The gallery builds tiles only near the view, so the server ran out of work while the page waited.
+// Ask for the next photos in display order too, up to the same look-ahead distance.
+// They wait behind every photo on screen, and stop while a download runs.
+// Off switch for one release: localStorage newzdeckThumbLookAhead = off.
+const THUMB_LOOK_AHEAD=(()=>{try{return localStorage.getItem('newzdeckThumbLookAhead')!=='off'}catch{return true}})();
+function queueThumbnailsAhead(holders,demanded,target,down,lead){
+  const window=galleryWindow,edge=holders[down?holders.length-1:0];
+  if(!THUMB_LOOK_AHEAD||!window?.items?.length||!edge||demanded>=target||activeDownloadTraffic())return;
+  const start=window.positions.get(articleKey(state.articles[Number(edge.dataset.thumbIndex)]));
+  if(start===undefined)return;
+  const columns=Math.max(1,Number(window.layout?.columns||1)),stride=Math.max(1,Number(window.layout?.stride||1)),step=down?1:-1;
+  const most=Math.floor(lead/stride)*columns;
+  for(let n=1;n<=most&&demanded<target;n++){
+    const item=window.items[start+n*step];if(!item)break;
+    const a=item.a;if(!a?.complete||a.media?.kind!=='image'||state.imageThumbCache.has(previewKey(a))||thumbnailTaskQueued(item.index,a,'item'))continue;
+    if(queueThumbnail(item.index,1,Math.ceil(n/columns)*stride,'item'))demanded++;
+  }
 }
 
 

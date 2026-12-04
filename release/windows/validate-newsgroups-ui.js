@@ -154,4 +154,35 @@ async function thumbnailChannel() {
   assert.strictEqual(p.calls.length, 0);
 }
 
+// 5.6: the page asks for photos past the tiles it has built, so the server is not left waiting.
+{
+  const photo = n => ({ key: `k${n}`, complete: true, media: { kind: n % 10 === 3 ? 'video' : 'image' } });
+  const articles = Array.from({ length: 200 }, (_, n) => photo(n));
+  const items = articles.map((a, index) => ({ a, index })).reverse();  // shown in a different order than loaded
+  const positions = new Map(items.map((item, n) => [item.a.key, n]));
+  const run = ({ down = true, demanded = 0, downloading = false, edge = 9, on = true } = {}) => {
+    const queued = [];
+    const ctx = { state: { articles, imageThumbCache: new Map([['k188', {}]]) }, galleryWindow: { items, positions, layout: { columns: 5, stride: 200 } },
+      THUMB_LOOK_AHEAD: on, articleKey: a => a.key, previewKey: a => a.key, activeDownloadTraffic: () => downloading, thumbnailTaskQueued: index => index === 187,
+      queueThumbnail: (index, priority, distance) => { queued.push({ index, priority, distance }); return true; } };
+    vm.createContext(ctx);
+    vm.runInContext(source('function queueThumbnailsAhead(', '\nfunction '), ctx);
+    // Tiles exist for display positions 0..edge only.
+    const holders = Array.from({ length: edge + 1 }, (_, n) => ({ dataset: { thumbIndex: String(items[n].index) } }));
+    ctx.queueThumbnailsAhead(holders, demanded, 60, down, 2000);
+    return queued;
+  };
+  let queued = run();
+  assert.strictEqual(queued[0].index, items[10].index, 'starts right after the last tile, in display order');
+  assert(queued.every(q => q.priority === 1 && q.distance > 0), 'never ahead of photos on screen');
+  assert(queued.every(q => articles[q.index].media.kind === 'image'), 'photos only, videos cost far more');
+  assert.strictEqual(queued.length, 43, 'only as far ahead as the look-ahead distance: 10 rows of 5, less 5 videos, 1 loaded and 1 queued');
+  assert(!queued.some(q => q.index === 188 || q.index === 187), 'loaded and queued photos are skipped');
+  assert.strictEqual(run({ demanded: 55 }).length, 5, 'stops when the page has enough work');
+  assert.strictEqual(run({ downloading: true }).length, 0, 'a download goes first');
+  assert.strictEqual(run({ on: false }).length, 0, 'the off switch works');
+  queued = run({ down: false, edge: 199 });
+  assert(queued.length === 0, 'nothing above the first photo');
+}
+
 thumbnailChannel().then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
