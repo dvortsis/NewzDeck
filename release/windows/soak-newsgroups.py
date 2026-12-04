@@ -12,6 +12,7 @@ import argparse
 import ctypes
 import json
 import os
+import shutil
 import statistics
 import subprocess
 import sys
@@ -43,7 +44,7 @@ def serve(record):
     together.wait()
     httpd = S.ThreadingHTTPServer(('127.0.0.1', 0), S.AppHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    print(json.dumps({'port': httpd.server_port, 'pid': os.getpid()}), flush=True)
+    print(json.dumps({'port': httpd.server_port, 'pid': os.getpid(), 'root': str(root)}), flush=True)
     for line in sys.stdin:
         if line.strip() != 'stats':
             break
@@ -220,6 +221,9 @@ def main():
             child.wait(300)  # removing the temporary profile takes a while
         except subprocess.TimeoutExpired:
             child.kill()
+            child.wait()
+        # Work that was still running may have written files while the child cleaned up.
+        shutil.rmtree(hello['root'], ignore_errors=True)
     settled = rows[len(rows) // 2:]
     third = max(1, len(settled) // 3)
     failed = not settled
