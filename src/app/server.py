@@ -40,7 +40,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from collections import Counter, deque, OrderedDict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import ExitStack, closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -7362,8 +7362,8 @@ def prepare_image_thumbnail(provider: dict[str, Any], group: str, segments: list
                     return {"kind": "image", "filename": filename, "source_cached": True, **native}
 
         suffix = Path(filename).suffix or ".jpg"
-        source_path = CACHE_DIR / f".thumbsrc-{thumb_token}{suffix}"
-        source_path.unlink(missing_ok=True)
+        # A new name each time: Windows may still hold the last file, for example during a virus scan.
+        source_path = CACHE_DIR / f".thumbsrc-{thumb_token}-{secrets.token_hex(4)}{suffix}"
         written = 0
         try:
             transfer_started = time.monotonic()
@@ -7414,7 +7414,9 @@ def prepare_image_thumbnail(provider: dict[str, Any], group: str, segments: list
                 "source_cached": False, "cached": False, "method": "browser-fallback",
             }
         finally:
-            source_path.unlink(missing_ok=True)
+            # The thumbnail is done. A file Windows still holds is removed later with the old previews.
+            with suppress(OSError):
+                source_path.unlink(missing_ok=True)
     finally:
         lock.release()
 
@@ -14193,7 +14195,8 @@ def preview_error_info(exc: Exception) -> dict[str, Any]:
         return {'error': text, 'error_code': 'media_not_previewable', 'error_label': 'Media is not previewable', 'retryable': False}
     if 'video sample contained no data' in low:
         return {'error': text, 'error_code': 'video_sample_empty', 'error_label': 'Video sample contained no data', 'retryable': False}
-    if 'unavailable' in low or '430' in low or '423' in low or 'no such article' in low:
+    # Only a code on its own counts. A file name may contain 430 too.
+    if 'unavailable' in low or re.search(r'(?<![0-9a-z])(430|423)(?![0-9a-z])', low) or 'no such article' in low:
         return {'error': text, 'error_code': 'article_missing', 'error_label': 'Article missing', 'retryable': False}
     if 'incomplete' in low or ('parts' in low and 'missing' in low):
         return {'error': text, 'error_code': 'multipart_incomplete', 'error_label': 'Multipart post incomplete', 'retryable': False}

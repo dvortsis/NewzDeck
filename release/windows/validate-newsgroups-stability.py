@@ -998,6 +998,44 @@ def s5_temporary_previews_have_a_count_limit():
         S.PREVIEW_CACHE_MAX_FILES = real
 
 
+@test
+def t3_a_busy_temporary_file_does_not_lose_the_thumbnail():
+    photo = fx.yenc(fx.seeded_bytes(20000))
+    client = fx.Client(S, fx.FakeProvider(body=lambda target: photo), username='busy')
+    request = lambda name: {'provider_id': 'p', 'group': 'alt.busy', 'content_filter': 'images',
+                            'segments': [{'article': None, 'message_id': f'<{name}@x>', 'part': 1, 'bytes': 20000}],
+                            'media': {'kind': 'image', 'filename': f'{name}.jpg', 'extension': 'jpg'}}
+    real, fails = S.Path.unlink, []
+    def unlink(path, *args, **kwargs):
+        if path.name.startswith('.thumbsrc-') and path.suffix == '.jpg' and path.exists():  # Windows still holds it
+            fails.append(path.name)
+            raise PermissionError(32, 'The process cannot access the file because it is being used by another process')
+        return real(path, *args, **kwargs)
+    maker = S.create_native_thumbnail
+    S.create_native_thumbnail = lambda source, token, cancel=None: {'thumbnail_token': token, 'thumbnail_url': f'/thumb/{token}', 'cached': True}
+    S.Path.unlink = unlink
+    try:
+        status, data = client.post('/api/thumbnail/image', request('busy1'))
+        second = client.post('/api/thumbnail/image', request('busy2'))
+    finally:
+        S.Path.unlink, S.create_native_thumbnail = real, maker
+    check(second[0] == 200 and second[1].get('thumbnail_url'), second)
+    check(fails and status == 200 and data.get('error_code') is None, (status, data))
+    names = {path.name for path in S.CACHE_DIR.glob('.thumbsrc-*')}
+    check(len(names) == len(set(fails)), 'each try must use its own temporary file')
+    for name in names:
+        (S.CACHE_DIR / name).unlink()
+
+
+@test
+def t3_only_a_real_430_means_missing():
+    info = S.preview_error_info
+    check(info(OSError('[WinError 32] file in use: preview-cache/.thumbsrc-a5b089ed562684148e430a98.jpg'))['error_code'] != 'article_missing')
+    check(info(OSError('could not open part 4230 of 9000'))['error_code'] != 'article_missing')
+    for text in ('430 No such article', 'BODY failed: 430 no article with that message-id', '423 No article with that number', 'Article unavailable'):
+        check(info(S.NntpError(text))['error_code'] == 'article_missing', text)
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
