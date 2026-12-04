@@ -4,9 +4,9 @@ Branch `feature/newsgroups-stability`. Local commits only. Never push without th
 
 Approved plan: [NEWSGROUPS_PLAN.md](NEWSGROUPS_PLAN.md).
 
-**Done:** Phases 1 to 3, Checkpoints A and B, and the first part of the real-provider trial. See [the progress log](NEWSGROUPS_PROGRESS.md).
+**Done:** Phases 1 to 3, Checkpoints A and B, the upgrade check, both builds, the download speed check, and the release notes and page tag. Step 5.1 is done on `feature/newsgroups-speed` (code copy in `build/speed`). See [the progress log](NEWSGROUPS_PROGRESS.md).
 
-**Next:** Phase 4: 8-hour run, upgrade test, Installer and Portable builds, release preparation.
+**Next:** finish Phase 4: read the results of the 8-hour run, test sleep and wake, and click through the page in Chrome. The user approves publishing. After that: step 5.2.
 
 - Memory run: `py -3.12 release/windows/soak-newsgroups.py --minutes 480`
 - Real-provider copy: `py -3.12 release/windows/provider-trial.py FOLDER`. Check that nothing is downloading first.
@@ -14,9 +14,7 @@ Approved plan: [NEWSGROUPS_PLAN.md](NEWSGROUPS_PLAN.md).
 
 ## Later notes
 
-- 5.1: `body_raw` counts toward the download speed limit, so previews need an option to skip it. `decode_raw_binary_article` rejects damaged data, so retry the same bytes with the old decoder.
 - The release check names version 3.7.35 in about ten places.
-- Real-provider test still to do: archives with real posts, and an hour of use.
 
 ## Commands
 
