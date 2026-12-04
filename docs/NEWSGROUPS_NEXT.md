@@ -6,7 +6,7 @@ Approved plan: [NEWSGROUPS_PLAN.md](NEWSGROUPS_PLAN.md).
 
 **Done:** Phases 1 to 3, Checkpoints A and B, the upgrade check, both builds, the download speed check, and the release notes and page tag. Step 5.1 is done on `feature/newsgroups-speed` (code copy in `build/speed`). See [the progress log](NEWSGROUPS_PROGRESS.md).
 
-**Next:** finish Phase 4: read the results of the 8-hour run, then check browser memory in Chrome. The user approves publishing. After that: step 5.2.
+**Next:** finish Phase 4: read the results of the 8-hour run, test sleep and wake, and click through the page in Chrome. The user approves publishing. After that: step 5.2.
 
 - Memory run: `py -3.12 release/windows/soak-newsgroups.py --minutes 480`
 - Real-provider copy: `py -3.12 release/windows/provider-trial.py FOLDER`. Check that nothing is downloading first.
