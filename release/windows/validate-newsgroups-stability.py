@@ -301,6 +301,67 @@ def s6_thumbnail_removed_during_scan_stays_removed():
     check(token not in S._THUMB_CATALOG, 'a removed thumbnail came back')
 
 
+def tiny_jpeg(width, height, extra=0):
+    """Just enough of a JPEG for its size to be read."""
+    return b'\xff\xd8\xff\xc0\x00\x11\x08' + height.to_bytes(2, 'big') + width.to_bytes(2, 'big') + b'\x03' + bytes(9) + b'x' * extra + b'\xff\xd9'
+
+
+@test
+def t11_a_second_start_opens_only_new_or_changed_thumbnails():
+    folder = S.THUMB_CACHE_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    tokens = [f'{0xe0000 + n:032x}' for n in range(300)]
+    small, added = 'f' * 31 + '1', 'f' * 31 + '2'
+    for n, token in enumerate(tokens):
+        (folder / f'{token}.jpg').write_bytes(tiny_jpeg(480, 300 + n))
+    (folder / f'{small}.small.json').write_text('{"width": 90, "height": 60}')
+    opened, real = [], S.image_dimensions
+    S.image_dimensions = lambda path: (opened.append(path.name.split('.')[0]), real(path))[1]
+
+    def build():
+        opened.clear()
+        S._THUMB_CATALOG.clear()
+        S._THUMB_CATALOG_READY, S._THUMB_CATALOG_BUILDING = False, True
+        S._thumbnail_catalog_build()
+        return {t: dict(S._THUMB_CATALOG[t]) for t in [*tokens, small, added] if t in S._THUMB_CATALOG}
+    try:
+        S._thumbnail_catalog_file().unlink(missing_ok=True)
+        first = build()
+        check(set(tokens) <= set(opened), 'the first start reads every thumbnail')
+        check(first[tokens[5]]['thumb_height'] == 305 and first[small]['source_width'] == 90, first[tokens[5]])
+        second = build()
+        check(not set(opened) & set(tokens), f'{len(set(opened) & set(tokens))} unchanged thumbnails opened again')
+        check(second == first, 'the saved list must give the same answers as reading the files')
+        (folder / f'{tokens[0]}.jpg').write_bytes(tiny_jpeg(64, 48, extra=50))
+        (folder / f'{added}.jpg').write_bytes(tiny_jpeg(480, 480))
+        (folder / f'{tokens[1]}.jpg').unlink()
+        third = build()
+        check(sorted(set(opened) & {*tokens, added}) == sorted([tokens[0], added]), sorted(set(opened) & {*tokens, added}))
+        check(third[tokens[0]]['thumb_width'] == 64 and tokens[1] not in third and third[added]['thumb_width'] == 480, 'changes were missed')
+        # A thumbnail made during the session is saved too, so the next start need not open it.
+        later = folder / f'{"f" * 31}3.jpg'
+        later.write_bytes(tiny_jpeg(480, 320))
+        S._thumbnail_catalog_register_thumb(later.stem, later, thumb_width=480, thumb_height=320)
+        check(S._THUMB_CATALOG_SAVE_TIMER is not None, 'a new thumbnail schedules a save')
+        S._thumbnail_catalog_save()
+        check(S._THUMB_CATALOG_SAVE_TIMER is None, 'saving now replaces the waiting save')
+        tokens.append(later.stem)
+        fourth = build()
+        check(later.stem not in opened and fourth[later.stem]['thumb_height'] == 320, 'a thumbnail from the last session was opened again')
+        S._thumbnail_catalog_file().write_text('not a list')
+        build()
+        check(len(set(opened) & set(tokens)) == len(tokens) - 1, 'a damaged saved list is ignored')
+    finally:
+        S.image_dimensions = real
+        for token in [*tokens, added]:
+            (folder / f'{token}.jpg').unlink(missing_ok=True)
+        (folder / f'{small}.small.json').unlink(missing_ok=True)
+        S._thumbnail_catalog_file().unlink(missing_ok=True)
+        S._THUMB_CATALOG.clear()
+        S._THUMB_CATALOG_READY, S._THUMB_CATALOG_BUILDING = False, True
+        S._thumbnail_catalog_build()
+
+
 @test
 def s7_name_lookup_connections_close():
     body = fx.yenc(b'0123456789' * 50, name='set.sfv')

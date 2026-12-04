@@ -6587,42 +6587,71 @@ def _thumbnail_catalog_token_from_path(path: Path) -> str:
 # Removed while the scan was running, so the scan must not bring them back.
 _THUMB_CATALOG_REMOVED: set[str] = set()
 
+def _thumbnail_catalog_file() -> Path:
+    """What the last scan learned, so the next start need not open every thumbnail again."""
+    return THUMB_CACHE_DIR / "catalog.json"
+
 def _thumbnail_catalog_build() -> None:
     global _THUMB_CATALOG_READY, _THUMB_CATALOG_BUILDING, _THUMB_CATALOG_SCAN_FILES
     built: dict[str, dict[str, Any]] = {}
     scanned = 0
+    saved = json_read(_thumbnail_catalog_file(), {})
+    known = saved.get("files") if isinstance(saved, dict) and saved.get("version") == 1 and isinstance(saved.get("files"), dict) else {}
+    keep: dict[str, list[int]] = {}
+
+    def remembered(name: str, stamp: list[int]) -> tuple[int, int] | None:
+        # A file of the same size and time as last time holds what it held then.
+        old = known.get(name)
+        if isinstance(old, list) and len(old) == 4 and old[:2] == stamp:
+            return int(old[2]), int(old[3])
+        return None
+
     try:
-        paths = list(THUMB_CACHE_DIR.iterdir())
+        # The folder listing carries each file's size and time, so nothing is opened for them.
+        items = list(os.scandir(THUMB_CACHE_DIR))
     except OSError:
-        paths = []
-    for path in paths:
+        items = []
+    for item in items:
+        path = Path(item.path)
         token = _thumbnail_catalog_token_from_path(path)
         if not re.fullmatch(r"[0-9a-f]{32}", token):
             continue
         entry = built.setdefault(token, {})
         try:
             if path.name.endswith(".small.json"):
-                data = json.loads(path.read_text(encoding="utf-8"))
-                w, h = int(data.get("width",0) or 0), int(data.get("height",0) or 0)
+                st = item.stat()
+                stamp = [int(st.st_size), int(st.st_mtime_ns)]
+                dims = remembered(path.name, stamp)
+                if dims is None:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    dims = int(data.get("width",0) or 0), int(data.get("height",0) or 0)
+                w, h = dims
                 if w > 0 and h > 0:
                     entry.update({"small":True,"source_width":w,"source_height":h})
                     scanned += 1
+                    keep[path.name] = stamp + [w, h]
             elif path.suffix.casefold() == ".jpg":
-                st = path.stat()
+                st = item.stat()
                 if st.st_size <= 0:
                     continue
-                with path.open("rb") as handle:
-                    if handle.read(3) != b"\xff\xd8\xff":
-                        continue
-                dims = image_dimensions(path)
-                mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000)))
-                entry.update({"thumb":True,"size":int(st.st_size),"mtime_ns":mtime_ns,"fingerprint":f"{mtime_ns:x}-{int(st.st_size):x}","thumb_width":int(dims[0]) if dims else 0,"thumb_height":int(dims[1]) if dims else 0})
+                stamp = [int(st.st_size), int(st.st_mtime_ns)]
+                dims = remembered(path.name, stamp)
+                if dims is None:
+                    with path.open("rb") as handle:
+                        if handle.read(3) != b"\xff\xd8\xff":
+                            continue
+                    dims = image_dimensions(path) or (0, 0)
+                size, mtime_ns = stamp
+                entry.update({"thumb":True,"size":size,"mtime_ns":mtime_ns,"fingerprint":f"{mtime_ns:x}-{size:x}","thumb_width":int(dims[0]),"thumb_height":int(dims[1])})
                 scanned += 1
+                keep[path.name] = stamp + [int(dims[0]), int(dims[1])]
             elif path.suffix.casefold() == ".full":
                 entry["full"] = True
                 scanned += 1
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             continue
+    _THUMB_CATALOG_SMALL_STAMPS.clear()
+    _THUMB_CATALOG_SMALL_STAMPS.update({name: stamp for name, stamp in keep.items() if name.endswith(".small.json")})
     with _THUMB_CATALOG_LOCK:
         for token in _THUMB_CATALOG_REMOVED:
             built.pop(token, None)
@@ -6634,6 +6663,39 @@ def _thumbnail_catalog_build() -> None:
         _THUMB_CATALOG_SCAN_FILES = scanned
         _THUMB_CATALOG_READY = True
         _THUMB_CATALOG_BUILDING = False
+    _thumbnail_catalog_save()
+
+# Small-picture markers seen by the last scan: file name -> [size, time, width, height].
+_THUMB_CATALOG_SMALL_STAMPS: dict[str, list[int]] = {}
+_THUMB_CATALOG_SAVE_TIMER: threading.Timer | None = None
+THUMB_CATALOG_SAVE_SECONDS = 300
+
+def _thumbnail_catalog_save() -> None:
+    """Write what is known about each thumbnail file, for the next start."""
+    global _THUMB_CATALOG_SAVE_TIMER
+    with _THUMB_CATALOG_LOCK:
+        timer, _THUMB_CATALOG_SAVE_TIMER = _THUMB_CATALOG_SAVE_TIMER, None
+        if timer is not None and timer is not threading.current_thread():
+            timer.cancel()
+        if not _THUMB_CATALOG_READY:
+            return
+        # Only what a scan would have read from the file; anything else is read again next time.
+        files = {f"{token}.jpg": [int(e["size"]), int(e["mtime_ns"]), int(e["thumb_width"]), int(e["thumb_height"])]
+                 for token, e in _THUMB_CATALOG.items()
+                 if e.get("thumb") and e.get("size") and e.get("mtime_ns") and e.get("thumb_width") and e.get("thumb_height")}
+        files.update({name: stamp for name, stamp in _THUMB_CATALOG_SMALL_STAMPS.items() if _THUMB_CATALOG.get(name[:-11], {}).get("small")})
+    with suppress(OSError):
+        json_write_compact(_thumbnail_catalog_file(), {"version": 1, "files": files})
+
+def _thumbnail_catalog_changed() -> None:
+    """Save the list a few minutes after a new thumbnail, once for many."""
+    global _THUMB_CATALOG_SAVE_TIMER
+    with _THUMB_CATALOG_LOCK:
+        if _THUMB_CATALOG_SAVE_TIMER is not None or not _THUMB_CATALOG_READY:
+            return
+        timer = _THUMB_CATALOG_SAVE_TIMER = threading.Timer(THUMB_CATALOG_SAVE_SECONDS, _thumbnail_catalog_save)
+        timer.daemon = True
+    timer.start()
 
 def _ensure_thumbnail_catalog_started() -> None:
     global _THUMB_CATALOG_BUILDING
@@ -6666,6 +6728,7 @@ def _thumbnail_catalog_register_thumb(token: str, path: Path, *, size: int | Non
         if thumb_width and thumb_height: entry.update({"thumb_width":int(thumb_width),"thumb_height":int(thumb_height)})
         if source_width and source_height: entry.update({"source_width":int(source_width),"source_height":int(source_height)})
         entry.pop("small",None)
+    _thumbnail_catalog_changed()
 
 def _thumbnail_catalog_register_small(token: str, width: int, height: int) -> None:
     with _THUMB_CATALOG_LOCK:
@@ -19097,6 +19160,8 @@ def main():
         httpd.server_close()
         if DATA_DIR.is_dir():
             _save_name_resolution_cache()
+        if THUMB_CACHE_DIR.is_dir():
+            _thumbnail_catalog_save()
         if port_file:
             try:
                 pf = Path(port_file)
