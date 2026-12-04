@@ -6074,11 +6074,18 @@ def _close_worker_client() -> None:
     _close_preview_holder(getattr(_preview_worker_local, "holder", None))
     _preview_worker_local.holder = None
 
-def _take_idle_preview_holder(key: tuple[Any, ...], group: str) -> dict[str, Any] | None:
+# From this many running previews on, the gallery leaves one ready connection for a click.
+# Otherwise a click must log in first, which takes about a second with a real provider.
+PREVIEW_SPARE_FROM = 8
+
+
+def _take_idle_preview_holder(key: tuple[Any, ...], group: str, busy: bool = False) -> dict[str, Any] | None:
     """Reuse a warm connection another worker left behind, same group first."""
     rank = getattr(_preview_worker_local, "rank", SLOT_WORK)
     with _preview_idle_lock:
         matches = [holder for holder in reversed(_preview_idle_holders) if holder["key"] == key]
+        if busy and rank != SLOT_CLICK and len(matches) <= 1:
+            return None
         for holder in sorted(matches, key=lambda item: item.get("group") != group):
             slot = getattr(holder["client"], "slot", None)
             if slot is None or slot.set_busy(rank):
@@ -6135,7 +6142,8 @@ def _preview_worker_client(provider: dict[str, Any], group: str, force_reconnect
     holder = getattr(_preview_worker_local, "holder", None)
     now = time.monotonic()
     if holder is None and not force_reconnect:
-        holder = _preview_worker_local.holder = _take_idle_preview_holder(key, group)
+        busy = _ACCOUNT_CAPACITY.in_use(provider) >= PREVIEW_SPARE_FROM
+        holder = _preview_worker_local.holder = _take_idle_preview_holder(key, group, busy=busy)
     stale = bool(holder and (holder.get("closed") or not holder["client"].is_connected() or now - float(holder.get("last_used", now)) > 90))
     if force_reconnect or stale or not holder or holder.get("key") != key:
         _close_worker_client()
@@ -7598,6 +7606,10 @@ class _AccountCapacityLimiter:
         key = self._key(provider)
         with self._cond:
             return float(self._backoff_until.get(key, 0.0)) > time.monotonic()
+
+    def in_use(self, provider: dict[str, Any]) -> int:
+        with self._cond:
+            return int(self._in_use.get(self._key(provider), 0))
 
     def note_connection_limit(self, provider: dict[str, Any] | None, seconds: float = 4.0) -> None:
         if not provider:

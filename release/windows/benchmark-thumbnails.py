@@ -76,17 +76,38 @@ def main():
     record = {'id': 'p', 'name': 'Test', 'host': '127.0.0.1', 'port': port, 'ssl': False, 'username': 'u', 'password_protected': 'local:cA==',
               'connections': options.connections, 'enabled': True, 'use_browsing': True, 'use_previews': True, 'password_configured': True}
     S.get_providers = lambda: [record]
+    # Time each stage of opening a photo.
+    click = {}
+    def timed(name, real, first=False):
+        def run(*args, **kwargs):
+            if name == 'connection' and getattr(S._preview_worker_local, 'rank', None) != S.SLOT_CLICK:
+                return real(*args, **kwargs)
+            started = time.perf_counter()
+            try:
+                return real(*args, **kwargs)
+            finally:
+                click.setdefault(name, round((time.perf_counter() - started) * 1000))
+        return run
+    S.AppHandler.preview_api = timed('whole request', S.AppHandler.preview_api)
+    S.prepare_preview = timed('work after a free connection slot', S.prepare_preview)
+    S._preview_worker_client = timed('connection', S._preview_worker_client)
     httpd = S.ThreadingHTTPServer(('127.0.0.1', 0), S.AppHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    for mode in ('single', 'channel', 'single', 'channel'):
+    for mode in os.environ.get('ND_MODES', 'single,channel,single,channel').split(','):
         S.THUMBNAIL_CHANNEL = mode == 'channel'
         for path in S.THUMB_CACHE_DIR.rglob('*'):
             if path.is_file():
                 path.unlink()
         S._thumbnail_catalog_clear()
+        with S._preview_lock:
+            S._preview_tokens.clear()  # so opening a photo is never answered from an earlier run
+        for path in S.CACHE_DIR.glob('*'):
+            if path.is_file():
+                path.unlink(missing_ok=True)
         time.sleep(5)
         peak()
         S._BROWSER_PERF_SERVER.clear()
+        click.clear()
         most, done = [0], threading.Event()
 
         def watch():
@@ -97,6 +118,7 @@ def main():
                              capture_output=True, text=True, env=real_env)
         done.set()
         print(f'{mode}: {run.stdout.strip()} {run.stderr.strip()[-600:]} most on the server {most[0]}, provider connections {peak()}', flush=True)
+        print('  opening a photo, ms:', click, flush=True)
         print('  middle / slowest ms:', {stage: f'{sorted(v)[len(v) // 2]:.0f}/{max(v):.0f}' for (_, stage), v in S._BROWSER_PERF_SERVER.items() if v and max(v) >= 5}, flush=True)
     source.kill()
     fx.finish(root)

@@ -1246,6 +1246,30 @@ def t3_two_tabs_wait_for_a_free_connection():
         S._AccountCapacityLimiter._ceiling = staticmethod(ceiling)
 
 
+@test
+def t3_a_busy_gallery_leaves_a_ready_connection_for_clicks():
+    class Timer:
+        def cancel(self):
+            pass
+    key = ('spare', 'h', 1, False, 'u', 0)
+    def idle():
+        holder = {'key': key, 'client': object(), 'group': 'g', 'idle_timer': Timer()}
+        S._preview_idle_holders.append(holder)
+        return holder
+    take = lambda rank, busy: (setattr(S._preview_worker_local, 'rank', rank), S._take_idle_preview_holder(key, 'g', busy=busy))[1]
+    try:
+        spare = idle()
+        check(take(S.SLOT_WORK, True) is None, 'a busy gallery must not take the last ready connection')
+        check(take(S.SLOT_CLICK, True) is spare, 'a click takes it')
+        spare = idle()
+        check(take(S.SLOT_WORK, False) is spare, 'a quiet gallery reuses it')
+        first, second = idle(), idle()
+        check(take(S.SLOT_WORK, True) is not None and take(S.SLOT_WORK, True) is None, 'one stays')
+    finally:
+        S._preview_idle_holders[:] = [h for h in S._preview_idle_holders if h['key'] != key]
+        S._preview_worker_local.rank = S.SLOT_WORK
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
