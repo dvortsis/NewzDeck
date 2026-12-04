@@ -54,7 +54,7 @@ async function designFixture() {
   state.providers = [{ id: 'design-fixture', name: 'Example News Provider', host: 'example.invalid', connections: 5 }];
   state.providerId = 'design-fixture';
   renderProviderSelect();
-  state.groups = [{ name: 'alt.binaries.pictures.movie-posters', articles: 200, low: 1, high: 200 }];
+  state.groups = [{ name: 'alt.binaries.pictures.example', articles: 200, low: 1, high: 200 }];
   state.groupsTotal = 1;
   renderGroups();
 

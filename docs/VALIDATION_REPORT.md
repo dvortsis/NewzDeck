@@ -257,7 +257,7 @@ The [delivery order](BROWSE_FEATURE_PLAN.md#delivery-order-and-dependencies) now
 
 ## Browse feature implementation audit
 
-The December 1, 2026 review compared the plan with the current Windows working tree based on `1bfcfba`. It identified gaps between source implementation, fixture coverage, and packaged behavior. The [updated plan](BROWSE_FEATURE_PLAN.md) makes those states explicit and keeps `alt.binaries.pictures.movie-posters` as the working example. The latest checks used synthetic data with Node 26.13.1 and Python 3.15.2.
+The December 1, 2026 review compared the plan with the current Windows working tree based on `1bfcfba`. It identified gaps between source implementation, fixture coverage, and packaged behavior. The [updated plan](BROWSE_FEATURE_PLAN.md) makes those states explicit and keeps `alt.binaries.pictures.example` as the working example. The latest checks used synthetic data with Node 26.13.1 and Python 3.15.2.
 
 | Area | Current evidence | Open check or implementation |
 | --- | --- | --- |
@@ -307,7 +307,7 @@ All five planned Browse and launcher sprints on `feature/newzdeck-stability-port
   - `NewzDeck_v3.7.34_Setup.exe`: `7,605,852` bytes, SHA-256 `69422790d8b41f35bea8b11d6d7c6e13258b629b4949c31cf1d2d75f7b2a9f6b`; verified against `NewzDeck_v3.7.34_SHA256.txt`.
 - **Remaining environment-gated checks (pending external access)**:
   - Authorized live Easynews subscription sign-in and end-to-end Zip Manager NZB export against `easynews.com` / `news.easynews.com`.
-  - Live NNTP sampling and photo-grouping comparison against real traffic on `alt.binaries.pictures.movie-posters` (covered offline here via loopback NNTP fixtures and synthetic photo/archive sets).
+  - Live NNTP sampling and photo-grouping comparison against real traffic on `alt.binaries.pictures.example` (covered offline here via loopback NNTP fixtures and synthetic photo/archive sets).
   - Clean disposable Windows Setup install/upgrade execution and elevated Procmon trace on an isolated test host.
 
 ## December 1, 2026 Browse and interface audit

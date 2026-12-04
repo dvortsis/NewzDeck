@@ -1,6 +1,6 @@
 # NewzDeck browsing, archive recovery, and performance plan
 
-Build a faster Browse workspace in the Installed and Portable editions. Add archive discovery and recovery, continuous background thumbnails, browser-style tab controls, and provider reconnect. Improve **Image Sets** accuracy and full-size viewer responsiveness. Let users choose Chrome, Firefox, or Edge with private browsing on by default. Show **NewzDeck Portable** in the Portable app header and window title. Use `alt.binaries.pictures.movie-posters` as the working example for gallery, photo grouping, and viewer checks. Use controlled Usenet fixtures for archive and provider recovery.
+Build a faster Browse workspace in the Installed and Portable editions. Add archive discovery and recovery, continuous background thumbnails, browser-style tab controls, and provider reconnect. Improve **Image Sets** accuracy and full-size viewer responsiveness. Let users choose Chrome, Firefox, or Edge with private browsing on by default. Show **NewzDeck Portable** in the Portable app header and window title. Use `alt.binaries.pictures.example` as the working example for gallery, photo grouping, and viewer checks. Use controlled Usenet fixtures for archive and provider recovery.
 
 This plan builds on the existing Browse scheduler, viewport rendering, archive-name resolver, provider profiles, and NZB importer. The stabilization plan and validation report document the underlying behavior and release gates. [Stabilization plan](IMPROVEMENT_PLAN.md), [Validation report](VALIDATION_REPORT.md)
 
@@ -117,7 +117,7 @@ Build an opt-in, bounded local header index for selected groups from sources tha
 
 ## Reliability and performance release gates
 
-Compare baseline and candidate on the same workstation, fixture, browser version and mode, startup state, and browse settings. Use permitted retained `alt.binaries.pictures.movie-posters` data or record the synthetic fallback. Repeat each controlled performance case enough times to report the median and p95 with its sample count, and record comparable connection, memory, CPU, and disk conditions. Set regression limits and improvement targets from that baseline before measuring the candidate. Measure header discovery separately from thumbnail generation so sparse pages cannot skew the comparison.
+Compare baseline and candidate on the same workstation, fixture, browser version and mode, startup state, and browse settings. Use permitted retained `alt.binaries.pictures.example` data or record the synthetic fallback. Repeat each controlled performance case enough times to report the median and p95 with its sample count, and record comparable connection, memory, CPU, and disk conditions. Set regression limits and improvement targets from that baseline before measuring the candidate. Measure header discovery separately from thumbnail generation so sparse pages cannot skew the comparison.
 
 Use controlled archives and two loopback providers for repeatable cases, including delays, failures, posting gaps, and throttling. Verify Easynews interoperability with an account holder's authorized smoke test before claiming live support. If credentials are unavailable, report the loopback results and keep the live check open. Record counts and timing without credentials, raw queries, or private header contents.
 
@@ -162,7 +162,7 @@ Start with the user journeys that can be verified against existing fixtures. Kee
    - Core Browse tab context menu actions, single reopen, ordered bulk undo, provider reconnect targeting effective preview/browsing providers, shared account capacity checks, unified Image Sets membership, and full-size viewer navigation index + immediate cached swap.
    - Bounded RAR4/RAR5/ZIP/7z + PAR2/SFV/NFO archive inspection, Installed SAB recovery-only server mapping, NNTP `STAT` `unchecked` tracking, repost candidate distinction, Easynews direct compare resume, and opt-in SQLite FTS5 local header index (`src/app/header_index.py`, `validate-header-index.py`).
    - Full CI regression suite (49 script runs across Python 3.12, Node, Chrome, and Edge) plus source-complete `NewzDeck_v3.7.34_Portable.zip` and `NewzDeck_v3.7.34_Setup.exe` packaging verification.
-2. **Remaining external-environment checks:** Run an authorized live Easynews subscription check (`easynews.com` / Zip Manager export), live NNTP `alt.binaries.pictures.movie-posters` verification, and clean VM Setup install/upgrade + elevated Procmon trace. [Current implementation evidence](VALIDATION_REPORT.md#sprint-15-completion-and-verification)
+2. **Remaining external-environment checks:** Run an authorized live Easynews subscription check (`easynews.com` / Zip Manager export), live NNTP `alt.binaries.pictures.example` verification, and clean VM Setup install/upgrade + elevated Procmon trace. [Current implementation evidence](VALIDATION_REPORT.md#sprint-15-completion-and-verification)
 
 ## Reassess as evidence changes
 
