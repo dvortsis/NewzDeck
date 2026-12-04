@@ -113,16 +113,23 @@ def main():
         S._BROWSER_PERF_SERVER.clear()
         click.clear()
         S._THUMB_DECODE_PEAK, before = 0, (S._THUMB_DECODE_RUNS, S._THUMB_DECODE_WAIT_MS, S._THUMB_DECODE_MS)
-        most, done = [0], threading.Event()
+        most, done, samples = [0], threading.Event(), []
 
         def watch():
             while not done.wait(0.05):
-                most[0] = max(most[0], sum(S._BROWSER_PERF_THUMBNAIL_ACTIVE.values()))
+                now = sum(S._BROWSER_PERF_THUMBNAIL_ACTIVE.values())
+                most[0] = max(most[0], now)
+                if now or samples:  # from the first photo on
+                    samples.append(now)
         threading.Thread(target=watch, daemon=True).start()
         run = subprocess.run(['node', str(Path(__file__).with_suffix('.js')), str(httpd.server_port), str(options.count)],
                              capture_output=True, text=True, env=real_env)
         done.set()
         print(f'{mode}: {run.stdout.strip()} {run.stderr.strip()[-600:]} most on the server {most[0]}, provider connections {peak()}', flush=True)
+        while samples and not samples[-1]:  # the page has finished and Chrome is closing
+            samples.pop()
+        if samples:
+            print(f'  photos loading on the server: average {sum(samples) / len(samples):.1f}, none for {100 * samples.count(0) / len(samples):.0f}% of the time', flush=True)
         print('  opening a photo, ms:', click, flush=True)
         runs, waited, worked = (now - then for now, then in zip((S._THUMB_DECODE_RUNS, S._THUMB_DECODE_WAIT_MS, S._THUMB_DECODE_MS), before))
         print(f'  shrinking: {runs} photos, {S._THUMB_DECODE_PEAK} of {S.THUMB_SHRINK_COUNT} at once, '
