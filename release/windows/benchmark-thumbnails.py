@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import newsgroups_fixture as fx
@@ -76,9 +77,9 @@ def main():
     record = {'id': 'p', 'name': 'Test', 'host': '127.0.0.1', 'port': port, 'ssl': False, 'username': 'u', 'password_protected': 'local:cA==',
               'connections': options.connections, 'enabled': True, 'use_browsing': True, 'use_previews': True, 'password_configured': True}
     S.get_providers = lambda: [record]
-    # Time each stage of opening a photo.
+    # Time each stage of opening a photo. The page opens several, one at a time.
     click = {}
-    def timed(name, real, first=False):
+    def timed(name, real):
         def run(*args, **kwargs):
             if name == 'connection' and getattr(S._preview_worker_local, 'rank', None) != S.SLOT_CLICK:
                 return real(*args, **kwargs)
@@ -86,7 +87,7 @@ def main():
             try:
                 return real(*args, **kwargs)
             finally:
-                click.setdefault(name, round((time.perf_counter() - started) * 1000))
+                click.setdefault(name, []).append(round((time.perf_counter() - started) * 1000))
         return run
     S.AppHandler.preview_api = timed('whole request', S.AppHandler.preview_api)
     S.prepare_preview = timed('work after a free connection slot', S.prepare_preview)
@@ -95,15 +96,18 @@ def main():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     for mode in os.environ.get('ND_MODES', 'single,channel,single,channel').split(','):
         S.THUMBNAIL_CHANNEL = mode == 'channel'
+        # Windows may still hold a file for a moment, for example during a virus scan. Leaving one behind does no harm.
         for path in S.THUMB_CACHE_DIR.rglob('*'):
             if path.is_file():
-                path.unlink()
+                with suppress(OSError):
+                    path.unlink()
         S._thumbnail_catalog_clear()
         with S._preview_lock:
             S._preview_tokens.clear()  # so opening a photo is never answered from an earlier run
         for path in S.CACHE_DIR.glob('*'):
             if path.is_file():
-                path.unlink(missing_ok=True)
+                with suppress(OSError):
+                    path.unlink(missing_ok=True)
         time.sleep(5)
         peak()
         S._BROWSER_PERF_SERVER.clear()

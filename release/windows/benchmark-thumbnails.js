@@ -15,9 +15,17 @@ async function measure(count) {
   await selectGroup('alt.bench');
   for (let i = 0; i < 200 && !state.articles.length; i++) await wait(100);
   const root = els.articlesList, started = performance.now(), slow = [];
-  let most = 0, click = '';
-  // Open a photo that is not loaded yet while the gallery is busy, as a person would.
-  setTimeout(async () => { const a = state.articles[state.articles.length - 1], t = performance.now(); try { await fetchPrepared(a); click = `${(performance.now() - t).toFixed(0)} ms`; } catch (e) { click = 'failed ' + e.message; } }, 2500);
+  let most = 0;
+  const clicks = [];
+  // Open photos that are not loaded yet while the gallery is busy, as a person would.
+  // Several clicks, because one click may land while every connection is still opening.
+  (async () => {
+    for (let n = 1; n <= 4; n++) {
+      await wait(n === 1 ? 2500 : 2000);
+      const a = state.articles[state.articles.length - n], t = performance.now();
+      try { await fetchPrepared(a); clicks.push((performance.now() - t).toFixed(0)); } catch (e) { clicks.push('failed ' + e.message); }
+    }
+  })();
   while (state.imageThumbCache.size < count && performance.now() - started < 60000) {
     most = Math.max(most, state.thumbActive);
     // Scroll on once the visible photos are there, as a person would.
@@ -26,8 +34,9 @@ async function measure(count) {
     await wait(50);
   }
   const seconds = (performance.now() - started) / 1000;
+  for (let i = 0; i < 300 && clicks.length < 4; i++) await wait(100);
   slow.sort((a, b) => a - b);
-  return `${state.imageThumbCache.size} of ${state.articles.length} photos in ${seconds.toFixed(1)} s = ${(state.imageThumbCache.size / seconds).toFixed(1)}/s, wanted at once ${most} (limit ${state.thumbConcurrency}), small request middle ${slow[slow.length >> 1].toFixed(0)} ms, 95% ${slow[Math.floor(slow.length * .95)].toFixed(0)} ms, opening a photo while busy ${click || 'not finished'}, failed ${state.thumbFailureCache.size} ${JSON.stringify([...state.thumbFailureCache.values()].map(f => f.info || f).slice(0, 2))}`;
+  return `${state.imageThumbCache.size} of ${state.articles.length} photos in ${seconds.toFixed(1)} s = ${(state.imageThumbCache.size / seconds).toFixed(1)}/s, wanted at once ${most} (limit ${state.thumbConcurrency}), small request middle ${slow[slow.length >> 1].toFixed(0)} ms, 95% ${slow[Math.floor(slow.length * .95)].toFixed(0)} ms, opening a photo while busy ${clicks.join(', ') || 'not finished'} ms, failed ${state.thumbFailureCache.size} ${JSON.stringify([...state.thumbFailureCache.values()].map(f => f.info || f).slice(0, 2))}`;
 }
 
 (async () => {
