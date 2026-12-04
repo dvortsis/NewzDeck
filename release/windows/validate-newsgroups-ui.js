@@ -185,4 +185,23 @@ async function thumbnailChannel() {
   assert(queued.length === 0, 'nothing above the first photo');
 }
 
+// T7: a queued photo the view has moved far away from is not started.
+{
+  const articles = Array.from({ length: 1000 }, (_, n) => ({ key: `k${n}` }));
+  const positions = new Map(articles.map((a, n) => [a.key, n]));
+  let view = 0;
+  const ctx = { state: { articles }, articleKey: a => a.key, mediaWindowScrollOffset: () => view, mediaWindowLogicalOffset: offset => offset,
+    galleryWindow: { positions, layout: { viewport: 1000, position: n => ({ top: Math.floor(n / 5) * 200 }) } } };
+  vm.createContext(ctx);
+  vm.runInContext(source('const THUMB_TOO_FAR_PX=', '\nfunction pumpThumbQueue('), ctx);
+  const far = (index, role = 'item') => ctx.thumbnailTaskTooFar({ index, role });
+  assert(!far(0) && !far(400), 'on screen, and as far ahead as the look-ahead reaches');
+  assert(far(450), 'beyond the look-ahead');
+  view = 40000;
+  assert(far(0) && !far(1000 - 1) && !far(1000 - 400), 'far behind after a jump; near ones stay');
+  assert(!far(0, 'set-cover'), 'covers keep their own rules');
+  ctx.galleryWindow.layout = null;
+  assert(!far(0), 'no gallery, nothing dropped');
+}
+
 thumbnailChannel().then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });

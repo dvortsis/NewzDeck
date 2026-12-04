@@ -4765,9 +4765,19 @@ function resolveThumbnailTaskArticle(task){
   if(!a?.media||!a.complete||!['image','video'].includes(a.media.kind)||a.media.kind!==task.kind||articleGroup(a)!==task.group){perfRecord('thumbnail_task_identity',0,true,{reason:'incompatible-media'});return null}
   return a;
 }
+// A queued photo the view has moved far away from, after a jump, is dropped before it
+// starts, so it costs no provider data. The scan asks for it again if the view comes back.
+// The look-ahead reaches at most 14,000 px, so this never drops a photo it just asked for.
+const THUMB_TOO_FAR_PX=16000;
+function thumbnailTaskTooFar(t){
+  const window=galleryWindow,layout=window?.layout;if(t.role!=='item'||!layout)return false;
+  const a=state.articles[t.index],pos=a?window.positions.get(articleKey(a)):undefined;if(pos===undefined)return false;
+  const top=mediaWindowLogicalOffset(mediaWindowScrollOffset(window),layout),at=layout.position(pos).top;
+  return at<top-THUMB_TOO_FAR_PX||at>top+layout.viewport+THUMB_TOO_FAR_PX;
+}
 function pumpThumbQueue(){
   while(state.thumbActive<state.thumbConcurrency&&state.thumbQueue.length){
-    const kept=[];for(const t of state.thumbQueue){const targetOK=t.role!=='set-cover'||!!relatedSetCardByKey(t.setKey),sameContext=t.group===state.selectedGroup&&t.provider===state.providerId,galleryIdentityAvailable=!!t.sourceArticleKey||!!state.articles[t.index];const live=t.role==='set-cover'?(sameContext&&t.browseSession===state.browseSessionToken&&targetOK):(t.generation===state.galleryGeneration&&t.orderRevision===state.thumbnailOrderRevision&&sameContext&&galleryIdentityAvailable&&targetOK);if(live)kept.push(t);else state.thumbQueued.delete(t.qkey||t.pkey)}state.thumbQueue=kept;
+    const kept=[];for(const t of state.thumbQueue){const targetOK=t.role!=='set-cover'||!!relatedSetCardByKey(t.setKey),sameContext=t.group===state.selectedGroup&&t.provider===state.providerId,galleryIdentityAvailable=!!t.sourceArticleKey||!!state.articles[t.index];const live=t.role==='set-cover'?(sameContext&&t.browseSession===state.browseSessionToken&&targetOK):(t.generation===state.galleryGeneration&&t.orderRevision===state.thumbnailOrderRevision&&sameContext&&galleryIdentityAvailable&&targetOK&&!thumbnailTaskTooFar(t));if(live)kept.push(t);else state.thumbQueued.delete(t.qkey||t.pkey)}state.thumbQueue=kept;
     if(!state.thumbQueue.length)return;
     // r9: visible Related Media covers own up to two *reserved* slots inside the
     // existing global thumbnail limit. Gallery work cannot refill those slots while
