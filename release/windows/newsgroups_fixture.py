@@ -78,7 +78,7 @@ class FakeProvider:
         self.max_connections, self.row, self.body = max_connections, row, body or (lambda target: None)
         self.log, self.open, self.peak, self.refused = [], set(), 0, 0
         self.lock, self.password_ok, self.drop_next = threading.Lock(), True, 0
-        self.goodbye = False
+        self.goodbye, self.silent = False, set()
         self.unknown_reply = b'500 unknown command\r\n'
         self.missing_groups = set()
         owner = self
@@ -111,6 +111,11 @@ class FakeProvider:
                     sock.shutdown(2)
         time.sleep(0.15)
 
+    def silence_all(self):
+        """Stop answering on every open connection without closing it, as after a long sleep."""
+        with self.lock:
+            self.silent |= self.open
+
     def _serve(self, conn):
         time.sleep(0.03)  # let connections that were just closed leave the count
         with self.lock:
@@ -131,6 +136,8 @@ class FakeProvider:
                 line = conn.rfile.readline()
                 if not line:
                     return
+                if conn.connection in self.silent:
+                    continue  # the connection looks open, but nothing answers
                 if not self._command(conn.wfile, line.decode('utf-8', 'replace').strip()):
                     return
         except OSError:
@@ -138,6 +145,7 @@ class FakeProvider:
         finally:
             with self.lock:
                 self.open.discard(conn.connection)
+                self.silent.discard(conn.connection)
 
     def _command(self, out, text):
         name = text.upper().split()[0]
@@ -182,7 +190,7 @@ class FakeProvider:
 class Client:
     """Talk to a running NewzDeck server the way the page does."""
 
-    made = 0
+    made, timeout = 0, 120
 
     def __init__(self, server, provider, group='', **record):
         Client.made += 1  # a new group per client, so pages never come from another test's cache
@@ -194,7 +202,7 @@ class Client:
 
     def post(self, path, body):
         if not hasattr(self.local, 'conn'):
-            self.local.conn = http.client.HTTPConnection('127.0.0.1', self.httpd.server_port, timeout=120)
+            self.local.conn = http.client.HTTPConnection('127.0.0.1', self.httpd.server_port, timeout=self.timeout)
         self.local.conn.request('POST', path, json.dumps(body), {'Content-Type': 'application/json'})
         reply = self.local.conn.getresponse()
         return reply.status, json.loads(reply.read() or b'{}')
