@@ -3051,7 +3051,8 @@ class NntpClient:
             raise NntpError(f"Unable to retrieve article body: {code} {msg}")
         return self._read_body_raw_response(cancel_check=cancel_check, progress_callback=progress_callback, max_bytes=max_bytes, limit_speed=limit_speed)
 
-    def body_raw_pipelined(self, articles: list[int | str], *, cancel_check=None, progress_callback=None, max_bytes: int = 32 * 1024 * 1024) -> list[dict[str, Any]]:
+    def body_raw_pipelined(self, articles: list[int | str], *, cancel_check=None, progress_callback=None, max_bytes: int = 32 * 1024 * 1024,
+                           limit_speed: bool = True) -> list[dict[str, Any]]:
         """Issue several BODY commands at once and consume responses in order.
 
         RFC-compliant NNTP servers return responses in request order. Sending the
@@ -3077,7 +3078,7 @@ class NntpClient:
                 results.append({"ok": False, "article": article, "error": NntpError(f"Unable to retrieve article body: {code} {msg}")})
                 continue
             cb = (lambda amount, p=pos: progress_callback(p, amount)) if progress_callback is not None else None
-            raw = self._read_body_raw_response(cancel_check=cancel_check, progress_callback=cb, max_bytes=max_bytes)
+            raw = self._read_body_raw_response(cancel_check=cancel_check, progress_callback=cb, max_bytes=max_bytes, limit_speed=limit_speed)
             results.append({"ok": True, "article": article, "raw": raw})
         return results
 
@@ -5847,14 +5848,8 @@ def retrieve_segment_into_file(client: NntpClient, segment: dict[str, Any], f, c
 FAST_PREVIEW_DECODE = os.environ.get("NEWZDECK_FAST_PREVIEW_DECODE", "1") != "0"
 
 
-def retrieve_preview_segment(client: NntpClient, segment: dict[str, Any], f, cancel_check=None) -> tuple[int, dict[str, Any]]:
-    """Fetch one part of a preview and decode it with the download decoder.
-
-    That decoder rejects damaged data. Previews show what they can, so the bytes
-    already received go through the line decoder instead of being fetched again.
-    """
-    if not FAST_PREVIEW_DECODE:
-        return retrieve_segment_into_file(client, segment, f, cancel_check=cancel_check, apply_part_offset=False)
+def _preview_segment_targets(segment: dict[str, Any]) -> list[int | str]:
+    """The article number first, then the Message-ID."""
     article = segment.get("article")
     message_id = str(segment.get("message_id", "") or "").strip()
     targets: list[int | str] = [int(article)] if article is not None and str(article).strip() else []
@@ -5862,7 +5857,19 @@ def retrieve_preview_segment(client: NntpClient, segment: dict[str, Any], f, can
         targets.append(message_id)
     if not targets:
         raise NntpError("Article segment has no retrievable article number or Message-ID")
-    raw = None
+    return targets
+
+
+def retrieve_preview_segment(client: NntpClient, segment: dict[str, Any], f, cancel_check=None, raw: bytes | None = None) -> tuple[int, dict[str, Any]]:
+    """Fetch one part of a preview and decode it with the download decoder.
+
+    That decoder rejects damaged data. Previews show what they can, so the bytes
+    already received go through the line decoder instead of being fetched again.
+    `raw` is a part that was already fetched together with others.
+    """
+    if not FAST_PREVIEW_DECODE:
+        return retrieve_segment_into_file(client, segment, f, cancel_check=cancel_check, apply_part_offset=False)
+    targets = [] if raw is not None else _preview_segment_targets(segment)
     first_error: Exception | None = None
     for target in targets:
         try:
@@ -7083,6 +7090,38 @@ def _replace_browse_output(source: Path, destination: Path, cancel_check) -> Non
         cancel_check()
 
 
+# Providers whose previews fetch one part at a time, after a batch went wrong. As the downloader does.
+_PREVIEW_PIPELINE_OFF: set[tuple[Any, ...]] = set()
+
+
+def _fetch_preview_parts_together(provider: dict[str, Any], group: str, batch: list[dict[str, Any]], cancel_check=None) -> dict[int, bytes]:
+    """Ask for several parts at once, so a photo in parts waits for one reply, not one per part.
+
+    Returns the parts that came back. Anything missing is fetched again one at a time,
+    which also tries the Message-ID. Replies left unread would confuse the next user of
+    the connection, so any trouble or a stop closes it.
+    """
+    try:
+        client = _preview_worker_client(provider, group, cancel_check=cancel_check)
+    except (NntpError, OSError):
+        _close_worker_client()
+        return {}  # the one-at-a-time path connects again and reports any problem
+    try:
+        with _track_browse_client(cancel_check, client):
+            results = client.body_raw_pipelined([_preview_segment_targets(seg)[0] for seg in batch], cancel_check=cancel_check, limit_speed=False)
+    except (NntpConnectionLost, socket.error, ssl.SSLError):
+        _close_worker_client()  # a dropped connection says nothing about sending several at once
+        return {}
+    except NntpError:
+        _close_worker_client()
+        _PREVIEW_PIPELINE_OFF.add(_provider_connection_key(provider))
+        return {}
+    except BaseException:
+        _close_worker_client()
+        raise
+    return {id(seg): result["raw"] for seg, result in zip(batch, results) if result.get("ok")}
+
+
 def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments: list[dict[str, Any]], output_path: Path, max_bytes: int | None = None, max_segments: int | None = None, cancel_check=None) -> tuple[int, int]:
     """Assemble preview segments without letting one bad part stall the gallery.
 
@@ -7097,11 +7136,18 @@ def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments
     temp_path.unlink(missing_ok=True)
     written = 0
     fetched = 0
+    depth = _provider_pipeline_depth(provider) if FAST_PREVIEW_DECODE else 1
+    ready: dict[int, bytes] = {}  # parts already fetched together with others
     try:
         with temp_path.open("w+b") as f:
-            for seg in segments_sorted:
+            for position, seg in enumerate(segments_sorted):
                 if cancel_check is not None:
                     cancel_check()
+                if depth > 1 and id(seg) not in ready and _provider_connection_key(provider) not in _PREVIEW_PIPELINE_OFF:
+                    room = depth if max_segments is None else min(depth, max_segments - fetched)
+                    batch = segments_sorted[position:position + room]
+                    if len(batch) > 1:
+                        ready.update(_fetch_preview_parts_together(provider, group, batch, cancel_check))
                 last_exc: Exception | None = None
                 completed = False
                 for attempt in range(2):
@@ -7109,7 +7155,7 @@ def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments
                     try:
                         client = _preview_worker_client(provider, group, force_reconnect=attempt > 0, cancel_check=cancel_check)
                         with _track_browse_client(cancel_check, client):
-                            part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check)
+                            part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check, raw=ready.pop(id(seg), None))
                         payload = stage.getvalue()
                         begin = int(meta.get("begin", 0) or 0)
                         if begin > 0:

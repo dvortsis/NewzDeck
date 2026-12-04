@@ -1333,6 +1333,96 @@ def t4_normal_photos_shrink_more_at_once_than_big_ones():
     check(len(S.THUMB_HELPER_POOL.workers) == S.THUMB_SHRINK_COUNT, 'one helper for each photo that may shrink at once')
 
 
+def in_parts(data, count, tag, damaged=()):
+    """A photo split into yEnc parts, as the provider stores it, and its segment list."""
+    step, bodies, segments = -(-len(data) // count), {}, []
+    for n in range(count):
+        chunk, mid = data[n * step:(n + 1) * step], f'<{tag}{n}@x>'
+        lines = fx.yenc(chunk, part=n + 1, total=count, begin=n * step + 1, size=len(data))
+        if n in damaged:  # a wrong checksum, which the fast decoder refuses
+            lines = lines[:-1] + [lines[-1][:-8] + b'00000000']
+        bodies[mid] = fx.wire(lines)
+        segments.append({'article': None, 'message_id': mid, 'part': n + 1, 'bytes': len(chunk)})
+    return bodies, segments
+
+
+def parts_provider(username, connections=50, delay=0.0, **changes):
+    bodies = {}
+    provider = fx.FakeProvider(delay=delay, body=lambda target: bodies.get(target))
+    record = {**provider.record(username=username, connections=connections, **changes), 'password_configured': True}
+    return provider, record, bodies
+
+
+def fetch_parts(record, segments, name, cancel_check=None, max_segments=None):
+    path = ROOT / name
+    S.run_preview_task(S._assemble_segments, record, 'alt.parts', segments, path, None, max_segments, cancel_check, provider=record)
+    return path.read_bytes()
+
+
+@test
+def t5_parts_of_a_photo_are_fetched_together():
+    provider, record, bodies = parts_provider('together', delay=0.3)
+    data = fx.seeded_bytes(240000, 5)
+    three, segments = in_parts(data, 3, 'tog')
+    one, single = in_parts(data[:80000], 1, 'one')
+    bodies.update(three, **one)
+    fetch_parts(record, single, 'warm.bin')  # opens the connection
+    started = time.perf_counter()
+    fetch_parts(record, single, 'one.bin')
+    alone = time.perf_counter() - started
+    started = time.perf_counter()
+    check(fetch_parts(record, segments, 'three.bin') == data, 'parts must land in the right place')
+    together = time.perf_counter() - started
+    check(together - alone < 0.15, f'3 parts took {together:.2f} s, 1 part {alone:.2f} s')
+    # A provider set to one request at a time is asked one at a time.
+    provider, record, bodies = parts_provider('onebyone', delay=0.3, pipeline_depth=1)
+    bodies.update(three)
+    started = time.perf_counter()
+    check(fetch_parts(record, segments, 'three2.bin') == data)
+    check(time.perf_counter() - started > 1.0 + 0.6, 'one request at a time, as the provider setting says')
+
+
+@test
+def t5_parts_fetched_together_still_handle_trouble():
+    provider, record, bodies = parts_provider('trouble')
+    data = fx.seeded_bytes(240000, 6)
+    parts, segments = in_parts(data, 4, 'bad', damaged={1})
+    bodies.update(parts)
+    check(fetch_parts(record, segments, 'damaged.bin') == data, 'a damaged part still shows')
+    # Missing by number, found by Message-ID.
+    numbered = [{**seg, 'article': 900 + n} for n, seg in enumerate(segments)]
+    check(fetch_parts(record, numbered, 'byid.bin') == data, 'found by Message-ID')
+    # The connection drops in the middle of the parts.
+    provider.cut_body = 1
+    check(fetch_parts(record, segments, 'cut.bin') == data, 'a dropped connection is tried again')
+    # Only as many parts as asked for.
+    provider.log.clear()
+    check(fetch_parts(record, segments, 'first.bin', max_segments=1) == data[:60000], 'the first part only')
+    check(provider.log.count('BODY') == 1, provider.log)
+
+
+@test
+def t5_a_stop_in_the_middle_leaves_no_half_read_connection():
+    provider, record, bodies = parts_provider('halfway', connections=1)
+    data, other = fx.seeded_bytes(400000, 7), fx.seeded_bytes(50000, 8)
+    parts, segments = in_parts(data, 4, 'half')
+    second, single = in_parts(other, 1, 'next')
+    bodies.update(parts, **second)
+    for stop_at in (2, 3, 5):
+        calls = [0]
+        def stop():
+            calls[0] += 1
+            if calls[0] >= stop_at:
+                raise S.BrowseSessionCancelled('stopped')
+        try:
+            fetch_parts(record, segments, 'stopped.bin', cancel_check=stop)
+            check(False, f'not stopped at check {stop_at}')
+        except S.BrowseSessionCancelled:
+            pass
+        check(fetch_parts(record, single, 'after.bin') == other, f'the next photo after a stop at check {stop_at} got the wrong bytes')
+    check(provider.peak <= 1, provider.peak)
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

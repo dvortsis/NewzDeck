@@ -197,7 +197,7 @@ class FakeProvider:
             lines = self.body(text.split()[1])
             if lines and self.cut_body:  # the connection dies in the middle of an article
                 self.cut_body -= 1
-                out.write(b'222 body' + bytes((13, 10)) + wire(lines)[:5000])
+                out.write(b'222 body' + bytes((13, 10)) + (lines if isinstance(lines, bytes) else wire(lines))[:5000])
                 return False
             out.write(b'430 no such article\r\n' if lines is None else b'222 body\r\n' + (lines if isinstance(lines, bytes) else wire(lines)))
         elif name == 'STAT':

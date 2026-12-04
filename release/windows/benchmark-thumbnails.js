@@ -36,7 +36,7 @@ async function measure(count) {
   const seconds = (performance.now() - started) / 1000;
   for (let i = 0; i < 300 && clicks.length < 4; i++) await wait(100);
   slow.sort((a, b) => a - b);
-  return `${state.imageThumbCache.size} of ${state.articles.length} photos in ${seconds.toFixed(1)} s = ${(state.imageThumbCache.size / seconds).toFixed(1)}/s, wanted at once ${most} (limit ${state.thumbConcurrency}), small request middle ${slow[slow.length >> 1].toFixed(0)} ms, 95% ${slow[Math.floor(slow.length * .95)].toFixed(0)} ms, opening a photo while busy ${clicks.join(', ') || 'not finished'} ms, failed ${state.thumbFailureCache.size} ${JSON.stringify([...state.thumbFailureCache.values()].map(f => f.info || f).slice(0, 2))}`;
+  return `${state.imageThumbCache.size} of ${state.articles.length} photos in ${seconds.toFixed(1)} s = ${(state.imageThumbCache.size / seconds).toFixed(1)}/s, wanted at once ${most} (limit ${state.thumbConcurrency}), small request middle ${slow[slow.length >> 1].toFixed(0)} ms, 95% ${slow[Math.floor(slow.length * .95)].toFixed(0)} ms, opening a photo while busy ${clicks.join(', ') || 'not finished'} ms, incomplete posts ${state.articles.filter(a => !a.complete).length}, queued ${state.thumbQueue.length}, in flight ${state.thumbActive}, scrolled ${root.scrollTop}/${root.scrollHeight}, spinners on screen ${[...root.querySelectorAll('.thumb-loader')].filter(n => { const b = n.getBoundingClientRect(); return b.top < innerHeight && b.bottom > 0; }).length}, failed ${state.thumbFailureCache.size} ${JSON.stringify([...state.thumbFailureCache.values()].map(f => f.info || f).slice(0, 2))}`;
 }
 
 (async () => {

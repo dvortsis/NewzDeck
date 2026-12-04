@@ -42,10 +42,24 @@ def photos():
 
 
 def serve_provider(options):
-    bodies = [fx.wire(fx.yenc(data)) for data in photos()]
-    total = 600
-    provider = fx.FakeProvider(delay=options.delay, high=total, body=lambda target: bodies[hash(target) % len(bodies)],
-                               row=lambda n: fx.header_row(n, f'"IMG_{n:06d}.jpg" yEnc (1/1)', 500_000, fx.recent_date()) if n <= total else None)
+    # Each photo is split into --parts posts, as large photos are on Usenet.
+    count = options.parts
+    bodies = []
+    for data in photos():
+        step = -(-len(data) // count)
+        bodies.append([fx.wire(fx.yenc(data[n * step:(n + 1) * step], part=n + 1, total=count, begin=n * step + 1, size=len(data)))
+                       for n in range(count)])
+    total = 600 * count
+
+    def body(target):
+        number = int(target[1:25], 16) if target.startswith('<') else int(target)  # header_row's Message-ID holds the number
+        return bodies[(number - 1) // count % len(bodies)][(number - 1) % count]
+
+    def row(n):
+        if n > total:
+            return None
+        return fx.header_row(n, f'"IMG_{(n - 1) // count:06d}.jpg" yEnc ({(n - 1) % count + 1}/{count})', 500_000 // count, fx.recent_date())
+    provider = fx.FakeProvider(delay=options.delay, high=total, body=body, row=row)
     print(provider.port, flush=True)
     for _ in sys.stdin:
         print(provider.peak, flush=True)
@@ -58,6 +72,7 @@ def main():
     parser.add_argument('--count', type=int, default=300)
     parser.add_argument('--connections', type=int, default=50)
     parser.add_argument('--delay', type=float, default=0.1)
+    parser.add_argument('--parts', type=int, default=1)
     parser.add_argument('--provider', action='store_true')
     options = parser.parse_args()
     if options.provider:
@@ -75,7 +90,8 @@ def main():
     S.THUMB_HELPER_EXE = Path(options.helper).resolve()
     S._AccountCapacityLimiter._ceiling = staticmethod(lambda provider: provider['connections'])
     record = {'id': 'p', 'name': 'Test', 'host': '127.0.0.1', 'port': port, 'ssl': False, 'username': 'u', 'password_protected': 'local:cA==',
-              'connections': options.connections, 'enabled': True, 'use_browsing': True, 'use_previews': True, 'password_configured': True}
+              'connections': options.connections, 'enabled': True, 'use_browsing': True, 'use_previews': True, 'password_configured': True,
+              'pipeline_depth': int(os.environ.get('ND_PIPELINE_DEPTH', 0))}  # 1 = one part at a time, to compare
     S.get_providers = lambda: [record]
     # Time each stage of opening a photo. The page opens several, one at a time.
     click = {}
@@ -92,6 +108,21 @@ def main():
     S.AppHandler.preview_api = timed('whole request', S.AppHandler.preview_api)
     S.prepare_preview = timed('work after a free connection slot', S.prepare_preview)
     S._preview_worker_client = timed('connection', S._preview_worker_client)
+    # Count what the server answers for each thumbnail.
+    answers = {}
+    real_thumbnail = S.prepare_image_thumbnail
+
+    def counted(*args, **kwargs):
+        try:
+            result = real_thumbnail(*args, **kwargs)
+            key = result.get('method') or ('deferred' if result.get('deferred') else 'other')
+        except Exception as exc:
+            key, result = type(exc).__name__, None
+        answers[key] = answers.get(key, 0) + 1
+        if result is None:
+            raise
+        return result
+    S.prepare_image_thumbnail = counted
     S._assemble_segments = timed('download', S._assemble_segments)
     S.cleanup_preview_cache = timed('tidy previews', S.cleanup_preview_cache)
     S.NntpClient._read_status = timed('reply', S.NntpClient._read_status)
@@ -127,6 +158,9 @@ def main():
                 if now or samples:  # from the first photo on
                     samples.append(now)
         threading.Thread(target=watch, daemon=True).start()
+        if os.environ.get('ND_STACKS'):  # where the server's threads are 30 s in, to find a stall
+            import faulthandler
+            threading.Timer(30, faulthandler.dump_traceback, kwargs={'file': sys.stdout, 'all_threads': True}).start()
         run = subprocess.run(['node', str(Path(__file__).with_suffix('.js')), str(httpd.server_port), str(options.count)],
                              capture_output=True, text=True, env={**real_env, 'ND_LOOK_AHEAD': 'off' if mode == 'still' else 'on'})
         done.set()
@@ -136,6 +170,8 @@ def main():
         if samples:
             print(f'  photos loading on the server: average {sum(samples) / len(samples):.1f}, none for {100 * samples.count(0) / len(samples):.0f}% of the time', flush=True)
         print('  opening a photo, ms:', click, flush=True)
+        print('  thumbnail answers:', dict(answers), flush=True)
+        answers.clear()
         runs, waited, worked = (now - then for now, then in zip((S._THUMB_DECODE_RUNS, S._THUMB_DECODE_WAIT_MS, S._THUMB_DECODE_MS), before))
         print(f'  shrinking: {runs} photos, {S._THUMB_DECODE_PEAK} of {S.THUMB_SHRINK_COUNT} at once, '
               f'average wait for a turn {waited / max(1, runs):.0f} ms, average work {worked / max(1, runs):.0f} ms', flush=True)
