@@ -81,7 +81,7 @@ def main():
     click = {}
     def timed(name, real):
         def run(*args, **kwargs):
-            if name == 'connection' and getattr(S._preview_worker_local, 'rank', None) != S.SLOT_CLICK:
+            if name != 'whole request' and getattr(S._preview_worker_local, 'rank', None) != S.SLOT_CLICK:  # clicks only
                 return real(*args, **kwargs)
             started = time.perf_counter()
             try:
@@ -92,10 +92,15 @@ def main():
     S.AppHandler.preview_api = timed('whole request', S.AppHandler.preview_api)
     S.prepare_preview = timed('work after a free connection slot', S.prepare_preview)
     S._preview_worker_client = timed('connection', S._preview_worker_client)
+    S._assemble_segments = timed('download', S._assemble_segments)
+    S.cleanup_preview_cache = timed('tidy previews', S.cleanup_preview_cache)
+    S.NntpClient._read_status = timed('reply', S.NntpClient._read_status)
+    S.NntpClient._read_body_raw_response = timed('reading the photo', S.NntpClient._read_body_raw_response)
     httpd = S.ThreadingHTTPServer(('127.0.0.1', 0), S.AppHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     for mode in os.environ.get('ND_MODES', 'single,channel,single,channel').split(','):
-        S.THUMBNAIL_CHANNEL = mode == 'channel'
+        # 'still' is the channel without loading photos past the built tiles.
+        S.THUMBNAIL_CHANNEL = mode in ('channel', 'still')
         # Windows may still hold a file for a moment, for example during a virus scan. Leaving one behind does no harm.
         for path in S.THUMB_CACHE_DIR.rglob('*'):
             if path.is_file():
@@ -123,7 +128,7 @@ def main():
                     samples.append(now)
         threading.Thread(target=watch, daemon=True).start()
         run = subprocess.run(['node', str(Path(__file__).with_suffix('.js')), str(httpd.server_port), str(options.count)],
-                             capture_output=True, text=True, env=real_env)
+                             capture_output=True, text=True, env={**real_env, 'ND_LOOK_AHEAD': 'off' if mode == 'still' else 'on'})
         done.set()
         print(f'{mode}: {run.stdout.strip()} {run.stderr.strip()[-600:]} most on the server {most[0]}, provider connections {peak()}', flush=True)
         while samples and not samples[-1]:  # the page has finished and Chrome is closing

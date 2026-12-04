@@ -48,6 +48,8 @@ async function measure(count) {
     const socket = new WebSocket(await waitForPage(browser, profile));
     await once(socket, 'open');
     await browserCommand(socket, 'Page.enable');
+    // ND_LOOK_AHEAD=off turns off loading photos past the built tiles, to compare.
+    if (process.env.ND_LOOK_AHEAD === 'off') await browserCommand(socket, 'Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('newzdeckThumbLookAhead', 'off')" });
     await browserCommand(socket, 'Page.navigate', { url: `http://127.0.0.1:${port}/` });
     await sleep(3000);
     const { result, exceptionDetails } = await browserCommand(socket, 'Runtime.evaluate', { expression: `(${measure})(${Number(count)})`, awaitPromise: true, returnByValue: true }, 90000);
