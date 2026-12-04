@@ -8,8 +8,10 @@ import http.client
 import importlib
 import json
 import os
+import queue
 import random
 import shutil
+import socket
 import socketserver
 import sys
 import tempfile
@@ -132,26 +134,42 @@ class FakeProvider:
             self.log.append('CONNECT')
             time.sleep(self.delay)
             conn.wfile.write(b'200 ready\r\n')
+            # Note when each command arrives, so commands sent together are answered
+            # together, as over a real network. Otherwise each waited for the one before.
+            arrivals = queue.Queue()
+
+            def read():
+                try:
+                    for line in iter(conn.rfile.readline, b''):
+                        arrivals.put((time.monotonic(), line))
+                except (OSError, ValueError):
+                    pass
+                arrivals.put(None)
+            threading.Thread(target=read, daemon=True).start()
             while True:
-                line = conn.rfile.readline()
-                if not line:
+                item = arrivals.get()
+                if item is None:
                     return
+                arrived, line = item
                 if conn.connection in self.silent:
                     continue  # the connection looks open, but nothing answers
-                if not self._command(conn.wfile, line.decode('utf-8', 'replace').strip()):
+                if not self._command(conn.wfile, line.decode('utf-8', 'replace').strip(), arrived):
                     return
         except OSError:
             pass
         finally:
+            # Close now. The reader thread would otherwise keep the connection open.
+            with contextlib.suppress(OSError):
+                conn.connection.shutdown(socket.SHUT_RDWR)
             with self.lock:
                 self.open.discard(conn.connection)
                 self.silent.discard(conn.connection)
 
-    def _command(self, out, text):
+    def _command(self, out, text, arrived):
         name = text.upper().split()[0]
         self.log.append(name)
         if self.delay and name != 'QUIT':
-            time.sleep(self.delay)
+            time.sleep(max(0.0, arrived + self.delay - time.monotonic()))
         if self.goodbye:
             self.goodbye = False
             out.write(b'400 idle timeout, closing\r\n')
