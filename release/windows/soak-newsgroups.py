@@ -19,11 +19,22 @@ import sys
 import threading
 import time
 from ctypes import wintypes
-from pathlib import Path
 
 import newsgroups_fixture as fx
 
 GROWTH_LIMIT = 5.0  # percent, over the second half of the run
+
+
+def folder_size(folder):
+    """Add up file sizes. NewzDeck may remove a file while this runs."""
+    total = 0
+    for base, _, names in os.walk(folder):
+        for name in names:
+            try:
+                total += os.stat(os.path.join(base, name)).st_size
+            except OSError:
+                pass
+    return total
 
 
 def serve(record):
@@ -48,7 +59,7 @@ def serve(record):
     for line in sys.stdin:
         if line.strip() != 'stats':
             break
-        disk = sum(f.stat().st_size for f in Path(S.CACHE_DIR).rglob('*') if f.is_file())
+        disk = folder_size(S.CACHE_DIR)
         print(json.dumps({'python_blocks': sys.getallocatedblocks(), 'tokens': len(S._preview_tokens), 'names': len(S._NAME_RESOLUTION_CACHE), 'threads': threading.active_count(), 'connections': S.CONNECTION_BUDGET.in_use(record),
                           'pages_saved': len(S.ARTICLE_PAGE_CACHE), 'preview_disk_mb': round(disk / 1e6, 1),
                           'index_mb': round(S.HEADER_INDEX.disk_usage_bytes() / 1e6, 1)}), flush=True)
