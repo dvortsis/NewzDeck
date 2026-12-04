@@ -78,7 +78,7 @@ class FakeProvider:
         self.max_connections, self.row, self.body = max_connections, row, body or (lambda target: None)
         self.log, self.open, self.peak, self.refused = [], set(), 0, 0
         self.lock, self.password_ok, self.drop_next = threading.Lock(), True, 0
-        self.goodbye = False
+        self.goodbye, self.cut_body = False, 0
         self.unknown_reply = b'500 unknown command\r\n'
         self.missing_groups = set()
         owner = self
@@ -169,6 +169,10 @@ class FakeProvider:
             out.write(b'224 list\r\n' + wire([r for r in rows if r]))
         elif name == 'BODY':
             lines = self.body(text.split()[1])
+            if lines and self.cut_body:  # the connection dies in the middle of an article
+                self.cut_body -= 1
+                out.write(b'222 body' + bytes((13, 10)) + wire(lines)[:5000])
+                return False
             out.write(b'430 no such article\r\n' if lines is None else b'222 body\r\n' + wire(lines))
         elif name == 'STAT':
             out.write(b'223 0 ok\r\n' if self.body(text.split()[1]) is not None else b'430 no such article\r\n')

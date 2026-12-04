@@ -35,16 +35,18 @@ def decode():
     def speed(workers, each=10):
         def work():
             for _ in range(each):
-                S.retrieve_segment_into_file(One(), {'article': 1, 'part': 1}, io.BytesIO(),
-                                             cancel_check=check, apply_part_offset=False)
+                S.retrieve_preview_segment(One(), {'article': 1, 'part': 1}, io.BytesIO(), cancel_check=check)
         threads = [threading.Thread(target=work) for _ in range(workers)]
         started = time.perf_counter()
         [t.start() for t in threads]
         [t.join() for t in threads]
         return workers * each * 0.7168 / (time.perf_counter() - started)
 
-    for workers in (1, 6, 16):
-        print(f'decode, {workers} at once: {middle(lambda: speed(workers)):.0f} MB/s', flush=True)
+    print('decoder:', S._active_yenc_pipeline_label())
+    for fast in (False, True):
+        S.FAST_PREVIEW_DECODE = fast
+        for workers in (1, 6, 16):
+            print(f'decode, {"new" if fast else "old"}, {workers} at once: {middle(lambda: speed(workers)):.0f} MB/s', flush=True)
 
 
 def pages():

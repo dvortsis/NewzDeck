@@ -104,11 +104,11 @@ def _load_sabctools_extension(candidate: Path):
     return module
 
 def _import_sabctools():
-    normal_error = None
+    normal_error = ""
     try:
         import sabctools  # type: ignore
     except Exception as exc:
-        normal_error = exc
+        normal_error = str(exc)  # the exception itself would keep this whole call in memory
         sabctools = None
     if sabctools is None:
         extension_errors = []

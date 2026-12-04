@@ -2978,7 +2978,7 @@ class NntpClient:
         meta["yenc_found"] = saw_begin
         return bytes(decoded[:max_decoded]), meta
 
-    def _read_body_raw_response(self, *, cancel_check=None, progress_callback=None, max_bytes: int = 32 * 1024 * 1024) -> bytes:
+    def _read_body_raw_response(self, *, cancel_check=None, progress_callback=None, max_bytes: int = 32 * 1024 * 1024, limit_speed: bool = True) -> bytes:
         """Read one already-started multiline BODY response without line-by-line overhead.
 
         Any bytes that belong to a following pipelined response are preserved in
@@ -2986,7 +2986,7 @@ class NntpClient:
         BODY commands to stay in flight on one commercial NNTP connection.
         """
         if not self.file:
-            raise NntpError("Not connected")
+            raise NntpConnectionLost("Not connected")
         data = bytearray()
         marker = b"\r\n.\r\n"
         last_report = time.monotonic()
@@ -3004,10 +3004,10 @@ class NntpClient:
                     reader = getattr(self.file, "read1", None)
                     chunk = reader(2 * 1024 * 1024) if reader else self.file.read(2 * 1024 * 1024)
                 except (OSError, ValueError) as exc:
-                    raise NntpError(f"Connection interrupted while reading article body: {exc}") from exc
+                    raise NntpConnectionLost(f"Connection interrupted while reading article body: {exc}") from exc
             if not chunk:
-                raise NntpError("Connection closed by server while reading article body")
-            if from_socket:
+                raise NntpConnectionLost("Connection closed by server while reading article body")
+            if from_socket and limit_speed:
                 DOWNLOAD_BANDWIDTH_LIMITER.consume(len(chunk), cancel_check)
             old_len = len(data)
             data.extend(chunk)
@@ -3044,12 +3044,12 @@ class NntpClient:
             body = body.replace(b"\r\n..", b"\r\n.")
         return body
 
-    def body_raw(self, article: int | str, *, cancel_check=None, progress_callback=None, max_bytes: int = 32 * 1024 * 1024) -> bytes:
+    def body_raw(self, article: int | str, *, cancel_check=None, progress_callback=None, max_bytes: int = 32 * 1024 * 1024, limit_speed: bool = True) -> bytes:
         self._send(f"BODY {article}")
         code, msg = self._read_status()
         if code != 222:
             raise NntpError(f"Unable to retrieve article body: {code} {msg}")
-        return self._read_body_raw_response(cancel_check=cancel_check, progress_callback=progress_callback, max_bytes=max_bytes)
+        return self._read_body_raw_response(cancel_check=cancel_check, progress_callback=progress_callback, max_bytes=max_bytes, limit_speed=limit_speed)
 
     def body_raw_pipelined(self, articles: list[int | str], *, cancel_check=None, progress_callback=None, max_bytes: int = 32 * 1024 * 1024) -> list[dict[str, Any]]:
         """Issue several BODY commands at once and consume responses in order.
@@ -5614,6 +5614,7 @@ except Exception as _yenc_module_exc:
 
 _SABCTOOLS_YENC_DECODER = None
 _SABCTOOLS_YENC_ERROR = ""
+_SABCTOOLS_RETRY_AT = 0.0
 
 def _requested_yenc_decoder() -> str:
     # The vendored in-process SABCTools decoder is the default. ``python`` remains
@@ -5622,9 +5623,14 @@ def _requested_yenc_decoder() -> str:
     return requested if requested in {"sabctools", "auto", "python"} else "sabctools"
 
 def _sabctools_yenc_decoder():
-    global _SABCTOOLS_YENC_DECODER, _SABCTOOLS_YENC_ERROR
+    global _SABCTOOLS_YENC_DECODER, _SABCTOOLS_YENC_ERROR, _SABCTOOLS_RETRY_AT
     if _SABCTOOLS_YENC_DECODER is not None:
         return _SABCTOOLS_YENC_DECODER
+    # Looking for a missing decoder is slow, so do not repeat it for every article.
+    now = time.monotonic()
+    if now < _SABCTOOLS_RETRY_AT:
+        return None
+    _SABCTOOLS_RETRY_AT = now + 60.0
     if _YENC_DECODER_MODULE is None:
         _SABCTOOLS_YENC_ERROR = "decoder module is unavailable"
         return None
@@ -5773,7 +5779,7 @@ def retrieve_segment_into_memory(client: NntpClient, segment: dict[str, Any], ca
     perf["network_seconds"] = network_seconds
     return data, meta, perf
 
-def retrieve_segment_into_file(client: NntpClient, segment: dict[str, Any], f, cancel_check=None, progress_callback=None, apply_part_offset: bool = True) -> tuple[int, dict[str, Any]]:
+def retrieve_segment_into_file(client: NntpClient, segment: dict[str, Any], f, cancel_check=None, progress_callback=None, apply_part_offset: bool = True, lines=None) -> tuple[int, dict[str, Any]]:
     """Decode a segment directly into the destination file, streaming yEnc bodies.
 
     yEnc is overwhelmingly the common Usenet binary encoding. Streaming it avoids
@@ -5788,7 +5794,7 @@ def retrieve_segment_into_file(client: NntpClient, segment: dict[str, Any], f, c
     written = 0
 
     last_progress = time.monotonic()
-    for line in retrieve_segment_body_iter(client, segment):
+    for line in (retrieve_segment_body_iter(client, segment) if lines is None else lines):
         if cancel_check is not None:
             cancel_check()
         control = _control_view(line)
@@ -5836,6 +5842,50 @@ def retrieve_segment_into_file(client: NntpClient, segment: dict[str, Any], f, c
 
     chunk, fallback_meta = decode_binary_payload(buffered)
     return write_payload_chunk(f, chunk, fallback_meta), fallback_meta
+
+# Off switch for one release, if the fast decoder causes trouble.
+FAST_PREVIEW_DECODE = os.environ.get("NEWZDECK_FAST_PREVIEW_DECODE", "1") != "0"
+
+
+def retrieve_preview_segment(client: NntpClient, segment: dict[str, Any], f, cancel_check=None) -> tuple[int, dict[str, Any]]:
+    """Fetch one part of a preview and decode it with the download decoder.
+
+    That decoder rejects damaged data. Previews show what they can, so the bytes
+    already received go through the line decoder instead of being fetched again.
+    """
+    if not FAST_PREVIEW_DECODE:
+        return retrieve_segment_into_file(client, segment, f, cancel_check=cancel_check, apply_part_offset=False)
+    article = segment.get("article")
+    message_id = str(segment.get("message_id", "") or "").strip()
+    targets: list[int | str] = [int(article)] if article is not None and str(article).strip() else []
+    if message_id:
+        targets.append(message_id)
+    if not targets:
+        raise NntpError("Article segment has no retrievable article number or Message-ID")
+    raw = None
+    first_error: Exception | None = None
+    for target in targets:
+        try:
+            raw = client.body_raw(target, cancel_check=cancel_check, limit_speed=False)
+            break
+        except NntpConnectionLost:
+            raise  # a lost connection says nothing about the article
+        except NntpError as exc:
+            if first_error is not None:
+                raise NntpError(f"Article body unavailable by number or Message-ID: {first_error}; {exc}") from exc
+            first_error = exc
+    if raw is None:
+        raise first_error
+    if cancel_check is not None:
+        cancel_check()
+    try:
+        data, meta, _ = decode_raw_binary_article(raw)
+    except NntpError:
+        lines = [line.rstrip(b"\r") for line in raw.split(b"\n")]
+        return retrieve_segment_into_file(client, segment, f, cancel_check=cancel_check, apply_part_offset=False, lines=lines)
+    f.write(data)
+    return len(data), meta
+
 
 def sniff_mime(path: Path, fallback: str) -> str:
     try:
@@ -7019,9 +7069,7 @@ def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments
                     try:
                         client = _preview_worker_client(provider, group, force_reconnect=attempt > 0, cancel_check=cancel_check)
                         with _track_browse_client(cancel_check, client):
-                            part_written, meta = retrieve_segment_into_file(
-                                client, seg, stage, cancel_check=cancel_check, apply_part_offset=False,
-                            )
+                            part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check)
                         payload = stage.getvalue()
                         begin = int(meta.get("begin", 0) or 0)
                         if begin > 0:
@@ -7123,7 +7171,7 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
                                     direct_client.group(group)
                             client = direct_client
                         with _track_browse_client(cancel_check, client):
-                            part_written, meta = retrieve_segment_into_file(client, seg, stage, cancel_check=cancel_check, apply_part_offset=False)
+                            part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check)
                         results.append((int(seg.get("part", 1) or 1), stage.getvalue(), meta))
                         break
                     except (NntpError, socket.error, ssl.SSLError, OSError) as exc:

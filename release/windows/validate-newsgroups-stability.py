@@ -998,6 +998,87 @@ def s5_temporary_previews_have_a_count_limit():
         S.PREVIEW_CACHE_MAX_FILES = real
 
 
+def preview_of(lines, name='preview.bin', size=None, **options):
+    """Load one article as a thumbnail does and return the saved bytes and the provider."""
+    provider = fx.FakeProvider(body=lines if callable(lines) else lambda target: lines)
+    fx.Client(S, provider, username=f'fast-{name}')
+    part = {'article': 5, 'message_id': '<fast@x>', 'part': 1, 'bytes': 20000, **options}
+    record = S.get_providers()[0]
+    S.run_preview_task(S._assemble_segments, record, 'alt.fast', [part], ROOT / name, provider=record)
+    return (ROOT / name).read_bytes(), provider
+
+
+@test
+def t2_previews_use_the_fast_decoder():
+    data = fx.seeded_bytes(50000)
+    used, real = [], S.decode_raw_binary_article
+    S.decode_raw_binary_article = lambda raw: (used.append(1), real(raw))[1]
+    try:
+        check(preview_of(fx.yenc(data), 'fast.bin')[0] == data and used == [1], used)
+        # Lines that start with a dot are doubled on the wire.
+        dots = bytes((ord('.') - 42) & 255 for _ in range(1280))
+        check(preview_of(fx.yenc(dots), 'dots.bin')[0] == dots, 'lines that start with a dot')
+    finally:
+        S.decode_raw_binary_article = real
+
+
+@test
+def t2_damaged_photos_still_show():
+    data = fx.seeded_bytes(50000)
+    lines = fx.yenc(data)
+    bad = lines[:-1] + [lines[-1].replace(lines[-1][-8:], b'00000000')]
+    check(preview_of(bad, 'badcrc.bin')[0] == data, 'wrong checksum')
+    # One lost line, and an article that stops before its last line.
+    check(len(preview_of(lines[:20] + lines[21:], 'short.bin')[0]) == 50000 - 128, 'a lost line')
+    saved, provider = preview_of(lines[:-1], 'noend.bin')
+    check(saved == data and provider.log.count('BODY') == 1, ('no end line', len(saved), provider.log.count('BODY')))
+    import base64, binascii
+    uu = [b'begin 644 a.jpg'] + [binascii.b2a_uu(data[n:n + 45]).rstrip(b'\n') for n in range(0, 4500, 45)] + [b'`', b'end']
+    check(preview_of(uu, 'uu.bin')[0] == data[:4500], 'uuencode')
+    mime = [b'Content-Type: image/jpeg; name="a.jpg"', b'Content-Transfer-Encoding: base64', b''] + base64.encodebytes(data[:4500]).split(b'\n')
+    check(preview_of(mime, 'mime.bin')[0] == data[:4500], 'base64')
+    check(preview_of(lambda target: fx.yenc(data) if target == '<fast@x>' else None, 'byid.bin')[0] == data, 'found by Message-ID only')
+
+
+@test
+def t2_previews_do_not_use_the_download_speed_limit():
+    used, real = [], S.DOWNLOAD_BANDWIDTH_LIMITER.consume
+    S.DOWNLOAD_BANDWIDTH_LIMITER.consume = lambda amount, *a: used.append(amount)
+    try:
+        preview_of(fx.yenc(fx.seeded_bytes(50000)), 'limit.bin')
+        check(not used, f'{sum(used)} bytes counted')
+    finally:
+        S.DOWNLOAD_BANDWIDTH_LIMITER.consume = real
+
+
+@test
+def t2_a_cut_connection_is_not_a_missing_photo():
+    data = fx.seeded_bytes(50000)
+    provider = fx.FakeProvider(body=lambda target: fx.yenc(data))
+    fx.Client(S, provider, username='cut')
+    record = S.get_providers()[0]
+    part = [{'article': 5, 'message_id': '<cut@x>', 'part': 1, 'bytes': 20000}]
+    provider.cut_body = 1
+    S.run_preview_task(S._assemble_segments, record, 'alt.cut', part, ROOT / 'cut.bin', provider=record)
+    check((ROOT / 'cut.bin').read_bytes() == data, 'one cut')
+    provider.cut_body = 5
+    try:
+        S.run_preview_task(S._assemble_segments, record, 'alt.cut', part, ROOT / 'cut2.bin', provider=record)
+        check(False, 'no error')
+    except S.NntpError as exc:
+        check(S.classify_nntp_failure(exc)['code'] == 'connection', exc)
+
+
+@test
+def t2_the_off_switch_uses_the_old_decoder():
+    data, real, S.FAST_PREVIEW_DECODE = fx.seeded_bytes(50000), S.FAST_PREVIEW_DECODE, False
+    real_decode, S.decode_raw_binary_article = S.decode_raw_binary_article, lambda raw: check(False, 'fast decoder used')
+    try:
+        check(preview_of(fx.yenc(data), 'off.bin')[0] == data)
+    finally:
+        S.FAST_PREVIEW_DECODE, S.decode_raw_binary_article = real, real_decode
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
