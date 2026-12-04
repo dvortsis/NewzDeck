@@ -7654,7 +7654,8 @@ _ACCOUNT_CAPACITY = _AccountCapacityLimiter()
 
 def run_preview_task(func, *args, perf_mode: str | None = None, perf_stage_prefix: str = "preview",
                      speculative_cancel: BrowseCancellation | None = None,
-                     provider: dict[str, Any] | None = None, cancel_check=None, rank: int = SLOT_WORK):
+                     provider: dict[str, Any] | None = None, cancel_check=None, rank: int = SLOT_WORK,
+                     slot_wait: float = 4.0):
     global _FOREGROUND_PREVIEWS, _BACKGROUND_PREVIEW
     if speculative_cancel is not None and _ACCOUNT_CAPACITY.in_backoff(provider):
         return {"deferred": True, "reason": "preview-busy"}
@@ -7690,7 +7691,7 @@ def run_preview_task(func, *args, perf_mode: str | None = None, perf_stage_prefi
         if preempt is not None:
             preempt.preempt()
         with _ACCOUNT_CAPACITY.acquire(provider, speculative=(speculative_cancel is not None),
-                                       cancel_check=speculative_cancel or cancel_check, rank=rank) as admitted:
+                                       cancel_check=speculative_cancel or cancel_check, rank=rank, timeout=slot_wait) as admitted:
             if not admitted:
                 return {"deferred": True, "reason": "preview-busy"}
             return PREVIEW_EXECUTOR.submit(_run).result()
@@ -15653,7 +15654,7 @@ class ManualGrabOperations:
 
 GRAB_OPERATIONS = ManualGrabOperations()
 
-def image_thumbnail_reply(data: dict[str, Any], connection=None) -> tuple[int, dict[str, Any]]:
+def image_thumbnail_reply(data: dict[str, Any], connection=None, slot_wait: float = 4.0) -> tuple[int, dict[str, Any]]:
     mode = _browse_mode(data.get("content_filter")); endpoint_started = time.perf_counter()
     _browse_perf_counter(mode, "thumbnail_requests", 1); _browse_thumbnail_endpoint_enter(mode)
     def timed_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -15702,7 +15703,7 @@ def image_thumbnail_reply(data: dict[str, Any], connection=None) -> tuple[int, d
                                           cancel_check, parallel_lanes, mode, *extra, perf_mode=mode,
                                           perf_stage_prefix="thumbnail",
                                           speculative_cancel=cancel_check if thumbnail_only else None,
-                                          provider=provider, cancel_check=cancel_check)
+                                          provider=provider, cancel_check=cancel_check, slot_wait=slot_wait)
         except Exception as exc:
             if thumbnail_only and cancel_check.preempted:
                 return (200, timed_payload({'deferred': True, 'reason': 'preview-busy'}))
@@ -15754,6 +15755,7 @@ class ThumbnailChannels:
     MOST_CHANNELS = 16
     IDLE_SECONDS = 60.0
     WAIT_SECONDS = 20.0
+    SLOT_WAIT_SECONDS = 60.0
 
     def __init__(self) -> None:
         self.cond = threading.Condition()
@@ -15797,7 +15799,8 @@ class ThumbnailChannels:
         path = "/api/thumbnail/image"
         try:
             # Background previews watch their own connection, so they keep the single request.
-            status, reply = image_thumbnail_reply({**request, "thumbnail_only": False})
+            # No web request waits for this answer, so it can wait for a free connection.
+            status, reply = image_thumbnail_reply({**request, "thumbnail_only": False}, slot_wait=self.SLOT_WAIT_SECONDS)
         except BrowseSessionCancelled as exc:
             status, reply = 422, preview_error_info(exc)
         except (ValueError, NntpError, socket.error, ssl.SSLError, OSError) as exc:

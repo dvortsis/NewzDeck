@@ -1225,6 +1225,27 @@ def t3_only_a_real_430_means_missing():
         check(info(S.NntpError(text))['error_code'] == 'article_missing', text)
 
 
+@test
+def t3_two_tabs_wait_for_a_free_connection():
+    photo = fx.yenc(fx.seeded_bytes(20000))
+    provider = fx.FakeProvider(delay=0.3, body=lambda target: photo)
+    client = fx.Client(S, provider, username='tabs', connections=20)
+    # A download just ended, so browsing may use only a third of the account.
+    ceiling, S._AccountCapacityLimiter._ceiling = S._AccountCapacityLimiter._ceiling, staticmethod(lambda p: 6)
+    try:
+        tabs = {f'tab-number-{n}': [f'tab{n}job{j}' for j in range(30)] for n in range(2)}
+        for name, jobs in tabs.items():
+            client.post('/api/thumbnail/channel', {'channel': name, 'start': [thumb_job(j) for j in jobs]})
+        found = {}
+        for name, jobs in tabs.items():
+            found.update(collect(client, name, jobs, seconds=90))
+        bad = [item['data'].get('error') for item in found.values() if item == 'lost' or item['status'] != 200]
+        check(len(found) == 60 and not bad, (len(found), bad[:3]))
+        check(provider.peak <= 6, provider.peak)
+    finally:
+        S._AccountCapacityLimiter._ceiling = staticmethod(ceiling)
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
