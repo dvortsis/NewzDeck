@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Measure gallery thumbnails in real Chrome, with the single requests and with the channel.
+
+Usage: benchmark-thumbnails.py --helper NewzDeckThumb.exe [--count 300] [--connections 50] [--delay 0.1]
+
+NewzDeck uses a temporary profile and a fake provider on this PC. Chrome uses its
+own temporary profile.
+"""
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import newsgroups_fixture as fx
+
+PHOTO = r'''
+Add-Type -AssemblyName System.Drawing
+$r = New-Object Random 7
+foreach ($n in 0..3) {
+  $b = New-Object Drawing.Bitmap 1600, 1200
+  $g = [Drawing.Graphics]::FromImage($b)
+  foreach ($i in 0..2500) {
+    $c = [Drawing.Color]::FromArgb($r.Next(256), $r.Next(256), $r.Next(256))
+    $g.FillEllipse((New-Object Drawing.SolidBrush $c), $r.Next(1600), $r.Next(1200), 60, 60)
+  }
+  $b.Save((Join-Path $args[0] "$n.jpg"), [Drawing.Imaging.ImageFormat]::Jpeg)
+}
+'''
+
+
+def photos():
+    with tempfile.TemporaryDirectory(prefix='nd-photos-') as folder:
+        script = Path(folder) / 'make.ps1'
+        script.write_text(PHOTO)
+        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), folder], check=True)
+        return [path.read_bytes() for path in sorted(Path(folder).glob('*.jpg'))]
+
+
+def serve_provider(options):
+    bodies = [fx.wire(fx.yenc(data)) for data in photos()]
+    total = 600
+    provider = fx.FakeProvider(delay=options.delay, high=total, body=lambda target: bodies[hash(target) % len(bodies)],
+                               row=lambda n: fx.header_row(n, f'"IMG_{n:06d}.jpg" yEnc (1/1)', 500_000, fx.recent_date()) if n <= total else None)
+    print(provider.port, flush=True)
+    for _ in sys.stdin:
+        print(provider.peak, flush=True)
+        provider.peak = 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--helper', required=True)
+    parser.add_argument('--count', type=int, default=300)
+    parser.add_argument('--connections', type=int, default=50)
+    parser.add_argument('--delay', type=float, default=0.1)
+    parser.add_argument('--provider', action='store_true')
+    options = parser.parse_args()
+    if options.provider:
+        return serve_provider(options)
+    # The provider has its own process, so it does not slow NewzDeck down.
+    source = subprocess.Popen([sys.executable, '-B', __file__, *sys.argv[1:], '--provider'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    port = int(source.stdout.readline())
+
+    def peak():
+        source.stdin.write('peak\n')
+        source.stdin.flush()
+        return int(source.stdout.readline())
+    real_env = dict(os.environ)  # Chrome needs the real Windows folders
+    S, root = fx.load_server('nd-thumbs-')
+    S.THUMB_HELPER_EXE = Path(options.helper).resolve()
+    S._AccountCapacityLimiter._ceiling = staticmethod(lambda provider: provider['connections'])
+    record = {'id': 'p', 'name': 'Test', 'host': '127.0.0.1', 'port': port, 'ssl': False, 'username': 'u', 'password_protected': 'local:cA==',
+              'connections': options.connections, 'enabled': True, 'use_browsing': True, 'use_previews': True, 'password_configured': True}
+    S.get_providers = lambda: [record]
+    httpd = S.ThreadingHTTPServer(('127.0.0.1', 0), S.AppHandler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    for mode in ('single', 'channel', 'single', 'channel'):
+        S.THUMBNAIL_CHANNEL = mode == 'channel'
+        for path in S.THUMB_CACHE_DIR.rglob('*'):
+            if path.is_file():
+                path.unlink()
+        S._thumbnail_catalog_clear()
+        time.sleep(5)
+        peak()
+        S._BROWSER_PERF_SERVER.clear()
+        most, done = [0], threading.Event()
+
+        def watch():
+            while not done.wait(0.05):
+                most[0] = max(most[0], sum(S._BROWSER_PERF_THUMBNAIL_ACTIVE.values()))
+        threading.Thread(target=watch, daemon=True).start()
+        run = subprocess.run(['node', str(Path(__file__).with_suffix('.js')), str(httpd.server_port), str(options.count)],
+                             capture_output=True, text=True, env=real_env)
+        done.set()
+        print(f'{mode}: {run.stdout.strip()} {run.stderr.strip()[-600:]} most on the server {most[0]}, provider connections {peak()}', flush=True)
+        print('  middle / slowest ms:', {stage: f'{sorted(v)[len(v) // 2]:.0f}/{max(v):.0f}' for (_, stage), v in S._BROWSER_PERF_SERVER.items() if v and max(v) >= 5}, flush=True)
+    source.kill()
+    fx.finish(root)
+
+
+if __name__ == '__main__':
+    main()

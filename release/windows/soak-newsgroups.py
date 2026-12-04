@@ -49,10 +49,11 @@ def serve(record):
     # Start with full lists and all threads, as late in a long day.
     S._store_name_resolution_entries([(f'{n:064x}', {'filename': f'file{n}.jpg', 'subject': 'x' * 60, 'source': 'yEnc header', 'confidence': 'high',
                                                      'ts': time.time() - 9999, 'archive_names': [], 'metadata_names': []}) for n in range(12000)])
-    together = threading.Barrier(S.PREVIEW_WORKER_COUNT + 1)
-    for _ in range(S.PREVIEW_WORKER_COUNT):
-        S.PREVIEW_EXECUTOR.submit(together.wait)
-    together.wait()
+    for pool in (S.PREVIEW_EXECUTOR, S.THUMBNAIL_CHANNELS.workers):
+        together = threading.Barrier(pool._max_workers + 1)
+        for _ in range(pool._max_workers):
+            pool.submit(together.wait)
+        together.wait()
     httpd = S.ThreadingHTTPServer(('127.0.0.1', 0), S.AppHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     print(json.dumps({'port': httpd.server_port, 'pid': os.getpid(), 'root': str(root)}), flush=True)
@@ -60,7 +61,7 @@ def serve(record):
         if line.strip() != 'stats':
             break
         disk = folder_size(S.CACHE_DIR)
-        print(json.dumps({'python_blocks': sys.getallocatedblocks(), 'tokens': len(S._preview_tokens), 'names': len(S._NAME_RESOLUTION_CACHE), 'threads': threading.active_count(), 'connections': S.CONNECTION_BUDGET.in_use(record),
+        print(json.dumps({'python_blocks': sys.getallocatedblocks(), 'tokens': len(S._preview_tokens), 'channel_jobs': sum(len(c['jobs']) for c in S.THUMBNAIL_CHANNELS.channels.values()), 'names': len(S._NAME_RESOLUTION_CACHE), 'threads': threading.active_count(), 'connections': S.CONNECTION_BUDGET.in_use(record),
                           'pages_saved': len(S.ARTICLE_PAGE_CACHE), 'preview_disk_mb': round(disk / 1e6, 1),
                           'index_mb': round(S.HEADER_INDEX.disk_usage_bytes() / 1e6, 1)}), flush=True)
     httpd.shutdown()
@@ -127,6 +128,23 @@ class Load:
     def thumbnail(self):
         return self.preview('/api/thumbnail/image')
 
+    def channel(self):
+        """Gallery thumbnails the way the page asks for them: a list, then one waiting request."""
+        name = f'soaktab-{threading.get_ident()}'
+        jobs = [{'id': f'j{self.next()}', 'request': {'group': 'alt.soak', 'provider_id': 'p', 'segments': self.segments(),
+                                                       'media': {'kind': 'image', 'filename': f'{self.number}.jpg', 'extension': 'jpg'}}} for _ in range(8)]
+        status, data = self.post('/api/thumbnail/channel', {'channel': name, 'start': jobs})
+        wanted, got, until = {job['id'] for job in jobs}, [], time.monotonic() + 60
+        while status == 200 and data.get('ok') and wanted and time.monotonic() < until:
+            status, data = self.post('/api/thumbnail/channel', {'channel': name, 'open': sorted(wanted), 'got': got})
+            got = [item['id'] for item in data.get('results', [])]
+            bad = [item for item in data.get('results', []) if item['status'] != 200]
+            if bad or data.get('lost'):
+                return 599, bad or data
+            wanted -= set(got)
+        self.post('/api/thumbnail/channel', {'channel': name, 'start': [], 'got': got})
+        return (200 if status == 200 and not wanted else 599), data
+
     def names(self):
         items = []
         for _ in range(6):
@@ -179,7 +197,7 @@ class Load:
                     self.detail.setdefault(key, str(data)[:300])
 
     def start(self):
-        plan = {'page': (2, 0.5), 'preview': (2, 0.3), 'thumbnail': (4, 0.2), 'names': (1, 1), 'counters': (1, 20), 'archive': (1, 1), 'search': (1, 30)}
+        plan = {'page': (2, 0.5), 'preview': (2, 0.3), 'thumbnail': (2, 0.2), 'channel': (2, 0.2), 'names': (1, 1), 'counters': (1, 20), 'archive': (1, 1), 'search': (1, 30)}
         for name, (count, pause) in plan.items():
             for _ in range(count):
                 threading.Thread(target=self.run, args=(name, pause), daemon=True).start()

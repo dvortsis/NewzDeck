@@ -160,6 +160,7 @@ function friendlyTransportErrorMessage(message,path='',source='network'){
   return text||'The request could not be completed.';
 }
 
+function apiFailure(path,status,data){let msg=data.error || `Request failed (${status})`;if(data.detail&&String(data.detail)!==String(data.error||''))msg+=` — ${data.detail}`;msg=friendlyTransportErrorMessage(msg,path,'http');const err=new Error(msg);err.data=data;err.status=status;err.code=data.error_code==='browse_cancelled'?'browse-cancelled':data.code;return err}
 async function api(path, body=null, options={}){
   const timeoutMs=Math.max(0,Number(options?.timeoutMs||0)),externalSignal=options?.signal||null;
   const controller=(timeoutMs||externalSignal)?new AbortController():null;
@@ -173,7 +174,7 @@ async function api(path, body=null, options={}){
   if(browseSignal){state.browseRequestsInFlight=(state.browseRequestsInFlight||0)+1;updateBrowseStop()}
   try{
     const r = await fetch(path, opts); let data={}; try{data=await r.json()}catch{}
-    if(!r.ok){let msg=data.error || `Request failed (${r.status})`;if(data.detail&&String(data.detail)!==String(data.error||''))msg+=` — ${data.detail}`;msg=friendlyTransportErrorMessage(msg,path,'http');const err=new Error(msg);err.data=data;err.status=r.status;err.code=data.error_code==='browse_cancelled'?'browse-cancelled':data.code;throw err} return data;
+    if(!r.ok)throw apiFailure(path,r.status,data);return data;
   }catch(e){
     if(e?.name==='AbortError'){if(externalSignal?.aborted){const err=new Error('Browsing request superseded.');err.code='browse-cancelled';throw err}const err=new Error(options?.timeoutMessage||'Request timed out. NewzDeck stopped waiting so the interface can recover.');err.code='ui-timeout';throw err}
     if(e instanceof Error&&!e?.status)e.message=friendlyTransportErrorMessage(e.message,path,'network');
@@ -261,6 +262,68 @@ function acquireThumbnailHttpAdmission(task=null,signal=null,fallbackRole='item'
   const demand=thumbnailDemandClass(task,fallbackRole);return new Promise((resolve,reject)=>{const q={task,signal,demand,queuedAt:performance.now(),seq:++state.thumbHttpSeq,resolve,reject,cleanup:null};let settled=false;const abort=()=>{if(settled)return;settled=true;const i=state.thumbHttpQueue.indexOf(q);if(i>=0)state.thumbHttpQueue.splice(i,1);q.cleanup?.();perfRecord('thumbnail_admission',Math.max(0,performance.now()-q.queuedAt),false,{reason:`cancelled-${demand}`});reject(browseCancelledClientError());pumpThumbnailHttpAdmission()};q.cleanup=()=>{if(signal)signal.removeEventListener('abort',abort)};const resolveOnce=value=>{if(settled)return;settled=true;resolve(value)};q.resolve=resolveOnce;if(signal?.aborted){abort();return}if(signal)signal.addEventListener('abort',abort,{once:true});state.thumbHttpQueue.push(q);pumpThumbnailHttpAdmission()})
 }
 function releaseThumbnailHttpAdmission(){state.thumbHttpActive=Math.max(0,state.thumbHttpActive-1);pumpThumbnailHttpAdmission()}
+// One waiting request collects the thumbnails of this tab. Browsers allow only six
+// requests at once, so one request per thumbnail kept most connections idle.
+// Anything that goes wrong here falls back to the single requests.
+const thumbChannel={id:makeBrowseSessionToken(),jobs:new Map(),pending:[],got:[],seq:0,timer:null,polling:false,offUntil:0};
+function thumbChannelFallback(){const err=new Error('The thumbnail channel is not available.');err.code='thumbnail-channel-off';return err}
+function thumbChannelSettle(id,finish){const job=thumbChannel.jobs.get(id);if(!job)return;thumbChannel.jobs.delete(id);job.cleanup();finish(job)}
+function thumbChannelGiveUp(ids,offMs=0){if(offMs)thumbChannel.offUntil=Date.now()+offMs;for(const id of ids)thumbChannelSettle(id,job=>job.reject(thumbChannelFallback()))}
+function thumbChannelRequest(payload,signal){
+  return new Promise((resolve,reject)=>{
+    if(signal?.aborted){reject(browseCancelledClientError());return}
+    const id=`t${++thumbChannel.seq}`,counted=!!signal&&signal===state.browseAbortController?.signal;
+    const abort=()=>{const started=thumbChannel.jobs.get(id)?.sent;thumbChannelSettle(id,job=>job.reject(browseCancelledClientError()));if(started)thumbChannel.got.push(id)};
+    const cleanup=()=>{signal?.removeEventListener('abort',abort);if(counted&&signal===state.browseAbortController?.signal){state.browseRequestsInFlight--;updateBrowseStop()}};
+    signal?.addEventListener('abort',abort,{once:true});
+    if(counted){state.browseRequestsInFlight=(state.browseRequestsInFlight||0)+1;updateBrowseStop()}
+    thumbChannel.jobs.set(id,{payload,resolve,reject,cleanup,sent:false,started:false});
+    thumbChannel.pending.push(id);
+    if(!thumbChannel.timer)thumbChannel.timer=setTimeout(sendThumbChannelJobs,8);
+  });
+}
+async function sendThumbChannelJobs(){
+  thumbChannel.timer=null;
+  const waiting=thumbChannel.pending.splice(0).filter(id=>thumbChannel.jobs.has(id));
+  for(let at=0;at<waiting.length;at+=12){
+    const ids=waiting.slice(at,at+12).filter(id=>thumbChannel.jobs.has(id));if(!ids.length)continue;
+    for(const id of ids)thumbChannel.jobs.get(id).sent=true;
+    try{
+      const reply=await api('/api/thumbnail/channel',{channel:thumbChannel.id,got:thumbChannel.got.splice(0),start:ids.map(id=>({id,request:thumbChannel.jobs.get(id).payload}))},{timeoutMs:15000});
+      if(reply?.ok!==true)throw thumbChannelFallback();
+      thumbChannelGiveUp(reply.refused||[]);
+      for(const id of ids){const job=thumbChannel.jobs.get(id);if(job){job.started=true;job.payload=null}}
+      void pollThumbChannel();
+    }catch(_error){thumbChannel.got.push(...ids);thumbChannelGiveUp([...ids,...waiting.slice(at+12)],60000);return}
+  }
+}
+async function pollThumbChannel(){
+  if(thumbChannel.polling)return;
+  thumbChannel.polling=true;let failures=0;
+  try{
+    for(;;){
+      const open=[...thumbChannel.jobs].filter(([,job])=>job.started).map(([id])=>id),got=thumbChannel.got.splice(0);
+      if(!open.length){thumbChannel.got.unshift(...got);return}
+      try{
+        const reply=await api('/api/thumbnail/channel',{channel:thumbChannel.id,open,got},{timeoutMs:45000});
+        if(reply?.ok!==true)throw thumbChannelFallback();
+        failures=0;
+        for(const item of reply.results||[]){
+          thumbChannel.got.push(item.id);
+          thumbChannelSettle(item.id,job=>item.status>=200&&item.status<300?job.resolve(item.data||{}):job.reject(apiFailure('/api/thumbnail/image',item.status,item.data||{})));
+        }
+        // NewzDeck restarted, or this tab slept for a long time.
+        thumbChannelGiveUp(reply.lost||[]);
+      }catch(_error){
+        thumbChannel.got.unshift(...got);
+        if(++failures>=3){thumbChannelGiveUp([...thumbChannel.jobs.keys()],60000);return}
+        await new Promise(resolve=>setTimeout(resolve,400*failures));
+      }
+    }
+  }finally{thumbChannel.polling=false;if([...thumbChannel.jobs.values()].some(job=>job.started))void pollThumbChannel()}
+}
+// Covers have their own time limit, and speculative previews watch their own connection.
+function thumbChannelFits(reason,task,options){return reason==='primary'&&(task?.role||'item')==='item'&&!options?.timeoutMs&&Date.now()>=thumbChannel.offUntil}
 function browseCacheLimits(){
   const ram=Number(navigator.deviceMemory||8);
   if(ram<=4)return{thumb:320,preview:64,failure:240,recovery:160};
@@ -1140,7 +1203,7 @@ function renderProviderSelect(){ const items=state.providers.filter(p=>p.enabled
 function activeDownloadTraffic(){
   return (state.downloadSnapshot?.jobs||[]).some(j=>['downloading','retry_wait','cancelling'].includes(String(j.status||'')));
 }
-function previewStartingConcurrency(connections){return connections<=2?1:connections<=5?2:connections<=10?5:connections<=20?9:connections<=40?13:connections<=60?16:20}
+function previewStartingConcurrency(connections){return connections<=2?1:connections<=5?2:connections<=10?5:connections<=20?9:Math.min(48,Math.round(connections*.6))}
 function previewDownloadConcurrency(connections){const reserve=connections<=2?1:Math.max(1,Math.min(4,Math.ceil(connections*.04)));return Math.max(1,reserve-(reserve>1?1:0))}
 function previewIdleCeiling(connections,floor){const reserve=connections<=4?1:Math.max(2,Math.ceil(connections*.12));return Math.max(floor,Math.min(80,Math.max(1,connections-reserve)))}
 function applyPreviewConcurrency(connections,value,mode){
@@ -4807,7 +4870,13 @@ function thumbnailErrorReason(e){const raw=String(e?.data?.error_code||e?.code||
 function videoThumbnailError(code,message){const e=new Error(message);e.code=code;return e}
 function videoThumbnailPostFailureReason(e){return thumbnailErrorReason(e)}
 function recordPairedThumbnailTransport(totalMs,serverMs,ok,reason){const server=Number(serverMs);if(!Number.isFinite(server)||server<0)return;perfRecord('thumbnail_server_pair',server,ok,{reason});perfRecord('thumbnail_transport_gap',Math.max(0,Number(totalMs||0)-server),ok,{reason})}function recordPairedVideoThumbnailTransport(totalMs,serverMs,ok,reason){const server=Number(serverMs);if(!Number.isFinite(server)||server<0)return;perfRecord('video_thumbnail_server_pair',server,ok,{reason});perfRecord('video_thumbnail_transport_gap',Math.max(0,Number(totalMs||0)-server),ok,{reason})}
-async function thumbnailImageApiTimed(payload,options={},reason='primary',task=null){const demand=thumbnailDemandClass(task,reason==='speculative'?'speculative-page':'item');await acquireThumbnailHttpAdmission(task,options?.signal||null,reason==='speculative'?'speculative-page':'item');const started=performance.now();try{const data=await api('/api/thumbnail/image',payload,options),total=performance.now()-started,traceReason=`${demand}-${reason}`;perfRecord('thumbnail_http',total,true,{reason:traceReason});recordPairedThumbnailTransport(total,data?.thumbnail_server_ms,true,traceReason);return data}catch(e){const total=performance.now()-started,errorReason=thumbnailErrorReason(e),traceReason=`${demand}-${errorReason}`;perfRecord('thumbnail_http',total,false,{reason:traceReason});recordPairedThumbnailTransport(total,e?.data?.thumbnail_server_ms,false,traceReason);throw e}finally{releaseThumbnailHttpAdmission()}}
+async function thumbnailImageApiTimed(payload,options={},reason='primary',task=null){
+  const demand=thumbnailDemandClass(task,reason==='speculative'?'speculative-page':'item');
+  const timed=async request=>{const started=performance.now();try{const data=await request(),total=performance.now()-started,traceReason=`${demand}-${reason}`;perfRecord('thumbnail_http',total,true,{reason:traceReason});recordPairedThumbnailTransport(total,data?.thumbnail_server_ms,true,traceReason);return data}catch(e){if(e?.code==='thumbnail-channel-off')throw e;const total=performance.now()-started,errorReason=thumbnailErrorReason(e),traceReason=`${demand}-${errorReason}`;perfRecord('thumbnail_http',total,false,{reason:traceReason});recordPairedThumbnailTransport(total,e?.data?.thumbnail_server_ms,false,traceReason);throw e}};
+  if(thumbChannelFits(reason,task,options)){try{return await timed(()=>thumbChannelRequest(payload,options?.signal||null))}catch(e){if(e?.code!=='thumbnail-channel-off')throw e}}
+  await acquireThumbnailHttpAdmission(task,options?.signal||null,reason==='speculative'?'speculative-page':'item');
+  try{return await timed(()=>api('/api/thumbnail/image',payload,options))}finally{releaseThumbnailHttpAdmission()}
+}
 async function finishImageThumbnailResponseTimed(a,data){const started=performance.now();try{const result=await finishImageThumbnailResponse(a,data);perfRecord('thumbnail_post',performance.now()-started,true,{reason:String(data?.method||'response')});return result}catch(e){perfRecord('thumbnail_post',performance.now()-started,false,{reason:thumbnailErrorReason(e)});throw e}}
 async function finishImageThumbnailResponse(a,data){
   const key=previewKey(a);if(data?.suppressed_small)return {...data,url:''};let url=data?.thumbnail_url||'';

@@ -1316,7 +1316,7 @@ async function runBrowserFixture(executable, fixtureFunctionCall, {
   }
 }
 
-module.exports = { runBrowserFixture };
+module.exports = { runBrowserFixture, waitForPage, browserCommand };
 
 if (require.main === module) {
   if (process.argv.includes('--browser')) {

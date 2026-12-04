@@ -67,4 +67,91 @@ function clock() {
   assert(vm.runInContext('hiddenPreviewRetries.size', ctx) <= 5000, 'the retry list has no limit');
 }
 
-console.log('PASS: Newsgroups page behavior');
+// T3: one waiting request carries many thumbnails, and any trouble falls back to single requests.
+async function thumbnailChannel() {
+  const pause = (ms = 0) => new Promise(done => setTimeout(done, ms));
+  function page() {
+    const calls = [], server = { jobs: new Map(), ok: true, down: false, forget: false, refuse: new Set(), hold: null, wake: null };
+    const state = { browseRequestsInFlight: 0, browseAbortController: new AbortController(), activeSingles: 0, singles: 0 };
+    const api = async (url, body) => {
+      if (url === '/api/thumbnail/image') { state.singles++; await pause(1); return { single: true }; }
+      calls.push(JSON.parse(JSON.stringify(body)));
+      await pause(1);
+      if (server.down) throw Object.assign(new Error('network'), { code: 'x' });
+      if (!server.ok) return server.ok === null ? {} : { ok: false };
+      for (const id of body.got || []) server.jobs.delete(id);
+      if (body.start) {
+        const refused = [];
+        for (const job of body.start) if (server.refuse.has(job.request.n)) refused.push(job.id); else server.jobs.set(job.id, job.request);
+        return { ok: true, refused };
+      }
+      if (server.forget) server.jobs.clear();
+      for (let i = 0; i < 200 && server.hold; i++) await pause(5);
+      if (server.down) throw new Error('network');
+      const lost = body.open.filter(id => !server.jobs.has(id));
+      const results = [...server.jobs].map(([id, r]) => ({ id, ...(r.bad ? { status: 422, data: { error: 'gone', error_code: 'article_missing', code: 'missing' } } : { status: 200, data: { n: r.n } }) }));
+      return { ok: true, results, lost };
+    };
+    const ctx = { state, api, performance, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 20)), clearTimeout, Promise, Error, Map, Date,
+      makeBrowseSessionToken: () => 'tab-token', updateBrowseStop() {}, perfRecord() {}, recordPairedThumbnailTransport() {},
+      thumbnailDemandClass: () => 'visible-item', thumbnailErrorReason: e => e.code || 'x', friendlyTransportErrorMessage: m => m,
+      acquireThumbnailHttpAdmission: async () => { state.activeSingles++; }, releaseThumbnailHttpAdmission: () => { state.activeSingles--; } };
+    vm.createContext(ctx);
+    vm.runInContext(source('function browseCancelledClientError(', 'function pumpThumbnailHttpAdmission('), ctx);
+    vm.runInContext(source('function apiFailure(', 'async function api('), ctx);
+    vm.runInContext(source('const thumbChannel=', 'function browseCacheLimits('), ctx);
+    vm.runInContext(source('async function thumbnailImageApiTimed(', 'async function finishImageThumbnailResponseTimed('), ctx);
+    const get = (request, reason = 'primary', task = { role: 'item' }, options) => ctx.thumbnailImageApiTimed(request, options || { signal: state.browseAbortController.signal }, reason, task);
+    const channel = vm.runInContext('thumbChannel', ctx);
+    return { calls, server, state, get, channel };
+  }
+  const many = (p, count, from = 0) => Promise.all(Array.from({ length: count }, (_, n) => p.get({ n: n + from })));
+
+  let p = page();
+  let out = await many(p, 50);
+  assert.deepStrictEqual(out.map(x => x.n), Array.from({ length: 50 }, (_, n) => n), 'every thumbnail gets its own answer');
+  assert.strictEqual(p.state.singles, 0, 'the channel carries them all');
+  assert(p.calls.filter(c => c.start).every(c => c.start.length <= 12), 'lists are sent in small pieces');
+  assert(p.calls.length < 20, `${p.calls.length} requests for 50 thumbnails`);
+  assert.strictEqual(p.channel.jobs.size, 0); assert.strictEqual(p.state.browseRequestsInFlight, 0, 'Stop must hide again');
+  await pause(60);
+  const quiet = p.calls.length; await pause(80);
+  assert.strictEqual(p.calls.length, quiet, 'nothing is asked while nothing is wanted');
+  await many(p, 1, 99);
+  assert(p.server.jobs.size <= 1, 'old results are handed back');
+
+  const err = await p.get({ n: 1, bad: true }).then(() => null, e => e);
+  assert(err && err.status === 422 && err.code === 'missing' && err.data.error_code === 'article_missing' && err.message === 'gone', 'errors look the same as before');
+
+  p = page(); p.server.ok = null;
+  assert((await many(p, 3)).every(x => x.single), 'an older server');
+  const asked = p.calls.length; await many(p, 3);
+  assert.strictEqual(p.calls.length, asked, 'it is not asked again at once'); assert.strictEqual(p.state.activeSingles, 0);
+
+  p = page(); p.server.forget = true;
+  assert((await many(p, 3)).every(x => x.single), 'a restart must not leave a thumbnail waiting');
+  p = page(); p.server.refuse.add(1);
+  out = await many(p, 3);
+  assert.deepStrictEqual(out.map(x => x.single ? 's' : x.n), [0, 's', 2], 'only a refused one uses a single request');
+  p = page(); p.server.hold = true;
+  let wait = many(p, 3); await pause(60); p.server.down = true; p.server.hold = null;
+  assert((await wait).every(x => x.single), 'a broken connection'); assert.strictEqual(p.channel.polling, false);
+
+  // Leaving the group stops them at once, and the server is told.
+  p = page(); p.server.hold = true;
+  wait = Promise.allSettled([p.get({ n: 1 }), p.get({ n: 2 })]); await pause(60);
+  assert.strictEqual(p.state.browseRequestsInFlight, 2);
+  p.state.browseAbortController.abort();
+  assert((await wait).every(x => x.reason?.code === 'browse-cancelled')); assert.strictEqual(p.channel.jobs.size, 0); assert.strictEqual(p.state.browseRequestsInFlight, 0);
+  p.state.browseAbortController = new AbortController(); p.server.hold = null; await pause(60);
+  await many(p, 2, 10); assert(p.calls.some(c => c.got.includes('t1') && c.got.includes('t2')), 'dropped thumbnails are reported');
+  assert.strictEqual((await p.get({ n: 5 }, 'primary', null, { signal: AbortSignal.abort() }).catch(e => e)).code, 'browse-cancelled');
+
+  // These keep single requests.
+  p = page();
+  for (const [reason, task, options] of [['speculative', { role: 'item' }], ['retry-after-full-preview', { role: 'item' }], ['primary', { role: 'set-cover' }], ['primary', { role: 'item' }, { timeoutMs: 5 }]])
+    assert((await p.get({ n: 1 }, reason, task, options)).single, reason);
+  assert.strictEqual(p.calls.length, 0);
+}
+
+thumbnailChannel().then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });

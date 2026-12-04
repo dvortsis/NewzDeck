@@ -173,7 +173,7 @@ class FakeProvider:
                 self.cut_body -= 1
                 out.write(b'222 body' + bytes((13, 10)) + wire(lines)[:5000])
                 return False
-            out.write(b'430 no such article\r\n' if lines is None else b'222 body\r\n' + wire(lines))
+            out.write(b'430 no such article\r\n' if lines is None else b'222 body\r\n' + (lines if isinstance(lines, bytes) else wire(lines)))
         elif name == 'STAT':
             out.write(b'223 0 ok\r\n' if self.body(text.split()[1]) is not None else b'430 no such article\r\n')
         elif name == 'QUIT':
