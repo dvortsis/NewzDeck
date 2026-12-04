@@ -1079,6 +1079,117 @@ def t2_the_off_switch_uses_the_old_decoder():
         S.FAST_PREVIEW_DECODE, S.decode_raw_binary_article = real, real_decode
 
 
+def thumb_job(name, **changes):
+    return {'id': name, 'request': {'provider_id': 'p', 'group': 'alt.channel', 'content_filter': 'images',
+                                    'segments': [{'article': None, 'message_id': f'<{name}@x>', 'part': 1, 'bytes': 20000}],
+                                    'media': {'kind': 'image', 'filename': f'{name}.jpg', 'extension': 'jpg'}, **changes}}
+
+
+def collect(client, channel, names, seconds=30):
+    """Wait for results the way the page does, over one connection."""
+    found, got, until = {}, [], time.monotonic() + seconds
+    while len(found) < len(names) and time.monotonic() < until:
+        status, data = client.post('/api/thumbnail/channel', {'channel': channel, 'open': [n for n in names if n not in found], 'got': got})
+        check(status == 200 and data['ok'], (status, data))
+        got = [item['id'] for item in data['results']]
+        found.update((item['id'], item) for item in data['results'])
+        found.update((name, 'lost') for name in data['lost'])
+    client.post('/api/thumbnail/channel', {'channel': channel, 'start': [], 'got': got})
+    return found
+
+
+@test
+def t2_one_channel_carries_many_thumbnails():
+    photo = fx.yenc(fx.seeded_bytes(20000))
+    provider = fx.FakeProvider(delay=0.15, body=lambda target: photo)
+    client = fx.Client(S, provider, username='chan1', connections=50)
+    ceiling, S._AccountCapacityLimiter._ceiling = S._AccountCapacityLimiter._ceiling, staticmethod(lambda p: p['connections'])
+    try:
+        names = [f'many{n}' for n in range(90)]
+        status, data = client.post('/api/thumbnail/channel', {'channel': 'channel-one', 'start': [thumb_job(n) for n in names[:40]]})
+        check((status, data['ok'], data['refused']) == (200, True, []), data)
+        client.post('/api/thumbnail/channel', {'channel': 'channel-one', 'start': [thumb_job(n) for n in names[40:]]})
+        found = collect(client, 'channel-one', names)
+        check(len(found) == 90 and all(item['status'] == 200 for item in found.values()), list(found.values())[:3])
+        check(30 <= provider.peak <= 50, f'{provider.peak} at once')
+        check(not S.THUMBNAIL_CHANNELS.channels['channel-one']['jobs'], 'collected results must not be kept')
+    finally:
+        S._AccountCapacityLimiter._ceiling = staticmethod(ceiling)
+
+
+@test
+def t2_channel_answers_like_the_old_request():
+    photo = fx.yenc(fx.seeded_bytes(20000))
+    client = fx.Client(S, fx.FakeProvider(body=lambda target: photo if 'good' in target else None), username='chan2')
+    jobs = {'good1': thumb_job('good1'), 'gone1': thumb_job('gone1'), 'nogroup': thumb_job('nogroup', group=''),
+            'nomedia': thumb_job('nomedia', media=None), 'noprov': thumb_job('noprov', provider_id='missing')}
+    client.post('/api/thumbnail/channel', {'channel': 'channel-two', 'start': list(jobs.values())})
+    found = collect(client, 'channel-two', list(jobs))
+    for name, job in jobs.items():
+        status, data = client.post('/api/thumbnail/image', job['request'])
+        keys = ('error', 'error_code', 'code', 'retryable', 'kind', 'filename')
+        check(found[name]['status'] == status and [found[name]['data'].get(k) for k in keys] == [data.get(k) for k in keys], (name, status, data, found[name]))
+
+
+@test
+def t2_channel_forgets_what_nobody_wants():
+    hold = threading.Event()
+    photo = fx.yenc(fx.seeded_bytes(20000))
+    def body(target):
+        hold.wait(10)
+        return photo
+    provider = fx.FakeProvider(body=body)
+    client = fx.Client(S, provider, username='chan3', connections=2)
+    post = lambda **body: client.post('/api/thumbnail/channel', {'channel': 'channel-three', **body})[1]
+    channels = S.THUMBNAIL_CHANNELS
+    check(post(open=['never'], got=[])['lost'] == ['never'], 'an unknown job must be reported, as after a restart')
+    S.register_browse_session('p', 'alt.channel', 'channeltab.1')
+    post(start=[thumb_job('run', browse_session='channeltab.1')])
+    time.sleep(0.4)
+    post(start=[], got=['run'])
+    S.register_browse_session('p', 'alt.channel', 'channeltab.1', stop=True)
+    hold.set()
+    time.sleep(0.6)
+    check(not channels.channels['channel-three']['jobs'], 'a dropped job must not keep its result')
+    # Too many jobs, and a tab that went away.
+    limit, channels.MOST_JOBS = channels.MOST_JOBS, 2
+    idle, channels.IDLE_SECONDS = channels.IDLE_SECONDS, 0.2
+    try:
+        reply = post(start=[thumb_job(f'cap{n}') for n in range(4)])
+        check(reply['refused'] == ['cap2', 'cap3'], reply)
+        time.sleep(0.5)
+        client.post('/api/thumbnail/channel', {'channel': 'channel-four', 'start': []})
+        check('channel-three' not in channels.channels, 'a channel nobody uses must go')
+    finally:
+        channels.MOST_JOBS, channels.IDLE_SECONDS = limit, idle
+    for number in range(40):
+        client.post('/api/thumbnail/channel', {'channel': f'channel-x{number}', 'start': []})
+    check(len(channels.channels) <= channels.MOST_CHANNELS, len(channels.channels))
+    status, data = client.post('/api/thumbnail/channel', {'channel': '../bad', 'start': []})
+    check(status == 400, (status, data))
+
+
+@test
+def t2_channel_off_switch_and_waiting():
+    client = fx.Client(S, fx.FakeProvider(), username='chan5')
+    wait, S.THUMBNAIL_CHANNELS.WAIT_SECONDS = S.THUMBNAIL_CHANNELS.WAIT_SECONDS, 0.3
+    on, S.THUMBNAIL_CHANNEL = S.THUMBNAIL_CHANNEL, False
+    try:
+        status, data = client.post('/api/thumbnail/channel', {'channel': 'channel-off', 'start': [thumb_job('off')]})
+        check(status == 200 and not data['ok'], (status, data))
+        S.THUMBNAIL_CHANNEL = True
+        hold = threading.Event()
+        slow = fx.FakeProvider(body=lambda target: hold.wait(3) and None)
+        client = fx.Client(S, slow, username='chan6')
+        client.post('/api/thumbnail/channel', {'channel': 'channel-wait', 'start': [thumb_job('slow')]})
+        started = time.perf_counter()
+        data = client.post('/api/thumbnail/channel', {'channel': 'channel-wait', 'open': ['slow'], 'got': []})[1]
+        check(data['results'] == [] and data['lost'] == [] and 0.2 < time.perf_counter() - started < 2, data)
+        hold.set()
+    finally:
+        S.THUMBNAIL_CHANNELS.WAIT_SECONDS, S.THUMBNAIL_CHANNEL = wait, on
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

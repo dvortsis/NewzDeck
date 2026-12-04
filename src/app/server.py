@@ -15650,6 +15650,187 @@ class ManualGrabOperations:
 
 GRAB_OPERATIONS = ManualGrabOperations()
 
+def image_thumbnail_reply(data: dict[str, Any], connection=None) -> tuple[int, dict[str, Any]]:
+    mode = _browse_mode(data.get("content_filter")); endpoint_started = time.perf_counter()
+    _browse_perf_counter(mode, "thumbnail_requests", 1); _browse_thumbnail_endpoint_enter(mode)
+    def timed_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        return {**payload, "thumbnail_server_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 3)}
+    try:
+        origin_provider_id = str(data.get("provider_id", ""))
+        provider = resolve_provider_for_purpose(origin_provider_id, "previews")
+        group = str(data.get("group", "")).strip()
+        browse_session = str(data.get("browse_session", "")).strip()
+        cancel_check = browse_session_cancel_check(origin_provider_id, group, browse_session)
+        if cancel_check is not None:
+            try:
+                cancel_check()
+            except BrowseSessionCancelled as exc:
+                return (422, timed_payload(preview_error_info(exc)))
+        segments = data.get("segments") or []
+        if str(provider.get("id", "")) != origin_provider_id:
+            segments = [{**seg, "article": None} for seg in segments if isinstance(seg, dict)]
+        media = data.get("media")
+        if not group:
+            raise ValueError("Newsgroup is required")
+        if not isinstance(segments, list) or not isinstance(media, dict):
+            raise ValueError("Invalid image thumbnail request")
+        cache_started = time.perf_counter(); thumb_token = thumbnail_cache_token(provider, group, segments, media)
+        cached = None if thumbnail_prefers_full_preview(thumb_token) else cached_thumbnail_result(thumb_token)
+        _browse_perf_add(_BROWSER_PERF_SERVER, mode, "thumbnail_cache_lookup", (time.perf_counter() - cache_started) * 1000.0)
+        if cached:
+            _browse_perf_counter(mode, "thumbnail_cache_hits", 1)
+            return (200, timed_payload({"kind": "image", "filename": media.get("filename") or "image", **cached}))
+        settings = current_settings()
+        max_mb = max(10, min(4096, int(settings.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB))))
+        requested_lanes = max(1, min(3, int(data.get("thumbnail_lanes", 1) or 1)))
+        configured_connections = max(1, int(provider.get("connections", 20) or 20))
+        lane_cap = 1 if configured_connections < 16 else (2 if configured_connections < 32 else 3)
+        parallel_lanes = min(requested_lanes, lane_cap)
+        thumbnail_only = data.get('thumbnail_only') is True
+        if thumbnail_only:
+            if cancel_check is None or configured_connections < 3:
+                return (200, timed_payload({'deferred': True}))
+            max_mb, parallel_lanes = min(max_mb, 4), 1
+        try:
+            watch = cancel_check.watch_disconnect(connection) if thumbnail_only else nullcontext()
+            with watch:
+                extra = (True,) if thumbnail_only else ()
+                result = run_preview_task(prepare_image_thumbnail, provider, group, segments, media, max_mb,
+                                          cancel_check, parallel_lanes, mode, *extra, perf_mode=mode,
+                                          perf_stage_prefix="thumbnail",
+                                          speculative_cancel=cancel_check if thumbnail_only else None,
+                                          provider=provider, cancel_check=cancel_check)
+        except Exception as exc:
+            if thumbnail_only and cancel_check.preempted:
+                return (200, timed_payload({'deferred': True, 'reason': 'preview-busy'}))
+            info = preview_error_info(exc)
+            _browse_perf_counter(mode, "thumbnail_failures", 1)
+            failure_code = re.sub(r"[^a-z0-9_-]+", "-", str(info.get("error_code") or "preview_failed").strip().casefold()).strip("-")[:48] or "preview_failed"
+            _browse_perf_counter(mode, f"thumbnail_failure_code_{failure_code}", 1)
+            if info.get("retryable"):
+                _browse_perf_counter(mode, "thumbnail_retryable_failures", 1)
+            if isinstance(exc, (TimeoutError, socket.timeout)) or "timed out" in str(exc).casefold():
+                _browse_perf_counter(mode, "thumbnail_timeouts", 1)
+            return (422, timed_payload(info))
+        if result.get("full_preview_fallback") or result.get("thumbnail_fallback"):
+            _browse_perf_counter(mode, "thumbnail_fallbacks", 1)
+        return (200, timed_payload(result))
+    finally:
+        _browse_perf_add(_BROWSER_PERF_SERVER, mode, "thumbnail_endpoint_total", (time.perf_counter() - endpoint_started) * 1000.0)
+        _browse_thumbnail_endpoint_leave(mode)
+
+
+def _request_error_reply(path: str, exc: Exception) -> tuple[int, dict[str, Any]]:
+    try:
+        DIAGNOSTICS.event("warning", "http", "Request failed", path=path, error=str(exc))
+    except Exception:
+        pass
+    reply = _provider_error_reply(path, exc)
+    return reply if reply is not None else (400, {"error": _user_safe_error_message(exc)})
+
+
+def _unexpected_error_reply(path: str, exc: Exception) -> tuple[int, dict[str, Any]]:
+    safe_print("Unexpected error:", repr(exc))
+    DIAGNOSTICS.event("error", "http", str(exc), path=path, trace=traceback.format_exc(limit=4))
+    return 500, {"error": "Unexpected application error. See Diagnostics for details."}
+
+
+# Off switch for one release: set NEWZDECK_THUMBNAIL_CHANNEL=0.
+THUMBNAIL_CHANNEL = os.environ.get("NEWZDECK_THUMBNAIL_CHANNEL", "1") != "0"
+
+
+class ThumbnailChannels:
+    """Carry many thumbnails over one waiting request per tab.
+
+    A browser allows only six requests at once, so a request per thumbnail kept most
+    of the account idle. A tab sends a list of wanted thumbnails, then one request
+    waits and returns whatever has finished. A result stays until the tab says it
+    has it, so a lost answer costs nothing.
+    """
+    MOST_JOBS = 160
+    MOST_CHANNELS = 16
+    IDLE_SECONDS = 60.0
+    WAIT_SECONDS = 20.0
+
+    def __init__(self) -> None:
+        self.cond = threading.Condition()
+        # Channel name -> last use, and job name -> None while it runs, then its answer.
+        self.channels: dict[str, dict[str, Any]] = {}
+        self.workers = ThreadPoolExecutor(max_workers=PREVIEW_WORKER_COUNT, thread_name_prefix="thumb-channel")
+
+    def _open(self, name: str) -> dict[str, Any]:
+        now = time.monotonic()
+        for key in [k for k, v in self.channels.items() if k != name and now - v["used"] > self.IDLE_SECONDS]:
+            self.channels.pop(key)["jobs"].clear()
+        channel = self.channels.setdefault(name, {"used": now, "jobs": {}})
+        channel["used"] = now
+        while len(self.channels) > self.MOST_CHANNELS:
+            self.channels.pop(min((k for k in self.channels if k != name), key=lambda k: self.channels[k]["used"]))["jobs"].clear()
+        return channel
+
+    def start(self, name: str, jobs: list[Any]) -> list[str]:
+        """Start jobs and return the names of those there is no room for."""
+        refused, ready = [], []
+        with self.cond:
+            channel = self._open(name)
+            for job in jobs:
+                key, request = str(job.get("id") or "")[:40], job.get("request")
+                if not key or not isinstance(request, dict):
+                    raise ValueError("Invalid thumbnail request")
+                if key in channel["jobs"]:
+                    continue
+                if len(channel["jobs"]) >= self.MOST_JOBS:
+                    refused.append(key)
+                    continue
+                channel["jobs"][key] = None
+                ready.append((key, request))
+        for key, request in ready:
+            self.workers.submit(self._run, channel["jobs"], key, request)
+        return refused
+
+    def _run(self, jobs: dict[str, Any], key: str, request: dict[str, Any]) -> None:
+        if key not in jobs:
+            return  # nobody wants it any more
+        path = "/api/thumbnail/image"
+        try:
+            # Background previews watch their own connection, so they keep the single request.
+            status, reply = image_thumbnail_reply({**request, "thumbnail_only": False})
+        except BrowseSessionCancelled as exc:
+            status, reply = 422, preview_error_info(exc)
+        except (ValueError, NntpError, socket.error, ssl.SSLError, OSError) as exc:
+            status, reply = _request_error_reply(path, exc)
+        except Exception as exc:
+            status, reply = _unexpected_error_reply(path, exc)
+        with self.cond:
+            if key in jobs:
+                jobs[key] = {"id": key, "status": status, "data": reply}
+                self.cond.notify_all()
+
+    def collect(self, name: str, wanted: list[Any]) -> tuple[list[dict[str, Any]], list[str]]:
+        """Wait for finished jobs. Also name the wanted ones this channel never had."""
+        deadline = time.monotonic() + self.WAIT_SECONDS
+        with self.cond:
+            channel = self._open(name)
+            jobs = channel["jobs"]
+            while True:
+                lost = [key for key in map(str, wanted) if key not in jobs]
+                done = [item for item in jobs.values() if item is not None]
+                left = deadline - time.monotonic()
+                if done or lost or left <= 0 or not jobs:
+                    channel["used"] = time.monotonic()
+                    return done, lost
+                self.cond.wait(left)
+
+    def forget(self, name: str, keys: list[Any]) -> None:
+        with self.cond:
+            channel = self._open(name)
+            for key in keys:
+                channel["jobs"].pop(str(key), None)
+
+
+THUMBNAIL_CHANNELS = ThumbnailChannels()
+
+
 class AppHandler(SimpleHTTPRequestHandler):
     server_version = f"NewzDeck/{APP_VERSION}"
     protocol_version = "HTTP/1.1"
@@ -16200,6 +16381,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self.preview_api(data)
             if parsed.path == "/api/thumbnail/image":
                 return self.image_thumbnail_api(data)
+            if parsed.path == "/api/thumbnail/channel":
+                return self.thumbnail_channel_api(data)
             if parsed.path == "/api/thumbnail/video":
                 return self.video_thumbnail_api(data)
             if parsed.path == "/api/thumbnail/store":
@@ -16341,18 +16524,9 @@ class AppHandler(SimpleHTTPRequestHandler):
         except BrowseSessionCancelled as exc:
             return self._json(422, preview_error_info(exc))
         except (ValueError, NntpError, socket.error, ssl.SSLError, OSError) as exc:
-            try:
-                DIAGNOSTICS.event("warning", "http", "Request failed", path=parsed.path, error=str(exc))
-            except Exception:
-                pass
-            reply = _provider_error_reply(parsed.path, exc)
-            if reply is not None:
-                return self._json(*reply)
-            return self._json(400, {"error": _user_safe_error_message(exc)})
+            return self._json(*_request_error_reply(parsed.path, exc))
         except Exception as exc:
-            safe_print("Unexpected error:", repr(exc))
-            DIAGNOSTICS.event("error", "http", str(exc), path=parsed.path, trace=traceback.format_exc(limit=4))
-            return self._json(500, {"error": "Unexpected application error. See Diagnostics for details."})
+            return self._json(*_unexpected_error_reply(parsed.path, exc))
 
     def diagnostics_probe_api(self, data: dict[str, Any]):
         requested = str(data.get("provider_id", "") or "")
@@ -17289,73 +17463,24 @@ class AppHandler(SimpleHTTPRequestHandler):
         return self._json(200, result)
 
     def image_thumbnail_api(self, data: dict[str, Any]):
-        mode = _browse_mode(data.get("content_filter")); endpoint_started = time.perf_counter()
-        _browse_perf_counter(mode, "thumbnail_requests", 1); _browse_thumbnail_endpoint_enter(mode)
-        def timed_payload(payload: dict[str, Any]) -> dict[str, Any]:
-            return {**payload, "thumbnail_server_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 3)}
-        try:
-            origin_provider_id = str(data.get("provider_id", ""))
-            provider = resolve_provider_for_purpose(origin_provider_id, "previews")
-            group = str(data.get("group", "")).strip()
-            browse_session = str(data.get("browse_session", "")).strip()
-            cancel_check = browse_session_cancel_check(origin_provider_id, group, browse_session)
-            if cancel_check is not None:
-                try:
-                    cancel_check()
-                except BrowseSessionCancelled as exc:
-                    return self._json(422, timed_payload(preview_error_info(exc)))
-            segments = data.get("segments") or []
-            if str(provider.get("id", "")) != origin_provider_id:
-                segments = [{**seg, "article": None} for seg in segments if isinstance(seg, dict)]
-            media = data.get("media")
-            if not group:
-                raise ValueError("Newsgroup is required")
-            if not isinstance(segments, list) or not isinstance(media, dict):
-                raise ValueError("Invalid image thumbnail request")
-            cache_started = time.perf_counter(); thumb_token = thumbnail_cache_token(provider, group, segments, media)
-            cached = None if thumbnail_prefers_full_preview(thumb_token) else cached_thumbnail_result(thumb_token)
-            _browse_perf_add(_BROWSER_PERF_SERVER, mode, "thumbnail_cache_lookup", (time.perf_counter() - cache_started) * 1000.0)
-            if cached:
-                _browse_perf_counter(mode, "thumbnail_cache_hits", 1)
-                return self._json(200, timed_payload({"kind": "image", "filename": media.get("filename") or "image", **cached}))
-            settings = current_settings()
-            max_mb = max(10, min(4096, int(settings.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB))))
-            requested_lanes = max(1, min(3, int(data.get("thumbnail_lanes", 1) or 1)))
-            configured_connections = max(1, int(provider.get("connections", 20) or 20))
-            lane_cap = 1 if configured_connections < 16 else (2 if configured_connections < 32 else 3)
-            parallel_lanes = min(requested_lanes, lane_cap)
-            thumbnail_only = data.get('thumbnail_only') is True
-            if thumbnail_only:
-                if cancel_check is None or configured_connections < 3:
-                    return self._json(200, timed_payload({'deferred': True}))
-                max_mb, parallel_lanes = min(max_mb, 4), 1
-            try:
-                watch = cancel_check.watch_disconnect(self.connection) if thumbnail_only else nullcontext()
-                with watch:
-                    extra = (True,) if thumbnail_only else ()
-                    result = run_preview_task(prepare_image_thumbnail, provider, group, segments, media, max_mb,
-                                              cancel_check, parallel_lanes, mode, *extra, perf_mode=mode,
-                                              perf_stage_prefix="thumbnail",
-                                              speculative_cancel=cancel_check if thumbnail_only else None,
-                                              provider=provider, cancel_check=cancel_check)
-            except Exception as exc:
-                if thumbnail_only and cancel_check.preempted:
-                    return self._json(200, timed_payload({'deferred': True, 'reason': 'preview-busy'}))
-                info = preview_error_info(exc)
-                _browse_perf_counter(mode, "thumbnail_failures", 1)
-                failure_code = re.sub(r"[^a-z0-9_-]+", "-", str(info.get("error_code") or "preview_failed").strip().casefold()).strip("-")[:48] or "preview_failed"
-                _browse_perf_counter(mode, f"thumbnail_failure_code_{failure_code}", 1)
-                if info.get("retryable"):
-                    _browse_perf_counter(mode, "thumbnail_retryable_failures", 1)
-                if isinstance(exc, (TimeoutError, socket.timeout)) or "timed out" in str(exc).casefold():
-                    _browse_perf_counter(mode, "thumbnail_timeouts", 1)
-                return self._json(422, timed_payload(info))
-            if result.get("full_preview_fallback") or result.get("thumbnail_fallback"):
-                _browse_perf_counter(mode, "thumbnail_fallbacks", 1)
-            return self._json(200, timed_payload(result))
-        finally:
-            _browse_perf_add(_BROWSER_PERF_SERVER, mode, "thumbnail_endpoint_total", (time.perf_counter() - endpoint_started) * 1000.0)
-            _browse_thumbnail_endpoint_leave(mode)
+        return self._json(*image_thumbnail_reply(data, self.connection))
+
+    def thumbnail_channel_api(self, data: dict[str, Any]):
+        name = str(data.get("channel") or "")
+        if not re.fullmatch(r"[a-zA-Z0-9-]{8,64}", name):
+            raise ValueError("Invalid thumbnail channel")
+        lists = [data.get(key) or [] for key in ("start", "got", "open")]
+        if not all(isinstance(item, list) for item in lists) or not all(isinstance(job, dict) for job in lists[0]):
+            raise ValueError("Invalid thumbnail request")
+        if not THUMBNAIL_CHANNEL:
+            return self._json(200, {"ok": False})
+        jobs, got, wanted = lists
+        if got:
+            THUMBNAIL_CHANNELS.forget(name, got)
+        if "start" in data:
+            return self._json(200, {"ok": True, "refused": THUMBNAIL_CHANNELS.start(name, jobs)})
+        results, lost = THUMBNAIL_CHANNELS.collect(name, wanted)
+        return self._json(200, {"ok": True, "results": results, "lost": lost})
 
     def video_thumbnail_api(self, data: dict[str, Any]):
         mode = _browse_mode(data.get("content_filter")); endpoint_started = time.perf_counter()
