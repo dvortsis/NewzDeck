@@ -204,4 +204,77 @@ async function thumbnailChannel() {
   assert(!far(0), 'no gallery, nothing dropped');
 }
 
-thumbnailChannel().then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
+// T9: a video that opens on black gets a picture from a little later, when the sample reaches it.
+async function videoFrames() {
+  const time = clock();
+  let video;
+  function fakeVideo({ duration, picture, stall = [], errorAt = null }) {
+    const listeners = {};
+    const v = { style: {}, seeks: [], duration, seekable: { length: 1 }, videoWidth: 1280, videoHeight: 720, t: 0,
+      addEventListener(type, fn, o) { (listeners[type] ||= []).push({ fn, once: o?.once }); },
+      fire(type) { const l = listeners[type] || []; listeners[type] = l.filter(x => !x.once); l.forEach(x => x.fn()); },
+      load() { if (!this.loaded) { this.loaded = true; time.setTimeout(() => this.fire('loadeddata'), 10); } },
+      pause() {}, removeAttribute() {}, remove() {},
+      label() { return `${picture(this.t)}@${this.t}`; },
+      get currentTime() { return this.t; },
+      set currentTime(at) {
+        this.seeks.push(at);
+        if (at === errorAt) return void time.setTimeout(() => this.fire('error'), 10);
+        if (!stall.includes(at)) time.setTimeout(() => { this.t = at; this.fire('seeked'); }, 20);
+      } };
+    return v;
+  }
+  function canvas() {
+    const c = { width: 0, height: 0, toDataURL: () => c.picture,
+      getContext: () => ({ drawImage(source) { c.picture = source.label ? source.label() : source.picture; },
+        getImageData(x, y, w, h) {
+          const data = new Uint8ClampedArray(w * h * 4);
+          for (let i = 0; i < w * h; i++) data.set(c.picture.startsWith('black') ? [0, 0, 0, 255] : [i * 7 % 256, i * 13 % 256, i * 29 % 256, 255], i * 4);
+          return { data };
+        } }) };
+    return c;
+  }
+  const document = { createElement: kind => kind === 'video' ? video : canvas(), body: { appendChild() {} } };
+  const ctx = { document, ...time, videoThumbnailError: (code, message) => Object.assign(new Error(message), { code }) };
+  vm.createContext(ctx);
+  vm.runInContext(source('const VIDEO_FRAME_RETRY_TIMES=', 'function thumbnailTokenFromUrl('), ctx);
+  vm.runInContext(source('function pictureLooksBlank(', '\nasync function '), ctx);
+  async function frame(options) {
+    video = fakeVideo(options);
+    const result = ctx.captureVideoFrame('/media/x').then(r => r.dataUrl, e => `failed ${e.code}`);
+    time.run(20000);
+    return { picture: await result, seeks: video.seeks };
+  }
+  const blackUntil = until => t => t < until ? 'black' : 'scene';
+  let r = await frame({ duration: 10, picture: blackUntil(1) });
+  assert.strictEqual(r.picture, 'scene@1.5', 'after a black frame, look again at 1.5 s');
+  assert.deepStrictEqual(r.seeks, [0.5, 1.5]);
+  r = await frame({ duration: 20, picture: () => 'black' });
+  assert.strictEqual(r.picture, 'black@0.75', 'all black: keep the first frame');
+  assert.deepStrictEqual(r.seeks, [0.75, 1.5, 3]);
+  r = await frame({ duration: 20, picture: blackUntil(9), stall: [1.5] });
+  assert.strictEqual(r.picture, 'black@0.75', 'a sample that ends early: keep the first frame');
+  assert.strictEqual(time.pending, 0, 'left a timer running');
+  r = await frame({ duration: 20, picture: () => 'scene' });
+  assert.deepStrictEqual([r.picture, r.seeks], ['scene@0.75', [0.75]], 'a good first frame is kept at once');
+  r = await frame({ duration: 1.2, picture: () => 'black' });
+  assert.deepStrictEqual([r.picture, r.seeks], ['black@0.06', [0.06]], 'nothing past the end of a short video');
+  r = await frame({ duration: 20, picture: blackUntil(9), errorAt: 1.5 });
+  assert.strictEqual(r.picture, 'black@0.75', 'a decode error after the first frame keeps it');
+  r = await frame({ duration: 20, picture: () => 'scene', errorAt: 0.75 });
+  assert.strictEqual(r.picture, 'failed browser-decode-failed', 'no frame at all is still an error');
+  r = await frame({ duration: Infinity, picture: () => 'black' });
+  assert.deepStrictEqual([r.picture, r.seeks], ['black@0', []], 'no seeking without a known length');
+  // The stall case finishes after the seek limit, not after the 12 s limit.
+  video = fakeVideo({ duration: 20, picture: () => 'black', stall: [1.5] });
+  let settled = false;
+  const pending = ctx.captureVideoFrame('/media/x').then(() => { settled = true; });
+  time.run(100);
+  await new Promise(resolve => setImmediate(resolve));
+  assert(!settled, 'finished before the seek limit');
+  time.run(1500);
+  await pending;
+  assert(settled, 'gave up on the stalled seek after 1.5 s');
+}
+
+thumbnailChannel().then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });

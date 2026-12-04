@@ -7136,50 +7136,17 @@ def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments
     temp_path.unlink(missing_ok=True)
     written = 0
     fetched = 0
-    depth = _provider_pipeline_depth(provider) if FAST_PREVIEW_DECODE else 1
-    ready: dict[int, bytes] = {}  # parts already fetched together with others
     try:
         with temp_path.open("w+b") as f:
-            for position, seg in enumerate(segments_sorted):
-                if cancel_check is not None:
-                    cancel_check()
-                if depth > 1 and id(seg) not in ready and _provider_connection_key(provider) not in _PREVIEW_PIPELINE_OFF:
-                    room = depth if max_segments is None else min(depth, max_segments - fetched)
-                    batch = segments_sorted[position:position + room]
-                    if len(batch) > 1:
-                        ready.update(_fetch_preview_parts_together(provider, group, batch, cancel_check))
-                last_exc: Exception | None = None
-                completed = False
-                for attempt in range(2):
-                    stage = io.BytesIO()
-                    try:
-                        client = _preview_worker_client(provider, group, force_reconnect=attempt > 0, cancel_check=cancel_check)
-                        with _track_browse_client(cancel_check, client):
-                            part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check, raw=ready.pop(id(seg), None))
-                        payload = stage.getvalue()
-                        begin = int(meta.get("begin", 0) or 0)
-                        if begin > 0:
-                            f.seek(begin - 1)
-                        else:
-                            f.seek(0, io.SEEK_END)
-                        f.write(payload)
-                        written += part_written
-                        fetched += 1
-                        completed = True
-                        break
-                    except (NntpError, socket.error, ssl.SSLError, OSError) as exc:
-                        last_exc = exc
-                        _close_worker_client()
-                        if cancel_check is not None:
-                            cancel_check()
-                        failure = classify_nntp_failure(exc)
-                        if attempt == 0 and bool(failure.get("retryable")) and failure.get("code") != "timeout":
-                            continue
-                        raise
-                if not completed:
-                    if last_exc:
-                        raise last_exc
-                    raise NntpError("Could not retrieve preview segment")
+            for payload, meta, part_written in _preview_parts(provider, group, segments_sorted, cancel_check, max_segments):
+                begin = int(meta.get("begin", 0) or 0)
+                if begin > 0:
+                    f.seek(begin - 1)
+                else:
+                    f.seek(0, io.SEEK_END)
+                f.write(payload)
+                written += part_written
+                fetched += 1
                 if max_bytes is not None and written >= max_bytes:
                     break
                 if max_segments is not None and fetched >= max_segments:
@@ -7189,6 +7156,39 @@ def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments
     except Exception:
         temp_path.unlink(missing_ok=True)
         raise
+
+def _preview_parts(provider: dict[str, Any], group: str, segments_sorted: list[dict[str, Any]], cancel_check=None, max_segments: int | None = None):
+    """Fetch preview parts in order and yield (bytes, yEnc details) for each.
+
+    Parts are asked for together when the provider allows it. A dropped connection
+    is tried once more for that part only. Stop reading whenever enough has come.
+    """
+    depth = _provider_pipeline_depth(provider) if FAST_PREVIEW_DECODE else 1
+    ready: dict[int, bytes] = {}  # parts already fetched together with others
+    for position, seg in enumerate(segments_sorted):
+        if cancel_check is not None:
+            cancel_check()
+        if depth > 1 and id(seg) not in ready and _provider_connection_key(provider) not in _PREVIEW_PIPELINE_OFF:
+            room = depth if max_segments is None else min(depth, max_segments - position)
+            batch = segments_sorted[position:position + room]
+            if len(batch) > 1:
+                ready.update(_fetch_preview_parts_together(provider, group, batch, cancel_check))
+        for attempt in range(2):
+            stage = io.BytesIO()
+            try:
+                client = _preview_worker_client(provider, group, force_reconnect=attempt > 0, cancel_check=cancel_check)
+                with _track_browse_client(cancel_check, client):
+                    part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check, raw=ready.pop(id(seg), None))
+                break
+            except (NntpError, socket.error, ssl.SSLError, OSError) as exc:
+                _close_worker_client()
+                if cancel_check is not None:
+                    cancel_check()
+                failure = classify_nntp_failure(exc)
+                if attempt == 0 and bool(failure.get("retryable")) and failure.get("code") != "timeout":
+                    continue
+                raise
+        yield stage.getvalue(), meta, part_written
 
 def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: list[dict[str, Any]], output_path: Path, lanes: int, max_bytes: int | None = None, cancel_check=None) -> tuple[int, int]:
     """Retrieve one visible large multipart image with a few coordinated BODY lanes.
@@ -7372,7 +7372,7 @@ def _video_sample_token(provider: dict[str, Any], group: str, segments: list[dic
     identity = {
         "provider": provider.get("id") or provider.get("host", ""), "group": group,
         "articles": _segment_cache_refs(segments),
-        "filename": media.get("filename", ""), "video_thumb_sample": 2,
+        "filename": media.get("filename", ""), "video_thumb_sample": 3,
     }
     raw = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:32]
@@ -7386,6 +7386,57 @@ def _ffmpeg_path() -> str | None:
             return str(candidate)
     return shutil.which("ffmpeg")
 
+# The frame tool (FFmpeg) decodes video on every core, so only a few run at once.
+FFMPEG_AT_ONCE = 2
+FFMPEG_SEMAPHORE = threading.BoundedSemaphore(FFMPEG_AT_ONCE)
+FFMPEG_WAIT_SECONDS = 10
+FFMPEG_TIMEOUT_SECONDS = 15
+
+
+def _ffmpeg_frame_args(ffmpeg: str, source: Path, pattern: Path) -> list[str]:
+    """Three small frames, at 0, 1.5 and 3 seconds. The first is often black."""
+    return [
+        ffmpeg, "-y", "-loglevel", "error", "-i", str(source), "-an", "-sn",
+        "-vf", "fps=2/3,scale='min(480,iw)':-2", "-frames:v", "3", "-q:v", "4", str(pattern),
+    ]
+
+
+def _run_ffmpeg(args: list[str], cancel_check=None) -> bool:
+    """Run the frame tool without a window. False if no turn came or it ran too long.
+
+    A stop ends the tool at once and is passed on.
+    """
+    waited_until = time.monotonic() + FFMPEG_WAIT_SECONDS
+    while not FFMPEG_SEMAPHORE.acquire(timeout=0.1):
+        if cancel_check is not None:
+            cancel_check()
+        if time.monotonic() >= waited_until:
+            return False
+    try:
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0)
+        try:
+            deadline = time.monotonic() + FFMPEG_TIMEOUT_SECONDS
+            while True:
+                try:
+                    proc.wait(timeout=0.1)
+                    return True
+                except subprocess.TimeoutExpired:
+                    pass
+                if cancel_check is not None:
+                    cancel_check()
+                if time.monotonic() >= deadline:
+                    return False
+        finally:
+            if proc.poll() is None:
+                with suppress(OSError):
+                    proc.kill()
+                with suppress(Exception):
+                    proc.wait(timeout=5)
+    finally:
+        FFMPEG_SEMAPHORE.release()
+
+
 def _try_ffmpeg_frame(source: Path, thumb_token: str, cancel_check=None) -> str | None:
     cached = cached_thumbnail_result(thumb_token)
     if cached:
@@ -7394,26 +7445,141 @@ def _try_ffmpeg_frame(source: Path, thumb_token: str, cancel_check=None) -> str 
     if not ffmpeg:
         return None
     frame_path = thumbnail_cache_path(thumb_token)
-    temp_path = frame_path.with_name(frame_path.stem + ".part.jpg")
+    pattern = frame_path.with_name(frame_path.stem + ".part-%d.jpg")
+    frames = [frame_path.with_name(f"{frame_path.stem}.part-{n}.jpg") for n in (1, 2, 3)]
     try:
-        subprocess.run([
-            ffmpeg, "-y", "-loglevel", "error", "-ss", "0.35", "-i", str(source),
-            "-frames:v", "1", "-vf", "scale='min(480,iw)':-2", "-q:v", "4", str(temp_path),
-        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0)
-    except Exception:
-        temp_path.unlink(missing_ok=True)
-        return None
-    if not temp_path.exists() or temp_path.stat().st_size <= 0:
-        temp_path.unlink(missing_ok=True)
-        return None
-    try:
-        _replace_browse_output(temp_path, frame_path, cancel_check)
+        try:
+            _run_ffmpeg(_ffmpeg_frame_args(ffmpeg, source, pattern), cancel_check)
+        except BrowseSessionCancelled:
+            raise
+        except Exception:
+            return None
+        # A sample may end early, so the tool can fail after writing good frames.
+        # Black or plain frames compress to the smallest files, so keep the biggest.
+        sizes = []
+        for frame in frames:
+            with suppress(OSError):
+                if frame.stat().st_size > 0:
+                    sizes.append((frame.stat().st_size, frame))
+        if not sizes:
+            return None
+        _replace_browse_output(max(sizes)[1], frame_path, cancel_check)
     finally:
-        temp_path.unlink(missing_ok=True)
+        for frame in frames:
+            with suppress(OSError):
+                frame.unlink(missing_ok=True)
     _mark_thumbnail_stats_dirty()
     cleanup_thumbnail_cache()
     return thumbnail_cache_url(thumb_token, frame_path)
+
+
+# Top-level boxes that may start an MP4 or QuickTime file.
+_MP4_FIRST_BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"pdin", b"uuid"}
+
+
+def _mp4_box(data: bytes, pos: int) -> tuple[bytes, int, int] | None:
+    """(type, header size, box size) of the box at pos, or None if it is not a box."""
+    if pos + 8 > len(data):
+        return None
+    size, kind = struct.unpack_from(">I4s", data, pos)
+    if not all(32 <= c < 127 for c in kind):
+        return None
+    header = 8
+    if size == 1:
+        if pos + 16 > len(data):
+            return None
+        size, header = struct.unpack_from(">Q", data, pos + 8)[0], 16
+    return kind, header, size
+
+
+def _mp4_index_missing(head: bytes) -> tuple[int, int] | None:
+    """Where to look for an MP4's index (moov) when the start of the file has none.
+
+    Returns (where the media data starts, where it ends). Many MP4 files keep their
+    index after the media data, and without it nothing can be decoded.
+    """
+    pos = 0
+    while True:
+        found = _mp4_box(head, pos)
+        if found is None or (pos == 0 and found[0] not in _MP4_FIRST_BOXES):
+            return None
+        kind, header, size = found
+        if size == 0 or size < header or kind == b"moov":
+            return None  # runs to the end of the file, not a box, or the index is here
+        if pos + size > len(head):
+            return (pos, pos + size) if kind == b"mdat" else None
+        pos += size
+
+
+def _mp4_join_index(head: bytes, mdat_start: int, tail: bytes) -> bytes | None:
+    """The start of an MP4 followed by its index, which `tail` holds.
+
+    `tail` begins where the media data ends. The media data is cut where the start
+    ends. The index points at places in the whole file, and the bytes kept from the
+    start stay in their places, so it still finds the first frames.
+    """
+    pos = 0
+    while True:
+        found = _mp4_box(tail, pos)
+        if found is None:
+            return None
+        kind, header, size = found
+        if size == 0:
+            size = len(tail) - pos
+        if size < header or pos + size > len(tail):
+            return None
+        if kind == b"moov":
+            cut = len(head) - mdat_start
+            start = bytearray(head)
+            if struct.unpack_from(">I", start, mdat_start)[0] == 1:
+                struct.pack_into(">Q", start, mdat_start + 8, cut)
+            else:
+                struct.pack_into(">I", start, mdat_start, cut)
+            return bytes(start) + tail[pos:pos + size]
+        pos += size
+
+
+def _read_video_index(provider: dict[str, Any], group: str, segments_sorted: list[dict[str, Any]], head: bytes, head_parts: int, budget: int, cancel_check=None) -> bytes | None:
+    """For an MP4 whose index is at the end, read only the last parts and join them to the start.
+
+    None if the index is at the start, is too big for `budget`, or cannot be placed.
+    """
+    where = _mp4_index_missing(head)
+    if where is None or head_parts <= 0 or len(segments_sorted) <= head_parts:
+        return None
+    mdat_start, after = where
+    part_size = max(1, len(head) // head_parts)  # posts use parts of one size, except the last
+    first = min(len(segments_sorted) - 1, max(head_parts, after // part_size))
+    if (len(segments_sorted) - first) * part_size > budget:
+        return None
+    placed: dict[int, bytes] = {}
+    total = 0
+    wanted = segments_sorted[first:]
+    for attempt in range(3):  # the guess of where the index starts may be a part or two late
+        for payload, meta, _ in _preview_parts(provider, group, wanted, cancel_check):
+            begin, total = int(meta.get("begin", 0) or 0), int(meta.get("size", 0) or total)
+            if begin <= 0 or total <= 0:
+                return None  # no file offsets to place the parts by
+            placed[begin - 1] = payload
+        if min(placed) <= after or first <= head_parts:
+            break
+        first -= 1
+        if total - first * part_size > budget:
+            return None
+        wanted = segments_sorted[first:first + 1]
+    start = min(placed)
+    if start > after or total - start > budget:
+        return None
+    tail = bytearray(total - start)
+    reached = start
+    for offset in sorted(placed):
+        if offset > reached:
+            return None  # a gap
+        tail[offset - start:offset - start + len(placed[offset])] = placed[offset]
+        reached = max(reached, offset + len(placed[offset]))
+    if reached < total:
+        return None
+    return _mp4_join_index(head, mdat_start, bytes(tail[after - start:]))
 
 def prepare_image_thumbnail(provider: dict[str, Any], group: str, segments: list[dict[str, Any]], media: dict[str, Any], max_mb: int, cancel_check=None, parallel_lanes: int = 1, perf_mode: str = "all", thumbnail_only: bool = False) -> dict[str, Any]:
     if cancel_check is not None:
@@ -7580,6 +7746,7 @@ def prepare_video_thumbnail(provider: dict[str, Any], group: str, segments: list
     if full:
         _browse_perf_counter(perf_mode, "video_thumbnail_full_preview_cache_hits", 1)
         full_path = Path(_preview_tokens[full_token]["path"])
+        _preview_network_done()  # the frame tool may wait for a turn; it does not need the connection
         frame_started = time.perf_counter(); frame_url = _try_ffmpeg_frame(full_path, thumb_token, cancel_check)
         _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, "video_thumbnail_frame", (time.perf_counter() - frame_started) * 1000.0)
         return {
@@ -7599,16 +7766,32 @@ def prepare_video_thumbnail(provider: dict[str, Any], group: str, segments: list
             max_bytes = VIDEO_THUMB_SAMPLE_MB * 1024 * 1024
             body_started = time.monotonic()
             written, fetched = _assemble_segments(provider, group, segments, sample_path, max_bytes=max_bytes, max_segments=12, cancel_check=cancel_check)
-            _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, "video_thumbnail_body", (time.monotonic() - body_started) * 1000.0)
-            _browse_perf_counter(perf_mode, "video_thumbnail_body_bytes", int(written))
             if written <= 0:
                 raise ValueError("Video sample contained no data")
+            if fetched < len(segments):
+                # Many MP4 files keep their index at the end. Without it the start cannot be decoded.
+                head = sample_path.read_bytes()
+                ordered = sorted(segments, key=lambda seg: int(seg.get("part", 1)))
+                joined = _read_video_index(provider, group, ordered, head, fetched, max_bytes - len(head), cancel_check)
+                if joined is not None:
+                    temp_path = sample_path.with_name(sample_path.name + ".join")
+                    try:
+                        temp_path.write_bytes(joined)
+                        _replace_browse_output(temp_path, sample_path, cancel_check)
+                    finally:
+                        with suppress(OSError):
+                            temp_path.unlink(missing_ok=True)
+                    written = len(joined)
+                    _browse_perf_counter(perf_mode, "video_thumbnail_index_from_end", 1)
+            _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, "video_thumbnail_body", (time.monotonic() - body_started) * 1000.0)
+            _browse_perf_counter(perf_mode, "video_thumbnail_body_bytes", int(written))
         else:
             fetched = min(len(segments), 12)
             _browse_perf_counter(perf_mode, "video_thumbnail_sample_cache_hits", 1)
         mime = media.get("mime") or mimetypes.guess_type(filename)[0] or "video/mp4"
         with _preview_lock:
             _preview_tokens[token] = {"path": str(sample_path), "mime": mime, "filename": filename, "created": time.time()}
+        _preview_network_done()  # the frame tool may wait for a turn; it does not need the connection
         frame_started = time.perf_counter(); frame_url = _try_ffmpeg_frame(sample_path, thumb_token, cancel_check)
         _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, "video_thumbnail_frame", (time.perf_counter() - frame_started) * 1000.0)
         sample_size = sample_path.stat().st_size

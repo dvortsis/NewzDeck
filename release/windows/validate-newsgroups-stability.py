@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 import socket
+import struct
 import sys
 import threading
 import time
@@ -1421,6 +1422,166 @@ def t5_a_stop_in_the_middle_leaves_no_half_read_connection():
             pass
         check(fetch_parts(record, single, 'after.bin') == other, f'the next photo after a stop at check {stop_at} got the wrong bytes')
     check(provider.peak <= 1, provider.peak)
+
+
+def box(kind, payload=b'', large=False, open_end=False):
+    """One MP4 box. `large` uses the 64-bit size, `open_end` a size of 0 (to the end of the file)."""
+    if large:
+        return struct.pack('>I4sQ', 1, kind, 16 + len(payload)) + payload
+    return struct.pack('>I4s', 0 if open_end else 8 + len(payload), kind) + payload
+
+
+def video_file(media=3_000_000, index=200_000, at_end=True, large=False, open_end=False, after=b'', before=b'', seed=9):
+    """An MP4 with its index (moov) at the start or at the end, and its pieces."""
+    ftyp = box(b'ftyp', b'isom\x00\x00\x02\x00isomiso2avc1mp41')
+    moov = box(b'moov', box(b'mvhd', bytes(100)) + box(b'trak', fx.seeded_bytes(index, seed + 1)))
+    mdat = box(b'mdat', fx.seeded_bytes(media, seed), large=large, open_end=open_end)
+    data = ftyp + mdat + before + moov + after if at_end else ftyp + moov + mdat
+    return data, len(ftyp), moov
+
+
+def joined(data, mdat_start, moov, cut):
+    """What the sample should be: the start, with the media data ending at the cut, then the index."""
+    head = bytearray(data[:cut])
+    if struct.unpack_from('>I', head, mdat_start)[0] == 1:
+        struct.pack_into('>Q', head, mdat_start + 8, cut - mdat_start)
+    else:
+        struct.pack_into('>I', head, mdat_start, cut - mdat_start)
+    return bytes(head) + moov
+
+
+@test
+def t9_an_index_at_the_end_is_joined_to_the_start():
+    for large in (False, True):
+        for after, before in ((b'', b''), (box(b'free', bytes(50)), b''), (b'', box(b'free', bytes(70)))):
+            data, start, moov = video_file(media=100_000, index=5_000, large=large, after=after, before=before)
+            head = data[:40_000]
+            where = S._mp4_index_missing(head)
+            check(where == (start, len(data) - len(moov) - len(after) - len(before)), (large, where))
+            tail = data[where[1]:]
+            check(S._mp4_join_index(head, where[0], tail) == joined(data, start, moov, 40_000), ('joined wrong', large, after, before))
+            check(S._mp4_join_index(head, where[0], tail[:-len(after) - 10]) is None, 'an index cut short is not used')
+    faststart = video_file(media=100_000, at_end=False)[0]
+    check(S._mp4_index_missing(faststart[:40_000]) is None, 'the index is already at the start')
+    check(S._mp4_index_missing(video_file(media=100_000, open_end=True)[0][:40_000]) is None, 'nothing follows media data that runs to the end')
+    check(S._mp4_index_missing(b'\x1aE\xdf\xa3' + bytes(40_000)) is None, 'not an MP4 (Matroska)')
+    check(S._mp4_index_missing(fx.seeded_bytes(40_000, 3)) is None, 'not an MP4 (noise)')
+    data, start, moov = video_file(media=100_000)
+    check(S._mp4_join_index(data[:40_000], start, b'junk' + data[-len(moov):]) is None, 'the index must sit where the media data ends')
+
+
+def video_post(provider_bodies, data, tag, count):
+    parts, segments = in_parts(data, count, tag)
+    provider_bodies.update(parts)
+    return segments
+
+
+def video_sample(record, segments, name='clip.mp4'):
+    media = {'kind': 'video', 'filename': name, 'extension': 'mp4'}
+    saved = S._ffmpeg_path
+    S._ffmpeg_path = lambda: None  # the page makes the picture from the sample
+    try:
+        result = S.run_preview_task(S.prepare_video_thumbnail, record, 'alt.parts', segments, media, None, 'all', provider=record)
+    finally:
+        S._ffmpeg_path = saved
+    token = result['sample_url'].rsplit('/', 1)[-1]
+    return result, S.Path(S._preview_tokens[token]['path']).read_bytes()
+
+
+@test
+def t9_a_video_with_its_index_at_the_end_reads_the_last_parts():
+    provider, record, bodies = parts_provider('videoend')
+    data, start, moov = video_file()  # about 3.2 MB in 40 parts of 80 KB
+    segments = video_post(bodies, data, 'end', 40)
+    step = -(-len(data) // 40)
+    result, sample = video_sample(record, segments)
+    check(sample == joined(data, start, moov, 12 * step), ('the sample must be the start and the index', len(sample)))
+    check(provider.log.count('BODY') <= 12 + 4, provider.log.count('BODY'))
+    check(result['partial'], 'the page is told this is only part of the video')
+    # The index is already at the start: nothing more is read.
+    provider.log.clear()
+    first = video_file(at_end=False, seed=21)[0]
+    result, sample = video_sample(record, video_post(bodies, first, 'start', 40), 'first.mp4')
+    check(sample == first[:12 * step] and provider.log.count('BODY') == 12, provider.log.count('BODY'))
+    # An index too big for the 24 MB limit is not read.
+    provider.log.clear()
+    saved = S.VIDEO_THUMB_SAMPLE_MB
+    S.VIDEO_THUMB_SAMPLE_MB = 2
+    try:
+        big, start, moov = video_file(index=1_500_000, seed=31)
+        result, sample = video_sample(record, video_post(bodies, big, 'big', 60), 'big.mp4')
+    finally:
+        S.VIDEO_THUMB_SAMPLE_MB = saved
+    check(provider.log.count('BODY') == 12 and len(sample) <= 2 * 1024 * 1024, (provider.log.count('BODY'), len(sample)))
+
+
+FAKE_FFMPEG = r'''
+import os, sys, time
+log, seconds, pattern = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+with open(log, 'a') as f:
+    f.write(f'start {os.getpid()} {time.time()}\n')
+time.sleep(seconds)
+for n, size in ((1, 100), (2, 900), (3, 300)):
+    with open(pattern.replace('%d', str(n)), 'wb') as f:
+        f.write(bytes([48 + n]) * size)
+with open(log, 'a') as f:
+    f.write(f'end {os.getpid()} {time.time()}\n')
+'''
+
+
+@test
+def t9_frames_two_at_once_biggest_wins_and_a_stop_ends_it():
+    script, log = ROOT / 'fake_ffmpeg.py', ROOT / 'ffmpeg.log'
+    script.write_text(FAKE_FFMPEG)
+    seconds = [0.5]
+    source = S.CACHE_DIR / 'clip.sample.mp4'
+    source.write_bytes(b'video')
+    saved = S._ffmpeg_path, S._ffmpeg_frame_args, S.FFMPEG_TIMEOUT_SECONDS
+    S._ffmpeg_path = lambda: 'ffmpeg.exe'
+    S._ffmpeg_frame_args = lambda ffmpeg, source, pattern: [sys.executable, str(script), str(log), str(seconds[0]), str(pattern)]
+    try:
+        results = {}
+        threads = [threading.Thread(target=lambda n=n: results.__setitem__(n, S._try_ffmpeg_frame(source, f'{n:032x}'))) for n in range(5)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        check(len(results) == 5 and all(results.values()), results)
+        events = sorted((float(at), 1 if kind == 'start' else -1) for kind, _, at in (line.split() for line in log.read_text().splitlines()))
+        running = most = 0
+        for _, change in events:
+            running += change
+            most = max(most, running)
+        check(most == S.FFMPEG_AT_ONCE == 2, f'{most} frame tools at once')
+        check(S.thumbnail_cache_path(f'{0:032x}').read_bytes() == b'2' * 900, 'the biggest frame is kept')
+        check(not list(S.thumbnail_cache_path(f'{0:032x}').parent.glob('*.part-*')), 'no frames left behind')
+        # A stop ends the frame tool at once, and the next one can start.
+        seconds[0] = 20
+        calls = [0]
+        def stop():
+            calls[0] += 1
+            if calls[0] > 3:
+                raise S.BrowseSessionCancelled('stopped')
+        log.write_text('')
+        started = time.perf_counter()
+        try:
+            S._try_ffmpeg_frame(source, f'{7:032x}', stop)
+            check(False, 'not stopped')
+        except S.BrowseSessionCancelled:
+            pass
+        check(time.perf_counter() - started < 3, f'stopping took {time.perf_counter() - started:.1f} s')
+        # Too slow: given up after the time limit.
+        S.FFMPEG_TIMEOUT_SECONDS = 1
+        started = time.perf_counter()
+        check(S._try_ffmpeg_frame(source, f'{8:032x}') is None, 'a frame tool that never finishes gives no picture')
+        check(time.perf_counter() - started < 5, f'gave up after {time.perf_counter() - started:.1f} s')
+        time.sleep(1)
+        check('end' not in log.read_text(), 'the stopped frame tools must be ended, not left running')
+        seconds[0] = 0.1
+        check(S._try_ffmpeg_frame(source, f'{9:032x}'), 'turns are given back after a stop')
+    finally:
+        S._ffmpeg_path, S._ffmpeg_frame_args, S.FFMPEG_TIMEOUT_SECONDS = saved
+        source.unlink()
 
 
 def main():

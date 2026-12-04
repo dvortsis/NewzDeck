@@ -4960,16 +4960,19 @@ async function fetchVideoThumbnail(a,task=null){
   })().finally(()=>state.videoThumbPromises.delete(key));
   state.videoThumbPromises.set(key,request);return request;
 }
+// Videos often open on black. After a blank frame, look again at these times, if the sample reaches them.
+const VIDEO_FRAME_RETRY_TIMES=[1.5,3],VIDEO_FRAME_SEEK_MS=1500;
 function captureVideoFrame(url){
   return new Promise((resolve,reject)=>{
     const video=document.createElement('video');video.muted=true;video.playsInline=true;video.preload='auto';video.src=url;
     video.style.cssText='position:absolute;width:2px;height:2px;opacity:.001;pointer-events:none;left:-10000px;top:0';document.body.appendChild(video);
-    let done=false;const finish=(err,value)=>{if(done)return;done=true;clearTimeout(timer);try{video.pause();video.removeAttribute('src');video.load();video.remove();}catch{}err?reject(err):resolve(value)};
-    const capture=()=>{try{const w=video.videoWidth,h=video.videoHeight;if(!w||!h)return finish(videoThumbnailError('sample-no-frame','The video sample did not expose a frame.'));const maxW=480,scale=Math.min(1,maxW/w),cw=Math.max(1,Math.round(w*scale)),ch=Math.max(1,Math.round(h*scale));const canvas=document.createElement('canvas');canvas.width=cw;canvas.height=ch;const ctx=canvas.getContext('2d');ctx.drawImage(video,0,0,cw,ch);finish(null,{dataUrl:canvas.toDataURL('image/jpeg',.78),width:w,height:h,duration:Number.isFinite(Number(video.duration))?Number(video.duration):0});}catch(e){finish(videoThumbnailError('frame-capture-failed',String(e?.message||'The browser could not capture a video frame.')))}};
-    const timer=setTimeout(()=>finish(videoThumbnailError('browser-frame-timeout','Video thumbnail timed out.')),12000);
-    video.addEventListener('error',()=>finish(videoThumbnailError('browser-decode-failed','The browser could not decode this video sample.')),{once:true});
+    let done=false,first=null,seekTimer=0,later=[];const finish=(err,value)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(seekTimer);try{video.pause();video.removeAttribute('src');video.load();video.remove();}catch{}err?reject(err):resolve(value)};
+    const seek=at=>{video.addEventListener('seeked',capture,{once:true});clearTimeout(seekTimer);if(first)seekTimer=setTimeout(()=>finish(null,first),VIDEO_FRAME_SEEK_MS);try{video.currentTime=at}catch{capture()}};
+    const capture=()=>{if(done)return;clearTimeout(seekTimer);try{const w=video.videoWidth,h=video.videoHeight;if(!w||!h)return first?finish(null,first):finish(videoThumbnailError('sample-no-frame','The video sample did not expose a frame.'));const maxW=480,scale=Math.min(1,maxW/w),cw=Math.max(1,Math.round(w*scale)),ch=Math.max(1,Math.round(h*scale));const canvas=document.createElement('canvas');canvas.width=cw;canvas.height=ch;const ctx=canvas.getContext('2d');ctx.drawImage(video,0,0,cw,ch);const blank=pictureLooksBlank(canvas);if(blank&&first)return later.length?seek(later.shift()):finish(null,first);const value={dataUrl:canvas.toDataURL('image/jpeg',.78),width:w,height:h,duration:Number.isFinite(Number(video.duration))?Number(video.duration):0};if(!blank)return finish(null,value);first=value;if(!later.length)return finish(null,first);seek(later.shift());}catch(e){first?finish(null,first):finish(videoThumbnailError('frame-capture-failed',String(e?.message||'The browser could not capture a video frame.')))}};
+    const timer=setTimeout(()=>first?finish(null,first):finish(videoThumbnailError('browser-frame-timeout','Video thumbnail timed out.')),12000);
+    video.addEventListener('error',()=>first?finish(null,first):finish(videoThumbnailError('browser-decode-failed','The browser could not decode this video sample.')),{once:true});
     video.addEventListener('loadeddata',()=>{
-      const d=Number(video.duration);if(Number.isFinite(d)&&d>1&&video.seekable?.length){video.addEventListener('seeked',capture,{once:true});try{video.currentTime=Math.min(.75,d*.05)}catch{capture()}}else capture();
+      const d=Number(video.duration);if(Number.isFinite(d)&&d>1&&video.seekable?.length){const start=Math.min(.75,d*.05);later=VIDEO_FRAME_RETRY_TIMES.filter(t=>t>start&&t<d-.1);seek(start)}else capture();
     },{once:true});
     video.load();
   });
@@ -4977,9 +4980,13 @@ function captureVideoFrame(url){
 function thumbnailTokenFromUrl(url){const m=String(url||'').match(/\/thumb\/([0-9a-f]{32})(?:[?#]|$)/i);return m?m[1]:''}
 function thumbnailLooksVisuallyBlank(img){
   if(!img||img.dataset.thumbFallback==='full'||!img.naturalWidth||!img.naturalHeight)return false;
+  return pictureLooksBlank(img);
+}
+// One flat color, such as a black or white frame. Works for photos, video frames and drawings.
+function pictureLooksBlank(picture){
   try{
     const size=24,canvas=document.createElement('canvas');canvas.width=size;canvas.height=size;const ctx=canvas.getContext('2d',{willReadFrequently:true});
-    if(!ctx)return false;ctx.drawImage(img,0,0,size,size);const px=ctx.getImageData(0,0,size,size).data;
+    if(!ctx)return false;ctx.drawImage(picture,0,0,size,size);const px=ctx.getImageData(0,0,size,size).data;
     let minR=255,minG=255,minB=255,maxR=0,maxG=0,maxB=0,sum=0,sum2=0,n=0;
     for(let i=0;i<px.length;i+=4){if(px[i+3]<8)continue;const r=px[i],g=px[i+1],b=px[i+2],y=.2126*r+.7152*g+.0722*b;minR=Math.min(minR,r);minG=Math.min(minG,g);minB=Math.min(minB,b);maxR=Math.max(maxR,r);maxG=Math.max(maxG,g);maxB=Math.max(maxB,b);sum+=y;sum2+=y*y;n++;}
     if(!n)return true;const mean=sum/n,variance=Math.max(0,sum2/n-mean*mean),spread=Math.max(maxR-minR,maxG-minG,maxB-minB);
