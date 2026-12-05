@@ -13,7 +13,7 @@ Codes such as T1 or S3 point to sections of the review.
 | Topic | Decision |
 | --- | --- |
 | Saving work | Local git commits, one per step. Nothing is pushed unless you ask. |
-| Releases | Two. Stability first, then speed and features. You approve each before it is published. |
+| Releases | Three. Stability first, then speed, then archives and extras (changed from two on 2026-12-04, so the speed work ships sooner). You approve each before it is published. |
 | Real provider | The AI may test with it, under the limits below. |
 | Desktop app or own browser | Not now. The slow parts are NewzDeck's own code, in both the server and the page. An app window would use the same kind of engine and keep the same drawing and memory costs. Only the 6-connection limit comes from the browser, and step 5.2 works around it. Measured again at Checkpoint C. |
 | 50,000-post limit | Pause, with a Continue button. Continue starts the next batch and frees the old one. |
@@ -31,11 +31,11 @@ Times are rough estimates of AI working days.
 | 3 | Add limits | 2 | 1 |
 | 4 | 8-hour test and release 1 | 1 + overnight | **1** |
 | 5 | Faster thumbnails | 3 | 2 |
-| 6 | Faster message loading | 2 | 2 |
-| 7 | Better archive contents | 2–3 | 2 |
-| 8 | Extras, 8-hour test, release 2 | 2–3 | **2** |
+| 6 | Faster message loading, 8-hour test, release 2 | 2 + overnight | **2** |
+| 7 | Better archive contents | 2–3 | 3 |
+| 8 | Extras, 8-hour test, release 3 | 2–3 | **3** |
 
-- About **6 days** to release 1, and **10 more** to release 2.
+- About **6 days** to release 1, **5 more** to release 2, and **5 more** to release 3.
 - **What saves time:** small fixes first, reused code, and overnight tests while the next phase starts.
 - **One AI lane by default.** A second lane (server and page at the same time, in separate git worktrees) may save about 2–3 days, but roughly doubles AI use while it runs. It is used only if you ask.
 
@@ -154,6 +154,8 @@ Phase 5 starts on a branch while the overnight test runs.
 
 **Done when:** 5,000 headers per second at 40 ms delay, with flat memory.
 
+**Release 2: speed.** Repeat the Phase 4 checks: 8-hour test, profile upgrade, Installer and Portable (Portable about 10 runs), real-provider trial, version and release notes. **You approve publishing.** Phase 7 starts on a branch while the overnight test runs.
+
 ## Phase 7 — Better archive contents
 
 | Step | Fix | Watch out for |
@@ -165,13 +167,13 @@ Phase 5 starts on a branch while the overnight test runs.
 
 **Done when:** 7z, ZIP and RAR test sets list fully when the needed parts are available, and nothing is fetched twice in a day.
 
-## Phase 8 — Extras and release 2
+## Phase 8 — Extras and release 3
 
 - Index: learn from searches, no duplicates, offline only for network errors (F4).
 - Search: resume, and group only new matches (F3).
 - New features (F5): jump to date, new-since-last-visit, favorites watch, live status, backup provider, resume after restart.
 - Repeat all Phase 4 checks. **You approve publishing.**
-- Remove old backups only after release 2 has been stable.
+- Remove old backups only after release 3 has been stable.
 
 ---
 
