@@ -246,6 +246,8 @@ PREVIEW_CONNECTION_IDLE_CLOSE_SECONDS = 3.0
 NAME_RESOLUTION_WORKER_COUNT = 3
 NAME_RESOLUTION_PROBE_BYTES = 96 * 1024
 NAME_RESOLUTION_SOCKET_TIMEOUT = 4.5
+# A name check reads the rest of an article up to this size, so the connection can be used again.
+NAME_RESOLUTION_FINISH_BYTES = 1536 * 1024
 NAME_RESOLUTION_REPRESENTATIVE_PROBES = 3
 NAME_RESOLUTION_METADATA_MAX_BYTES = 4 * 1024 * 1024
 NAME_RESOLUTION_ARCHIVE_PROBE_BYTES = 512 * 1024
@@ -2913,13 +2915,16 @@ class NntpClient:
                 plain.extend(line + b'\n')
         return bytes(decoded if in_yenc else plain)
 
-    def body_control_prefix(self, article: int | str, *, max_bytes: int = NAME_RESOLUTION_PROBE_BYTES, max_lines: int = 80) -> list[bytes]:
+    def body_control_prefix(self, article: int | str, *, max_bytes: int = NAME_RESOLUTION_PROBE_BYTES, max_lines: int = 80,
+                            finish_bytes: int = 0, cancel_check=None) -> list[bytes]:
         """Read only the beginning of BODY for low-bandwidth metadata inspection.
 
-        Callers must discard this NNTP connection after returning because the
-        remainder of the multiline BODY response intentionally remains unread.
-        This makes yEnc name recovery cheap without downloading an entire binary
-        segment merely to discover its filename.
+        With ``finish_bytes``, the rest of the article is then read and thrown away,
+        up to that many bytes, so the connection can be used again: reading a
+        normal article is much quicker than logging in again. If that fails, or
+        the article is longer, the connection is aborted and the lines are still
+        returned. Without it, the rest stays unread and the caller must discard
+        the connection.
         """
         self._send(f"BODY {article}")
         code, msg = self._read_status()
@@ -2927,17 +2932,29 @@ class NntpClient:
             raise NntpError(f"Unable to retrieve article body: {code} {msg}")
         lines: list[bytes] = []
         total = 0
-        for _ in range(max(1, max_lines)):
-            line = self._readline()
-            if line == b".":
-                break
-            if line.startswith(b".."):
-                line = line[1:]
-            lines.append(line)
-            total += len(line) + 2
-            control = _control_view(line).lower()
-            if control.startswith(b"=ybegin") or total >= max_bytes:
-                break
+        ended = False
+        try:
+            for _ in range(max(1, max_lines)):
+                line = self._readline()
+                if line == b".":
+                    ended = True
+                    break
+                if line.startswith(b".."):
+                    line = line[1:]
+                lines.append(line)
+                total += len(line) + 2
+                control = _control_view(line).lower()
+                if control.startswith(b"=ybegin") or total >= max_bytes:
+                    break
+            if not ended and finish_bytes > 0:
+                try:
+                    self._read_body_raw_response(cancel_check=cancel_check, max_bytes=finish_bytes, limit_speed=False)
+                except (NntpError, OSError):
+                    self.abort()  # the name is known; only the connection is lost
+        except BaseException:
+            if finish_bytes > 0:
+                self.abort()
+            raise
         return lines
 
     def body_yenc_decoded_prefix(self, article: int | str, *, max_decoded: int = NAME_RESOLUTION_ARCHIVE_PROBE_BYTES, max_wire: int = NAME_RESOLUTION_ARCHIVE_WIRE_MAX_BYTES) -> tuple[bytes, dict[str, Any]]:
@@ -5071,31 +5088,35 @@ def _metadata_title_hint(names: list[str]) -> str:
         counts[norm] = (count + 1, candidate)
     return max(counts.values(), key=lambda item: (item[0], len(item[1])))[1][:512]
 
-def _probe_yenc_name(provider: dict[str, Any], group: str, target: int | str, *, cancel_check=None) -> tuple[str, dict[str, Any]]:
-    client = browse_client(provider, SLOT_WORK, timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False)
+def _probe_yenc_name(provider: dict[str, Any], group: str, target: int | str, *, cancel_check=None, size: int = 0) -> tuple[str, dict[str, Any]]:
+    """Read the yEnc name of one article on this thread's warm connection, which thumbnails share.
+
+    A normal article is read to the end, so the connection stays ready for the next
+    name or thumbnail. A longer one is not; its connection is closed.
+    """
+    finish = NAME_RESOLUTION_FINISH_BYTES if int(size or 0) <= NAME_RESOLUTION_FINISH_BYTES else 0
     try:
-        with _track_browse_client(cancel_check, client), _track_interactive_client(str(provider.get("id") or ""), client):
-            client.connect(cancel_check=cancel_check)
-            client.group(group)
-            lines = client.body_control_prefix(target)
-        meta: dict[str, Any] = {"encoding": "yenc"}
-        for line in lines:
-            control = _control_view(line)
-            if control.lower().startswith(b"=ybegin"):
-                _parse_yenc_begin(control, meta)
-                # Preserve the literal yEnc name= value even when it is deliberately
-                # opaque or extensionless.  Classification happens in the worker so
-                # "name supplied but obfuscated" is not collapsed into "no filename".
-                return _clean_yenc_source_name(str(meta.get("name") or "")), meta
-        return "", meta
-    finally:
-        # body_control_prefix intentionally leaves BODY unread; abort instead of
-        # trying to reuse or gracefully QUIT an out-of-frame connection.
-        client.abort()
-        try:
-            client.close()
-        except Exception:
-            pass
+        client = _preview_worker_client(provider, group, cancel_check=cancel_check)
+        with _track_browse_client(cancel_check, client):
+            lines = client.body_control_prefix(target, finish_bytes=finish, cancel_check=cancel_check)
+    except BaseException as exc:
+        # A missing article is a complete reply, so the connection is still in step.
+        if not (isinstance(exc, NntpError) and classify_nntp_failure(exc).get("code") == "article_missing"):
+            _close_worker_client()
+        raise
+    if not finish or not client.is_connected():
+        client.abort()  # the rest of the article is unread
+        _close_worker_client()
+    meta: dict[str, Any] = {"encoding": "yenc"}
+    for line in lines:
+        control = _control_view(line)
+        if control.lower().startswith(b"=ybegin"):
+            _parse_yenc_begin(control, meta)
+            # Preserve the literal yEnc name= value even when it is deliberately
+            # opaque or extensionless.  Classification happens in the worker so
+            # "name supplied but obfuscated" is not collapsed into "no filename".
+            return _clean_yenc_source_name(str(meta.get("name") or "")), meta
+    return "", meta
 
 def _probe_small_metadata(provider: dict[str, Any], group: str, item: dict[str, Any], filename: str, *, cancel_check=None) -> tuple[list[str], str]:
     ext = Path(filename).suffix.casefold()
@@ -5238,9 +5259,11 @@ def _resolve_article_name_worker(provider: dict[str, Any], provider_id: str, gro
     # Probe a representative spread.  Permanent per-article absence (423/430)
     # advances to another segment; provider/network pressure defers immediately
     # so one throttled batch cannot turn the rest of the page into NAME UNAVAILABLE.
+    sizes = {str(seg.get(field)): int(seg.get("bytes", 0) or 0) for seg in (item.get("segments") or [item])
+             if isinstance(seg, dict) for field in ("article", "message_id") if seg.get(field) is not None}
     for attempt_no, probe_target in enumerate(targets, start=1):
         try:
-            raw_yenc_name, ymeta = _probe_yenc_name(provider, group, probe_target, **probe_options)
+            raw_yenc_name, ymeta = _probe_yenc_name(provider, group, probe_target, size=sizes.get(str(probe_target), 0), **probe_options)
             successful_body_probes += 1
             if raw_yenc_name:
                 media_candidate = _resolution_filename_media(raw_yenc_name)
@@ -5322,11 +5345,18 @@ def _resolve_article_name_worker(provider: dict[str, Any], provider_id: str, gro
     result_fields = {**{k: entry.get(k) for k in returned_fields}, "archive_checked": bool(archive_checked_ts or not _archive_probe_candidate(filename))}
     return {"client_key": client_key, "resolved": True, "cached": False, "filename": media["filename"], "media": media, "_cache_key": key, "_cache_entry": entry, **result_fields}
 
+def _resolve_article_name_task(*args, **kwargs) -> dict[str, Any]:
+    try:
+        return _resolve_article_name_worker(*args, **kwargs)
+    finally:
+        # Leave this thread's connection for the next name or thumbnail; it closes when idle.
+        _arm_preview_worker_idle_close()
+
 def resolve_article_names(provider_id: str, group: str, items: list[dict[str, Any]], *, download_fallback: bool = False, cancel_check=None) -> dict[str, Any]:
     provider = provider_by_id(provider_id)
     limited = [dict(item) for item in items[:12] if isinstance(item, dict)]
     options = {"cancel_check": cancel_check} if cancel_check is not None else {}
-    future_items = [(NAME_RESOLUTION_EXECUTOR.submit(_resolve_article_name_worker, provider, provider_id, group, item, **options), item) for item in limited]
+    future_items = [(NAME_RESOLUTION_EXECUTOR.submit(_resolve_article_name_task, provider, provider_id, group, item, **options), item) for item in limited]
     futures = [future for future, _ in future_items]
     done, pending = wait(futures, timeout=70)
     results: list[dict[str, Any]] = []

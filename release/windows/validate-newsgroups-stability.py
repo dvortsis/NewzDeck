@@ -565,6 +565,70 @@ def d5_name_file_is_saved_later_and_on_exit():
 
 
 @test
+def d6_name_lookup_reuses_connections():
+    photo, thumb = fx.seeded_bytes(700_000, 61), fx.seeded_bytes(30_000, 62)
+    bodies = {n: fx.wire(fx.yenc(photo, name=f'found{n}.jpg')) for n in range(1, 11)}
+    bodies[11] = fx.wire([b'=ybegin part=1 total=1 line=128 size=10 name=tiny.jpg'])  # the end comes right after the name
+    bodies[121] = bodies[122] = fx.wire(fx.yenc(photo, name='later.jpg'))  # part 120 is missing
+    bodies[500] = fx.wire(fx.yenc(thumb, name='thumb.jpg'))
+    bodies[900] = fx.wire(fx.yenc(fx.seeded_bytes(2_400_000, 63), name='big.jpg'))
+    provider = fx.FakeProvider(delay=0.02, body=lambda target: bodies.get(int(target)) if str(target).isdigit() else None)
+    client = fx.Client(S, provider)
+    record = provider.record()
+
+    def item(key, *parts, size=739_000):
+        segments = [{'article': n, 'message_id': f'<{n}@x>', 'part': i, 'bytes': size} for i, n in enumerate(parts, 1)]
+        return {'client_key': key, 'article': parts[0], 'message_id': f'<{parts[0]}@x>', 'subject': f'"{parts[0]:032x}" yEnc (1/{len(parts)})',
+                'bytes': size * len(parts), 'segments': segments}
+
+    items = [item(f'k{n}', n) for n in range(1, 12)] + [item('k12', 120, 121, 122)]
+    status, reply = client.post('/api/articles/resolve-names', {'provider_id': 'p', 'group': client.group, 'items': items})
+    check(status == 200 and reply['resolved'] == 12, reply)
+    names = {r['client_key']: r['filename'] for r in reply['results']}
+    check(names['k1'] == 'found1.jpg' and names['k11'] == 'tiny.jpg' and names['k12'] == 'later.jpg', names)
+    # Three lookups run at once, so three connections are enough. Before, each check opened its own: 13.
+    connects = provider.commands('CONNECT')
+    check(len(connects) <= 3, f'{len(connects)} connections for 12 names')
+    # A thumbnail right after uses a connection a name check left behind, and gets its own picture.
+    path = ROOT / 'd6-thumb.jpg'
+    S.run_preview_task(S._assemble_segments, record, client.group, [{'article': 500, 'message_id': '<500@x>', 'part': 1, 'bytes': 40_000}],
+                       path, None, None, None, 1, provider=record)
+    check(path.read_bytes() == thumb, 'the thumbnail got the wrong bytes')
+    check(len(provider.commands('CONNECT')) == len(connects), 'the thumbnail opened a new connection')
+
+    # On this thread: a normal article leaves a ready connection, a big one is not read to the end.
+    S._close_worker_client()
+    check(S._probe_yenc_name(record, client.group, 1)[0] == 'found1.jpg')
+    holder = S._preview_worker_local.holder
+    check(holder and holder['client'].is_connected(), 'a small article did not leave its connection ready')
+    check(S._probe_yenc_name(record, client.group, 900)[0] == 'big.jpg')
+    check(not holder['client'].is_connected() and getattr(S._preview_worker_local, 'holder', None) is None,
+          'a big article was kept, half read')
+    # A missing article leaves the connection ready.
+    S._probe_yenc_name(record, client.group, 1)
+    holder = S._preview_worker_local.holder
+    try:
+        S._probe_yenc_name(record, client.group, 120)
+        check(False, 'a missing article gave a name')
+    except S.NntpError:
+        pass
+    check(holder['client'].is_connected() and S._preview_worker_local.holder is holder, 'a missing article lost the connection')
+    # Stop while the rest of the article is read closes the connection.
+    sent = len(provider.commands('BODY'))
+
+    def stop():
+        if len(provider.commands('BODY')) > sent:
+            raise S.BrowseSessionCancelled('stop')
+    try:
+        S._probe_yenc_name(record, client.group, 2, cancel_check=stop)
+        check(False, 'Stop was ignored')
+    except S.BrowseSessionCancelled:
+        pass
+    check(not holder['client'].is_connected() and getattr(S._preview_worker_local, 'holder', None) is None,
+          'a connection stopped half way was kept')
+
+
+@test
 def h2_slow_rename_does_not_hold_other_work():
     import threading
     folder = ROOT / 'rename'
