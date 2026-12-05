@@ -475,6 +475,35 @@ def d4_page_is_sent_before_it_is_indexed():
 
 
 @test
+def d4_saved_pages_do_not_wait_for_the_index():
+    """When the provider is unreachable, saved posts are shown without waiting for pages still being indexed."""
+    provider = fx.FakeProvider()
+    client = fx.Client(S, provider)
+    real, real_settings = S.HEADER_INDEX.ingest_articles, S.AppHandler._header_index_settings_values
+    S.AppHandler._header_index_settings_values = lambda self: (True, 256)
+    S.HEADER_INDEX.set_group_enabled(S._provider_account_key(provider.record()), client.group, True)
+    try:
+        check(client.page(1)[0] == 200)
+        S.HEADER_INDEX_WRITER.settled()
+        # Automatic loading keeps the index busy.
+        S.HEADER_INDEX.ingest_articles = lambda *a, **k: time.sleep(1)
+        for _ in range(4):
+            S.HEADER_INDEX_WRITER.submit('a', 'g', [])
+        provider.max_connections = -1  # every new connection is refused at once
+        provider.drop_all()
+        started = time.perf_counter()
+        status, data = client.page(1, refresh=True)
+        took = time.perf_counter() - started
+        check(status == 200 and data.get('offline_index') and data.get('articles'), f'{status} {data.get("error")}')
+        check(took < 1.5, f'the saved page waited {took:.1f} s for the index')
+    finally:
+        S.HEADER_INDEX.ingest_articles = real
+        S.AppHandler._header_index_settings_values = real_settings
+        S.HEADER_INDEX_WRITER.pending.clear()
+        S.HEADER_INDEX_WRITER.settled()
+
+
+@test
 def d4_connection_is_free_while_posts_are_grouped():
     client = fx.Client(S, fx.FakeProvider())
     real, busy = S.group_articles, []
