@@ -5,7 +5,7 @@ Usage: soak-newsgroups.py [--minutes 120] [--out FILE.csv]
 
 NewzDeck runs in its own process with a temporary profile and a fake provider,
 so nothing reaches the internet or the real profile. The load follows the plan:
-browse, previews, names, archives and search, with dropped connections every 10
+browse, automatic loading, previews, names, archives and search, with dropped connections every 10
 minutes. One line per minute is saved.
 """
 import argparse
@@ -23,6 +23,7 @@ from ctypes import wintypes
 import newsgroups_fixture as fx
 
 GROWTH_LIMIT = 5.0  # percent, over the second half of the run
+NAME_ARTICLES = 10 ** 9  # article numbers from here on are full-size articles with a name
 
 
 def folder_size(folder):
@@ -104,6 +105,7 @@ class Load:
         self.client.httpd, self.client.local, self.client.group = Served, threading.local(), ''
         self.stop, self.lock = threading.Event(), threading.Lock()
         self.number, self.done, self.errors, self.slow, self.detail = 0, {}, {}, 0.0, {}
+        self.auto_group, self.auto_page = 0, 1
 
     def next(self):
         with self.lock:
@@ -121,6 +123,16 @@ class Load:
         number = self.next()
         return self.post('/api/articles', {'group': f'alt.soak{number // 40 % 60}', 'limit': 300, 'page': number % 400 + 1, 'smart_binaries': True,
                                            'progressive': number % 2 == 0, 'content_filter': ('all', 'images', 'videos')[number % 3]})
+
+    def auto(self):
+        """Automatic loading as the page does it: six pages per request, then the next six, up to the 50,000 pause."""
+        with self.lock:
+            if self.auto_page > 50_000 // 300:
+                self.auto_group, self.auto_page = self.auto_group + 1, 1  # Continue: the next batch, in another group
+            group, page = f'alt.soak{self.auto_group % 60}', self.auto_page
+            self.auto_page += 6
+        return self.post('/api/articles', {'group': group, 'limit': 300, 'page': page, 'auto_pages': 6, 'smart_binaries': True,
+                                           'progressive': False, 'content_filter': 'all'})
 
     def preview(self, path='/api/preview/prepare'):
         return self.post(path, {'group': 'alt.soak', 'segments': self.segments(3), 'media': {'kind': 'image', 'filename': f'{self.next()}.jpg', 'extension': 'jpg'}})
@@ -146,9 +158,11 @@ class Load:
         return (200 if status == 200 and not wanted else 599), data
 
     def names(self):
+        """Full-size articles, so name checks read whole articles and leave their connections for thumbnails."""
         items = []
         for _ in range(6):
-            parts = self.segments()
+            number = self.next()
+            parts = [{'article': NAME_ARTICLES + number, 'message_id': f'<n{number}@x>', 'part': 1, 'bytes': 739000}]
             items.append({'client_key': parts[0]['message_id'], 'subject': 'x', 'segments': parts, **{k: parts[0][k] for k in ('article', 'message_id', 'bytes')}})
         return self.post('/api/articles/resolve-names', {'group': 'alt.soak', 'items': items})
 
@@ -197,7 +211,7 @@ class Load:
                     self.detail.setdefault(key, str(data)[:300])
 
     def start(self):
-        plan = {'page': (2, 0.5), 'preview': (2, 0.3), 'thumbnail': (2, 0.2), 'channel': (2, 0.2), 'names': (1, 1), 'counters': (1, 20), 'archive': (1, 1), 'search': (1, 30)}
+        plan = {'auto': (1, 0.05), 'page': (2, 0.5), 'preview': (2, 0.3), 'thumbnail': (2, 0.2), 'channel': (2, 0.2), 'names': (1, 1), 'counters': (1, 20), 'archive': (1, 1), 'search': (1, 30)}
         for name, (count, pause) in plan.items():
             for _ in range(count):
                 threading.Thread(target=self.run, args=(name, pause), daemon=True).start()
@@ -212,7 +226,13 @@ def main():
     if options.serve:
         return serve(json.loads(options.serve))
     parts = [fx.yenc(fx.seeded_bytes(60000, seed)) for seed in range(8)]
-    provider = fx.FakeProvider(delay=0.01, high=120_000, body=lambda target: parts[hash(target) % len(parts)])
+    named = fx.wire(fx.yenc(fx.seeded_bytes(700_000, 99), name='found.jpg'))
+
+    def body(target):
+        if target.startswith('<n') or (target.isdigit() and int(target) >= NAME_ARTICLES):
+            return named
+        return parts[hash(target) % len(parts)]
+    provider = fx.FakeProvider(delay=0.01, high=120_000, body=body)
     child = subprocess.Popen([sys.executable, '-B', __file__, '--serve', json.dumps(provider.record(connections=20))],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     hello = json.loads(child.stdout.readline())
