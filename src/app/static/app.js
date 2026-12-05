@@ -2937,7 +2937,15 @@ function renderArticles({preserveScroll=true,scrollTop=null,anchor=null,reason="
 function mediaSetNormalizeBase(value){return String(value||'').normalize('NFKC').replace(/[._\-–—]+/g,' ').replace(/\s+/g,' ').trim().toLocaleLowerCase()}
 // A missing override uses automatic grouping. An empty value removes the post from Browse.
 const browseEdits = new Map();
-function mediaSetPosterKey(value){const raw=String(value||'').normalize('NFKC').trim().toLocaleLowerCase(),angle=raw.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>/),email=angle||raw.match(/(?:^|[\s("'])((?:[^<>()\s,;]+)@(?:[^<>()\s,;]+))(?:$|[\s)"',;])/);return String(angle?.[1]||email?.[1]||raw).replace(/\s+/g,' ').trim()}
+// Filters rerun over every post, and posters repeat, so recent answers are kept (at most 10,000).
+const POSTER_KEYS=new Map();
+function mediaSetPosterKey(value){
+  const text=String(value||''),known=POSTER_KEYS.get(text);if(known!==undefined)return known;
+  const raw=text.normalize('NFKC').trim().toLocaleLowerCase(),angle=raw.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>/),email=angle||raw.match(/(?:^|[\s("'])((?:[^<>()\s,;]+)@(?:[^<>()\s,;]+))(?:$|[\s)"',;])/);
+  const key=String(angle?.[1]||email?.[1]||raw).replace(/\s+/g,' ').trim();
+  if(POSTER_KEYS.size>=10000)POSTER_KEYS.clear();
+  POSTER_KEYS.set(text,key);return key;
+}
 function mediaSetSubjectSequence(value){
   // Header subjects give useful album context when the attachment name is generic.
   // Require an explicit index/total: unrelated subject words alone are never evidence.

@@ -1654,9 +1654,23 @@ def anchors(articles):
     return {max(int(s['article']) for s in a['segments']) for a in articles}
 
 
+def three_part_rows(*firsts):
+    """Posts in three parts that start at the given numbers; the rest are single photos."""
+    parts = {first + n: (first, n + 1) for first in firsts for n in range(3)}
+
+    def row(number):
+        if number not in parts:
+            return fx.header_row(number)
+        first, part = parts[number]
+        return fx.header_row(number, f'Clip "VID_{first}.mkv" yEnc ({part}/3)')
+    return row
+
+
 @test
 def d1_automatic_loading_reads_several_pages_in_one_request():
-    provider = fx.FakeProvider()
+    high = 50_000_000
+    # One post crosses the line between pages 4 and 5 inside a request, one the line between two requests.
+    provider = fx.FakeProvider(row=three_part_rows(high - 4 * 300 - 1, high - 7 * 300 - 1))
     client = fx.Client(S, provider)
     check(client.page(1)[0] == 200)
     status, batch = client.page(2, auto_pages=6)
@@ -1670,9 +1684,17 @@ def d1_automatic_loading_reads_several_pages_in_one_request():
     for number in range(2, 8):
         one_by_one |= anchors(single.page(number)[1]['articles'])
     check(anchors(batch['articles']) == one_by_one, 'the same posts as six single pages')
+    clips = [a for a in batch['articles'] if a['subject'].startswith('Clip')]
+    check(len(clips) == 2 and all(len(a['segments']) == 3 for a in clips), 'both clips whole, each once')
     status, after = client.page(8, auto_pages=6)
     check(after['paging']['end'] == paging['start'] - 1, 'the next request carries on with no gap or overlap')
     check(not anchors(after['articles']) & anchors(batch['articles']), 'no post twice')
+    check(not [a for a in after['articles'] if a['subject'].startswith('Clip')], 'the clip on the line stays with the first request')
+    # Oldest first: the same, going up.
+    first = client.page(2, auto_pages=6, direction='oldest')[1]
+    second = client.page(first['paging']['next_page'], auto_pages=6, direction='oldest')[1]
+    check(first['paging']['start'] == 301 and second['paging']['start'] == first['paging']['end'] + 1, 'oldest first, no gap')
+    check(not anchors(first['articles']) & anchors(second['articles']), 'oldest first, no post twice')
     # A normal page request never gets the bigger answer from the memory.
     check(client.page(2)[1]['paging']['scanned_page_end'] == 2, 'a click gets one page')
     # At most 2,000 headers at once.

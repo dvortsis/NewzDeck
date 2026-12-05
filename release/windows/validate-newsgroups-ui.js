@@ -306,5 +306,18 @@ async function videoFrames() {
   state.blockedPosters.add('a');
   assert.deepStrictEqual([ctx.isPosterBlocked({ from: 'A' }), ctx.isPosterBlocked({ from: 'B' })], [true, false], 'blocking still works');
 }
+// D1: with someone blocked, each poster's address is worked out once, not once per post and rerun.
+{
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(source('const POSTER_KEYS=', 'function mediaSetSubjectSequence('), ctx);
+  vm.runInContext('var matched = 0; const realMatch = String.prototype.match; String.prototype.match = function (...a) { matched++; return realMatch.apply(this, a); };', ctx);
+  const posters = ['Ann <ann@x.test>', 'bob@y.test (Bob)', 'Carol'];
+  for (let i = 0; i < 1000; i++) ctx.mediaSetPosterKey(posters[i % 3]);
+  assert(ctx.matched > 0 && ctx.matched <= 6, `worked out ${ctx.matched} times for 3 posters`);
+  assert.deepStrictEqual(posters.map(p => ctx.mediaSetPosterKey(p)), ['ann@x.test', 'bob@y.test', 'carol'], 'the same answers');
+  for (let i = 0; i < 12000; i++) ctx.mediaSetPosterKey('p' + i);
+  assert(vm.runInContext('POSTER_KEYS.size', ctx) <= 10000, 'the remembered answers stay limited');
+}
 
 thumbnailChannel().then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
