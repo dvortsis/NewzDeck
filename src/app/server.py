@@ -16807,8 +16807,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                 _browse_perf_counter(mode, "article_timeouts", 1)
             acct = _provider_account_key(provider)
             # Saved headers stand in for an unreachable provider, not for a program error.
-            if isinstance(exc, (NntpError, OSError)) and not bool(data.get("require_online")) and HEADER_INDEX_WRITER.settled().has_group_data(acct, group):
-                offline = HEADER_INDEX_WRITER.settled().browse_offline(
+            # Read what is saved now: waiting for pages still being indexed could take seconds
+            # while automatic loading runs, and the index has its own lock.
+            if isinstance(exc, (NntpError, OSError)) and not bool(data.get("require_online")) and HEADER_INDEX.has_group_data(acct, group):
+                offline = HEADER_INDEX.browse_offline(
                     acct, group, limit=limit, page=requested_page, direction=direction
                 )
                 if offline:
