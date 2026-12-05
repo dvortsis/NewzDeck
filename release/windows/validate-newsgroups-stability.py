@@ -1783,6 +1783,17 @@ def d1_automatic_loading_reads_several_pages_in_one_request():
         S.BROWSE_AUTO_PAGES = saved
 
 
+@test
+def t3_a_leftover_temporary_file_is_removed_later():
+    # A temporary photo file Windows still held is left behind. It must go with the old previews.
+    old = S.CACHE_DIR / '.thumbsrc-leftover-0000.jpg'
+    old.write_bytes(b'x')
+    day_ago = time.time() - 86400
+    os.utime(old, (day_ago, day_ago))
+    S.cleanup_preview_cache(force=True)
+    check(not old.exists(), 'the leftover file is still there')
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
