@@ -15,3 +15,13 @@
 - Pages no longer wait for the search index to save. Temporary previews are limited to 4 GB.
 - The Archives search filter works. The size filter counts every part of a post. A search stops at 200,000 results and tells you.
 - If your provider has a problem, NewzDeck now says so.
+
+## Newsgroups: faster
+
+- On accounts with many connections, thumbnails load two to three times as fast. The gallery asks for many photos at once, loads the photos just past the screen, and fetches a photo's parts together.
+- Photos decode about five times faster. Damaged photos still show.
+- Opening a photo stays quick while the gallery is busy.
+- Video thumbnails work for more MP4 files and skip black opening frames.
+- Automatic loading reads up to 2,000 headers at a time, with a short pause between requests. It still slows down during downloads.
+- Finding file names reuses open connections, so 12 names take about 3 seconds instead of 7.
+- Saved thumbnails are listed faster when NewzDeck starts.
