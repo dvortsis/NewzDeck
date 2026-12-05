@@ -6,7 +6,7 @@ Approved plan: [NEWSGROUPS_PLAN.md](NEWSGROUPS_PLAN.md). Since 2026-12-04 there 
 
 **Done:** release 1; Phases 5 and 6 (6.2 moved to release 3, 6.4 skipped). The stability branch is merged into the speed branch. See [the progress log](NEWSGROUPS_PROGRESS.md).
 
-**Next:** the release 2 checks. The 8-hour run on `51f85ae` started 2026-12-04 at about 23:50; read its last 6 hours. Done: name checks read whole articles (the user's choice), real-provider trial (see the progress log). Then: version and release notes, page tag, profile upgrade, Installer and Portable (Portable about 10 runs), Chrome click-through. The user approves publishing.
+**Next:** release 2 checks are done (see the progress log): 8-hour run, slow pages after a drop fixed (aedbb84), real-provider trial, upgrade, download speed, thumbnails at 10 connections, browser memory, Chrome click-through, builds from `7eaf18c` with Portable 10 of 10. Waiting on the user: the version shown in the app (3.7.35 kept, fork tag `v3.7.35-dvortsis.2`, or 3.7.36) and approval to publish.
 
 - Memory run: `py -3.12 release/windows/soak-newsgroups.py --minutes 480`
 - Sleep and wake stand-in: `py -3.12 release/windows/wake-newsgroups.py`
