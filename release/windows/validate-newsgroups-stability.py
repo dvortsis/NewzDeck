@@ -1578,7 +1578,9 @@ def t9_a_video_with_its_index_at_the_end_reads_the_last_parts():
 
 FAKE_FFMPEG = r'''
 import os, sys, time
-log, seconds, pattern = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+folder, seconds, pattern = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+# One log per process: on Windows, appends from two processes to one file can overwrite each other.
+log = os.path.join(folder, f'{os.getpid()}.txt')
 with open(log, 'a') as f:
     f.write(f'start {os.getpid()} {time.time()}\n')
 time.sleep(seconds)
@@ -1592,8 +1594,10 @@ with open(log, 'a') as f:
 
 @test
 def t9_frames_two_at_once_biggest_wins_and_a_stop_ends_it():
-    script, log = ROOT / 'fake_ffmpeg.py', ROOT / 'ffmpeg.log'
+    script, log = ROOT / 'fake_ffmpeg.py', ROOT / 'ffmpeg-logs'
     script.write_text(FAKE_FFMPEG)
+    log.mkdir(exist_ok=True)
+    logged = lambda: ''.join(item.read_text() for item in log.glob('*.txt'))
     seconds = [0.5]
     source = S.CACHE_DIR / 'clip.sample.mp4'
     source.write_bytes(b'video')
@@ -1608,7 +1612,7 @@ def t9_frames_two_at_once_biggest_wins_and_a_stop_ends_it():
         for thread in threads:
             thread.join(30)
         check(len(results) == 5 and all(results.values()), results)
-        events = sorted((float(at), 1 if kind == 'start' else -1) for kind, _, at in (line.split() for line in log.read_text().splitlines()))
+        events = sorted((float(at), 1 if kind == 'start' else -1) for kind, _, at in (line.split() for line in logged().splitlines()))
         running = most = 0
         for _, change in events:
             running += change
@@ -1623,7 +1627,8 @@ def t9_frames_two_at_once_biggest_wins_and_a_stop_ends_it():
             calls[0] += 1
             if calls[0] > 3:
                 raise S.BrowseSessionCancelled('stopped')
-        log.write_text('')
+        for item in log.glob('*.txt'):
+            item.unlink()
         started = time.perf_counter()
         try:
             S._try_ffmpeg_frame(source, f'{7:032x}', stop)
@@ -1637,12 +1642,48 @@ def t9_frames_two_at_once_biggest_wins_and_a_stop_ends_it():
         check(S._try_ffmpeg_frame(source, f'{8:032x}') is None, 'a frame tool that never finishes gives no picture')
         check(time.perf_counter() - started < 5, f'gave up after {time.perf_counter() - started:.1f} s')
         time.sleep(1)
-        check('end' not in log.read_text(), 'the stopped frame tools must be ended, not left running')
+        check('end' not in logged(), 'the stopped frame tools must be ended, not left running')
         seconds[0] = 0.1
         check(S._try_ffmpeg_frame(source, f'{9:032x}'), 'turns are given back after a stop')
     finally:
         S._ffmpeg_path, S._ffmpeg_frame_args, S.FFMPEG_TIMEOUT_SECONDS = saved
         source.unlink()
+
+
+def anchors(articles):
+    return {max(int(s['article']) for s in a['segments']) for a in articles}
+
+
+@test
+def d1_automatic_loading_reads_several_pages_in_one_request():
+    provider = fx.FakeProvider()
+    client = fx.Client(S, provider)
+    check(client.page(1)[0] == 200)
+    status, batch = client.page(2, auto_pages=6)
+    check(status == 200, batch.get('error'))
+    paging = batch['paging']
+    # The chosen page size stays the unit, so page numbers mean the same rows as before.
+    check((paging['page'], paging['scanned_page_end'], paging['next_page']) == (2, 7, 8), str(paging))
+    check(paging['end'] - paging['start'] + 1 == 6 * 300, f'{paging["start"]}..{paging["end"]}')
+    single = fx.Client(S, provider, username='single')
+    one_by_one = set()
+    for number in range(2, 8):
+        one_by_one |= anchors(single.page(number)[1]['articles'])
+    check(anchors(batch['articles']) == one_by_one, 'the same posts as six single pages')
+    status, after = client.page(8, auto_pages=6)
+    check(after['paging']['end'] == paging['start'] - 1, 'the next request carries on with no gap or overlap')
+    check(not anchors(after['articles']) & anchors(batch['articles']), 'no post twice')
+    # A normal page request never gets the bigger answer from the memory.
+    check(client.page(2)[1]['paging']['scanned_page_end'] == 2, 'a click gets one page')
+    # At most 2,000 headers at once.
+    check(client.page(20, auto_pages=100)[1]['paging']['scanned_page_end'] == 25, 'capped at 2,000 headers')
+    check(client.page(3, limit=2000, auto_pages=6)[1]['paging']['scanned_page_end'] == 3, 'a 2,000 page is already the most')
+    saved = S.BROWSE_AUTO_PAGES
+    try:
+        S.BROWSE_AUTO_PAGES = False
+        check(client.page(40, auto_pages=6)[1]['paging']['scanned_page_end'] == 40, 'the off switch keeps one page')
+    finally:
+        S.BROWSE_AUTO_PAGES = saved
 
 
 def main():

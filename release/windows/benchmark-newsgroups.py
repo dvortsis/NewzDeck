@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Repeat the measured problems in docs/NEWSGROUPS_REVIEW.md. Prints one line per result.
 
-Usage: benchmark-newsgroups.py [decode] [pages] [index] [names]
+Usage: benchmark-newsgroups.py [decode] [pages] [loop] [index] [names]
 """
 import io
 import statistics
@@ -12,7 +12,7 @@ import time
 import newsgroups_fixture as fx
 
 S, ROOT = fx.load_server()
-WANT = set(sys.argv[1:]) or {'decode', 'pages', 'index', 'names'}
+WANT = set(sys.argv[1:]) or {'decode', 'pages', 'loop', 'index', 'names'}
 
 
 def middle(run, count=5):
@@ -67,6 +67,27 @@ def pages():
     print('page after the provider dropped its connections: HTTP', client.page(20)[0], flush=True)
 
 
+def loop():
+    """Automatic loading as the page runs it: ask, pause, ask for the next page."""
+    provider = fx.FakeProvider(delay=0.04)
+
+    def run(pause, auto_pages, headers):
+        client = fx.Client(S, provider)
+        assert client.page(1)[0] == 200
+        number, done, started = 2, 0, time.perf_counter()
+        while done < headers:
+            status, data = client.page(number, auto_pages=auto_pages)
+            assert status == 200, data
+            paging = data['paging']
+            done += paging['end'] - paging['start'] + 1
+            number = paging['next_page']
+            time.sleep(pause)
+        return done / (time.perf_counter() - started)
+
+    print(f'automatic loading, 40 ms delay, before (300 a request, 700 ms pause): {run(0.7, 1, 6000):,.0f} headers/s', flush=True)
+    print(f'automatic loading, 40 ms delay, now (2,000 a request, 50 ms pause): {middle(lambda: run(0.05, 6, 30000), 3):,.0f} headers/s', flush=True)
+
+
 def index():
     from header_index import LocalHeaderIndex
     folder = ROOT / 'index'
@@ -106,7 +127,7 @@ def names():
     print(f'save one found name, 12,000 known: {middle(save):.0f} ms', flush=True)
 
 
-for name, run in (('decode', decode), ('pages', pages), ('index', index), ('names', names)):
+for name, run in (('decode', decode), ('pages', pages), ('loop', loop), ('index', index), ('names', names)):
     if name in WANT:
         run()
 fx.finish(ROOT)

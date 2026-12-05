@@ -2061,10 +2061,10 @@ function appendGalleryPage(changes, anchors, scrollTop){
   scheduleBrowsingMemoryTrim();
   return true;
 }
-function articlePageRequest(page,{refresh=false,progressive=false,budget=0}={}){
+function articlePageRequest(page,{refresh=false,progressive=false,budget=0,pages=1}={}){
   const direction=state.browseDirection||'newest';
   const anchor=!refresh&&page>1?Number(state.articlePaging?.[direction==='oldest'?'low':'high']||0):0;
-  return browsePayload({provider_id:state.providerId,group:state.selectedGroup,limit:Number(els.articleLimit.value),page,direction,anchor,header_budget:budget,media_only:false,content_filter:'all',smart_binaries:true,progressive,refresh});
+  return browsePayload({provider_id:state.providerId,group:state.selectedGroup,limit:Number(els.articleLimit.value),page,direction,anchor,header_budget:budget,media_only:false,content_filter:'all',smart_binaries:true,progressive,refresh,...(pages>1?{auto_pages:pages}:{})});
 }
 function hasNextBrowsePage(p=state.articlePaging){return !!(p?.has_next??p?.has_older)}
 function nextBrowsePage(p=state.articlePaging){return Number(p?.next_page??p?.next_older_page??(state.articlePage+1))}
@@ -2201,6 +2201,15 @@ function pauseAutomaticBrowse(){
 // A browser tab slows down with too many posts, so loading pauses here until Continue.
 const BROWSE_BATCH_POSTS=50000;
 function browseBatchFull(){return !state.searchMode&&state.articles.length>=BROWSE_BATCH_POSTS}
+// Automatic loading asks for several pages at once, after a short pause. Downloads keep the slow pace.
+const AUTO_BROWSE_MAX_HEADERS=2000,AUTO_BROWSE_PAUSE_MS=50,AUTO_BROWSE_DOWNLOAD_PAUSE_MS=1800;
+function automaticBrowsePages(){
+  if(activeDownloadTraffic())return 1;
+  const limit=Math.max(1,Number(els.articleLimit.value)||300);
+  // A post is never fewer than one header, so this never passes the 50,000 pause.
+  return Math.max(1,Math.min(Math.floor(AUTO_BROWSE_MAX_HEADERS/limit),Math.floor((BROWSE_BATCH_POSTS-state.articles.length)/limit)));
+}
+function automaticBrowsePause(){return activeDownloadTraffic()?AUTO_BROWSE_DOWNLOAD_PAUSE_MS:AUTO_BROWSE_PAUSE_MS}
 function continueBrowseBatch(){
   if(!hasNextBrowsePage()||state.continuousLoading||state.smartBinaryPending||browseForegroundLoading)return;
   state.browseStopped=false;
@@ -2244,7 +2253,7 @@ function scheduleCatalogue(){
       scheduleCatalogue();return;
     }
     void loadOlderArticles({automatic:true});
-  },Math.max(activeDownloadTraffic()?1800:700,(autoBrowseDemand?.retryAt||0)-Date.now()));
+  },Math.max(automaticBrowsePause(),(autoBrowseDemand?.retryAt||0)-Date.now()));
   updateBrowseStop();
 }
 async function resumeCatalogue(){
@@ -2308,7 +2317,7 @@ async function loadArticles({page=null,append=false,refresh=false,pageJump=false
   try{
     const session=append&&activeBrowseSession?activeBrowseSession:await beginBrowseSession(state.selectedGroup);
     if(generation!==state.galleryGeneration||session!==activeBrowseSession)return;
-    const request=articlePageRequest(targetPage,{refresh,progressive:!append});
+    const request=articlePageRequest(targetPage,{refresh,progressive:!append,pages:reservation?automaticBrowsePages():1});
     const data=await api('/api/articles',request,browseRequestOptions());
     if(generation!==state.galleryGeneration||session!==activeBrowseSession)return;
     recordProviderHealth(state.providerId,true);
@@ -2326,7 +2335,8 @@ async function loadArticles({page=null,append=false,refresh=false,pageJump=false
     const loadedStart=Number(data.paging?.page||targetPage),loadedEnd=Math.max(loadedStart,Number(data.paging?.scanned_page_end||loadedStart));if(!append&&!retainResults)state.loadedPages=new Set();for(let pg=loadedStart;pg<=loadedEnd;pg++)state.loadedPages.add(pg);
 
     state.articlePaging=browseResponsePaging(data);
-    state.articlePage=Number(data.paging?.page||1);
+    // After several pages at once, the last one counts as the current page, as when they came one by one.
+    state.articlePage=data.paging?.auto_pages>1?loadedEnd:Number(data.paging?.page||1);
     if(!append&&!retainResults)browseWindowStart=state.articlePage;
     if(data.group?.name)mergeTrackedGroupStatus([data.group]);
     if(!append&&!retainResults)state.selectedArticleKey='';
@@ -2393,7 +2403,7 @@ function updateArticlePaging(){
   els.articlePagingBar.classList.toggle('hidden',!visible);
   if(!visible)return;
   const pages=Math.max(0,Number(p.page_count||0));
-  const current=Math.max(1,Number(p.page||1));
+  const current=Math.max(1,Number((p.auto_pages>1?p.scanned_page_end:p.page)||1));
   const searchPaging=p.mode==='search'||state.searchMode;
   const previous=!!(p.has_previous??p.has_prev??p.has_newer),oldest=!searchPaging&&p.direction==='oldest';
   els.olderArticlesBtn.disabled=!hasNextBrowsePage(p)||state.continuousLoading||state.smartBinaryPending;

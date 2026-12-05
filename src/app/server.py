@@ -603,6 +603,9 @@ ARTICLE_PAGE_CACHE_MAX_ENTRIES = 300
 # thumbnail decode itself averaged only tens of milliseconds. First paint is one
 # newest-first chunk; deeper page/package reconstruction continues in background.
 BROWSE_OVERVIEW_CHUNK_HEADERS = 800
+# Automatic loading reads up to this many headers per request. Off switch for one release.
+BROWSE_AUTO_PAGES = os.environ.get("NEWZDECK_BIG_AUTO_PAGES", "1") != "0"
+BROWSE_AUTO_MAX_HEADERS = 2000
 BROWSE_FIRST_PAINT_HEADERS = 800
 BROWSE_LARGE_PAGE_THRESHOLD = 1000
 
@@ -17273,7 +17276,14 @@ class AppHandler(SimpleHTTPRequestHandler):
         video_discovery = mode == "videos" and bool(data.get("video_discovery", False))
         if video_discovery:
             smart_binaries = False
+        # Automatic loading asks for several pages at once. The chosen page size stays
+        # the unit, so page numbers keep meaning the same rows.
+        auto_pages = 1
+        if BROWSE_AUTO_PAGES and not progressive and not video_discovery and not header_budget:
+            auto_pages = max(1, min(int(data.get("auto_pages") or 1), BROWSE_AUTO_MAX_HEADERS // limit))
         cache_key = (provider_id, group, limit, requested_page, smart_binaries, video_discovery, direction, anchor, header_budget)
+        if auto_pages > 1:
+            cache_key += (auto_pages,)
         owned_key = (*cache_key, cancel_check.token) if cancel_check.token else cache_key
         started = time.perf_counter()
 
@@ -17325,12 +17335,15 @@ class AppHandler(SimpleHTTPRequestHandler):
                     else:
                         high = anchor
                 if group_count <= 0 or high < low or (high == 0 and low == 0):
-                    page_count = 0; page = 1; start_num = end_num = 0; articles = []
+                    page_count = 0; page = scanned_end = 1; start_num = end_num = 0; articles = []
                 else:
                     span = max(1, high - low + 1)
                     page_count = max(1, (span + limit - 1) // limit)
                     page = min(requested_page, page_count)
+                    scanned_end = min(page_count, page + auto_pages - 1)
                     start_num, end_num = _browse_page_bounds(low, high, page, limit, direction)
+                    last_start, last_end = _browse_page_bounds(low, high, scanned_end, limit, direction)
+                    start_num, end_num = min(start_num, last_start), max(end_num, last_end)
                     overlap = min(200, max(25, limit // 10))
                     if header_budget:
                         overlap = min(overlap, max(0, (header_budget - (end_num - start_num + 1)) // 2))
@@ -17423,9 +17436,10 @@ class AppHandler(SimpleHTTPRequestHandler):
             _browse_perf_counter(mode, "progressive_first_paints", 1)
         paging = {
             "page": page, "page_count": page_count, "page_size": limit, "start": start_num, "end": end_num,
-            "low": low, "high": high, **_browse_page_cursor(page, page_count, page, direction),
+            "low": low, "high": high, **_browse_page_cursor(page, page_count, scanned_end, direction),
             "smart_binary_scan": bool(smart_binaries),
             "video_discovery_scan": bool(video_discovery),
+            "auto_pages": auto_pages,
         }
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         _browse_perf_add(_BROWSER_PERF_SERVER, mode, "article_total", elapsed_ms)

@@ -277,4 +277,21 @@ async function videoFrames() {
   assert(settled, 'gave up on the stalled seek after 1.5 s');
 }
 
+// D1: automatic loading asks for up to 2,000 headers after a short pause, and keeps the slow pace during downloads.
+{
+  let downloading = false;
+  const state = { articles: [], searchMode: false }, els = { articleLimit: { value: '300' } };
+  const ctx = { state, els, activeDownloadTraffic: () => downloading };
+  vm.createContext(ctx);
+  vm.runInContext(source('const BROWSE_BATCH_POSTS=', 'function continueBrowseBatch('), ctx);
+  const pages = (limit, posts = 0) => { els.articleLimit.value = String(limit); state.articles = { length: posts }; return ctx.automaticBrowsePages(); };
+  assert.deepStrictEqual([pages(300), pages(100), pages(2000), pages(25)], [6, 20, 1, 80], 'up to 2,000 headers a request');
+  assert.deepStrictEqual([pages(300, 49000), pages(300, 49500), pages(300, 49990)], [3, 1, 1], 'never past the 50,000 pause');
+  assert.strictEqual(ctx.automaticBrowsePause(), 50, 'a short pause');
+  downloading = true;
+  assert.deepStrictEqual([pages(300), ctx.automaticBrowsePause()], [1, 1800], 'the slow pace while downloading');
+  assert(source('function scheduleCatalogue(', 'async function resumeCatalogue(').includes('automaticBrowsePause()'), 'the timer uses the pause');
+  assert(source('async function loadArticles(', 'async function loadOlderArticles(').includes('pages:reservation?automaticBrowsePages():1'), 'only automatic requests ask for more');
+}
+
 thumbnailChannel().then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
