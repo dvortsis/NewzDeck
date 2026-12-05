@@ -1503,7 +1503,7 @@ function articleMenuItems(a,open){
     ...edits.filter(item=>item.danger)];
 }
 function normalizedPoster(v){return mediaSetPosterKey(v)}
-function isPosterBlocked(a){return state.blockedPosters.has(normalizedPoster(a?.from))}
+function isPosterBlocked(a){return state.blockedPosters.size>0&&state.blockedPosters.has(normalizedPoster(a?.from))}
 function updateMutedPostersButton(){if(!els.mutedPostersBtn)return;const n=state.blockedPosters.size;els.mutedPostersBtn.textContent=`Muted ${n}`;els.mutedPostersBtn.classList.toggle('active',state.showBlockedPosters);els.mutedPostersBtn.disabled=n===0;els.mutedPostersBtn.title=n?`${n} muted poster${n===1?'':'s'} • ${state.showBlockedPosters?'currently visible':'currently hidden'} • click to ${state.showBlockedPosters?'hide':'show'}`:'No muted posters';}
 function mutePoster(poster,force=null){const raw=String(poster||'').trim();if(!raw)return;const key=normalizedPoster(raw),add=force==null?!state.blockedPosters.has(key):!!force;if(add){state.blockedPosters.add(key);state.showBlockedPosters=false;for(const [id,a] of state.selectedItems)if(isPosterBlocked(a))state.selectedItems.delete(id);if(isPosterBlocked(state.articles.find(a=>articleKey(a)===state.selectedArticleKey))){state.selectedArticleKey='';resetPreview()}}else state.blockedPosters.delete(key);state.articleProjection=null;resetMediaSetIndex();updateMutedPostersButton();saveUiSettings();renderArticles();toast(add?`Muted poster: ${raw}`:`Unmuted poster: ${raw}`,'success')}
 function seenKey(group,provider=state.providerId){return `${provider||''}::${group||''}`}

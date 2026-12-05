@@ -294,4 +294,17 @@ async function videoFrames() {
   assert(source('async function loadArticles(', 'async function loadOlderArticles(').includes('pages:reservation?automaticBrowsePages():1'), 'only automatic requests ask for more');
 }
 
+// D1: with nobody blocked, the filter that reruns on each new batch skips working out every poster's address.
+{
+  let worked = 0;
+  const state = { blockedPosters: new Set() };
+  const ctx = { state, mediaSetPosterKey: v => { worked++; return String(v).toLowerCase(); } };
+  vm.createContext(ctx);
+  vm.runInContext(source('function normalizedPoster(', 'function updateMutedPostersButton('), ctx);
+  assert.strictEqual(ctx.isPosterBlocked({ from: 'A' }), false);
+  assert.strictEqual(worked, 0, 'no address work when nobody is blocked');
+  state.blockedPosters.add('a');
+  assert.deepStrictEqual([ctx.isPosterBlocked({ from: 'A' }), ctx.isPosterBlocked({ from: 'B' })], [true, false], 'blocking still works');
+}
+
 thumbnailChannel().then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
