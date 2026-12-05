@@ -248,6 +248,8 @@ NAME_RESOLUTION_PROBE_BYTES = 96 * 1024
 NAME_RESOLUTION_SOCKET_TIMEOUT = 4.5
 # A name check reads the rest of an article up to this size, so the connection can be used again.
 NAME_RESOLUTION_FINISH_BYTES = 1536 * 1024
+# Off switch for one release: read only the first lines, then close, as before.
+NAME_RESOLUTION_REUSE = os.environ.get("NEWZDECK_NAME_REUSE", "1") != "0"
 NAME_RESOLUTION_REPRESENTATIVE_PROBES = 3
 NAME_RESOLUTION_METADATA_MAX_BYTES = 4 * 1024 * 1024
 NAME_RESOLUTION_ARCHIVE_PROBE_BYTES = 512 * 1024
@@ -5094,7 +5096,7 @@ def _probe_yenc_name(provider: dict[str, Any], group: str, target: int | str, *,
     A normal article is read to the end, so the connection stays ready for the next
     name or thumbnail. A longer one is not; its connection is closed.
     """
-    finish = NAME_RESOLUTION_FINISH_BYTES if int(size or 0) <= NAME_RESOLUTION_FINISH_BYTES else 0
+    finish = NAME_RESOLUTION_FINISH_BYTES if NAME_RESOLUTION_REUSE and int(size or 0) <= NAME_RESOLUTION_FINISH_BYTES else 0
     try:
         client = _preview_worker_client(provider, group, cancel_check=cancel_check)
         with _track_browse_client(cancel_check, client):

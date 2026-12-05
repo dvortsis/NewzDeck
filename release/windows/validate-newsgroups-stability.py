@@ -604,6 +604,17 @@ def d6_name_lookup_reuses_connections():
     check(S._probe_yenc_name(record, client.group, 900)[0] == 'big.jpg')
     check(not holder['client'].is_connected() and getattr(S._preview_worker_local, 'holder', None) is None,
           'a big article was kept, half read')
+    # Known to be big from its size: not read on at all.
+    sent = len(provider.commands('BODY'))
+    check(S._probe_yenc_name(record, client.group, 900, size=2_500_000)[0] == 'big.jpg')
+    check(getattr(S._preview_worker_local, 'holder', None) is None and len(provider.commands('BODY')) == sent + 1)
+    # The off switch reads only the first lines and closes the connection, as before.
+    S.NAME_RESOLUTION_REUSE = False
+    try:
+        check(S._probe_yenc_name(record, client.group, 3)[0] == 'found3.jpg')
+        check(getattr(S._preview_worker_local, 'holder', None) is None, 'the off switch kept the connection')
+    finally:
+        S.NAME_RESOLUTION_REUSE = True
     # A missing article leaves the connection ready.
     S._probe_yenc_name(record, client.group, 1)
     holder = S._preview_worker_local.holder
