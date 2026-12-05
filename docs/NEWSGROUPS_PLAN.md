@@ -148,7 +148,7 @@ Phase 5 starts on a branch while the overnight test runs.
 | Step | Fix | Watch out for |
 | --- | --- | --- |
 | 6.1 (D1) | Server reads ahead into the existing page cache. Page size adapts up to 2,000. The wait drops from 700 ms to about 50 ms when pages are ready | Stop on group change, Stop, hidden tab or the 50,000 limit. Keep the slower pace during downloads. Page numbers must stay valid when size changes |
-| 6.2 (D3) | Use compression when the provider lists it and it tests faster | Turn off for a provider after one bad reply |
+| 6.2 (D3) | Use compression when the provider lists it and it tests faster. **Moved to release 3** (your provider does not list it) | Turn off for a provider after one bad reply |
 | 6.3 (D6) | Reuse connections for name lookup. Return names as found | Read the rest of an article only when cheaper than reconnecting |
 | 6.4 | Move reading headers to a helper process, **only if** it is the next limit | Skip if 6.1 already meets the target |
 
