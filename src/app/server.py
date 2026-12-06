@@ -2151,6 +2151,8 @@ def save_providers(providers: list[dict[str, Any]]) -> None:
     global _PROVIDERS_CACHE_MTIME_NS, _PROVIDERS_CACHE
     normalized = [dict(p) for p in providers if isinstance(p, dict)]
     json_write(PROVIDERS_FILE, normalized)
+    with _PREVIEW_BACKUP_LOCK:
+        _PREVIEW_BACKUP_COOLDOWN.clear()
     _OVER_UNSUPPORTED.clear()
     _COMPRESSION_DISABLED.clear()
     _PROVIDER_HEADER_CAPS.clear()
@@ -2171,10 +2173,10 @@ def provider_enabled_for(provider: dict[str, Any], purpose: str) -> bool:
     defaults = {"browsing": True, "previews": True, "downloads": True, "recovery": True}
     return bool(provider.get(f"use_{purpose}", defaults.get(purpose, True)))
 
-def providers_for_purpose(purpose: str, exclude_id: str = "") -> list[dict[str, Any]]:
+def providers_for_purpose(purpose: str, exclude_id: str = "", *, backup_first: bool = False) -> list[dict[str, Any]]:
     source = get_providers()
     indexed = [(i, p) for i, p in enumerate(source) if str(p.get("id", "")) != str(exclude_id) and provider_enabled_for(p, purpose)]
-    if purpose == "recovery":
+    if purpose == "recovery" or backup_first:
         role_order = {"backup": 0, "recovery": 1, "primary": 2}
     else:
         role_order = PROVIDER_ROLE_ORDER
@@ -2329,7 +2331,7 @@ def classify_nntp_failure(exc: Exception) -> dict[str, Any]:
         return {"code":"connection_refused","label":"Provider refused the connection","retryable":True,"suggestion":"Confirm the provider hostname/port and whether SSL is enabled. NewzDeck will retry transient refusals automatically.","raw":text,"status":status}
     if status == 502 or "permission denied" in low or "access denied" in low:
         return {"code":"permission","label":"Provider access denied","retryable":False,"suggestion":"The server denied access to this group/article. Check the provider account and server settings.","raw":text,"status":status}
-    if status in {423, 430} or "no such article" in low or "article not found" in low or "unavailable by number or message-id" in low:
+    if status in {420, 423, 430} or "no such article" in low or "article not found" in low or "unavailable by number or message-id" in low:
         return {"code":"article_missing","label":"Article block missing","retryable":False,"suggestion":"The block is not present on this provider. A recovery provider may have it; otherwise the post may be outside retention or removed.","raw":text,"status":status}
     if "crc mismatch" in low or "truncated" in low or "size mismatch" in low:
         return {"code":"integrity","label":"Corrupt article block","retryable":True,"suggestion":"NewzDeck will retry this block and can try a recovery provider. Repeated CRC failures usually mean a damaged post or provider copy.","raw":text,"status":status}
@@ -4635,7 +4637,7 @@ def retrieve_segment_body_iter(client: NntpClient, segment: dict[str, Any]):
                 yielded = True
                 yield line
             return
-        except (NntpConnectionLost, OSError):
+        except (BrowseSessionCancelled, NntpConnectionLost, OSError):
             raise  # a lost connection says nothing about the article
         except Exception as exc:
             if yielded:
@@ -4645,7 +4647,7 @@ def retrieve_segment_body_iter(client: NntpClient, segment: dict[str, Any]):
         try:
             yield from client.body_iter(message_id)
             return
-        except (NntpConnectionLost, OSError):
+        except (BrowseSessionCancelled, NntpConnectionLost, OSError):
             raise
         except Exception as exc:
             if first_error:
@@ -6778,6 +6780,12 @@ _THUMB_TRANSFER_BYTES = 0
 _THUMB_TRANSFER_MS = 0.0
 _THUMB_TRANSFER_PARALLEL_RUNS = 0
 _THUMB_TRANSFER_MAX_LANES = 1
+_PREVIEW_BACKUP_ATTEMPTS = 0
+_PREVIEW_BACKUP_HITS = 0
+_PREVIEW_BACKUP_LOCK = threading.Lock()
+_PREVIEW_BACKUP_COOLDOWN: dict[tuple, float] = {}
+_PREVIEW_PROVIDER_FAILURES = {"authentication", "permission", "connection", "connection_limit", "connection_refused",
+                              "dns", "tls", "tls_certificate", "io", "timeout"}
 
 
 def _provider_connection_key(provider: dict[str, Any]) -> tuple[Any, ...]:
@@ -7631,6 +7639,7 @@ def thumbnail_transfer_stats() -> dict[str, Any]:
         avg_bytes = _THUMB_TRANSFER_BYTES / max(1, _THUMB_TRANSFER_RUNS)
         return {
             "runs": _THUMB_TRANSFER_RUNS, "parallel_runs": _THUMB_TRANSFER_PARALLEL_RUNS,
+            "backup_attempts": _PREVIEW_BACKUP_ATTEMPTS, "backup_hits": _PREVIEW_BACKUP_HITS,
             "max_lanes": _THUMB_TRANSFER_MAX_LANES, "average_ms": round(avg_ms, 1),
             "average_bytes": int(avg_bytes), "total_bytes": int(_THUMB_TRANSFER_BYTES),
         }
@@ -8040,8 +8049,7 @@ def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments
     Each segment is decoded into a small in-memory staging buffer and committed to
     the preview file only after that segment succeeds.  A transient connection
     failure therefore retries only the failed segment instead of downloading all
-    earlier parts again.  Permanent missing/decode/auth failures fail fast and do
-    not consume a second preview connection.
+    earlier parts again. Missing parts with a Message-ID can use a backup.
     """
     segments_sorted = sorted(segments, key=lambda seg: int(seg.get("part", 1)))
     temp_path = output_path.with_suffix(output_path.suffix + ".part")
@@ -8069,6 +8077,79 @@ def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments
         temp_path.unlink(missing_ok=True)
         raise
 
+def _preview_backup_providers(primary):
+    if os.environ.get("NEWZDECK_PREVIEW_BACKUP_PROVIDER", "1") == "0":
+        return []
+    account = _provider_account_key(primary)
+    candidates = providers_for_purpose("previews", exclude_id=primary.get("id", ""), backup_first=True)
+    return [p for p in candidates if _provider_account_key(p) != account][:3]
+
+
+class _PreviewBackups:
+    """Own backup connections for one preview. Lanes share each NNTP stream serially."""
+
+    def __init__(self, primary):
+        self.primary = primary
+        self.providers = None
+        self.clients = {}
+        self.skipped = set()
+        self.lock = threading.Lock()
+
+    def close(self):
+        for client in self.clients.values():
+            client.close()
+
+    def _fetch_preview_segment_from_backups(self, seg, primary_error, failure, cancel_check):
+        global _PREVIEW_BACKUP_ATTEMPTS, _PREVIEW_BACKUP_HITS
+        msg_id = str(seg.get("message_id") or "").strip().strip("<>")
+        missing = failure["code"] in {"missing", "article_missing"}
+        eligible = missing or failure["code"] in _PREVIEW_PROVIDER_FAILURES or isinstance(primary_error, NntpConnectionLost)
+        if not eligible or not msg_id or any(ch.isspace() for ch in msg_id):
+            raise primary_error
+        target = {"message_id": f"<{msg_id}>", "part": seg.get("part", 1)}
+        with self.lock:
+            if cancel_check is not None:
+                cancel_check()
+            if self.providers is None:
+                self.providers = _preview_backup_providers(self.primary)
+            for provider in self.providers:
+                key = _provider_account_key(provider)
+                with _PREVIEW_BACKUP_LOCK:
+                    if key in self.skipped or time.monotonic() < _PREVIEW_BACKUP_COOLDOWN.get(key, 0):
+                        continue
+                if cancel_check is not None:
+                    cancel_check()
+                with _THUMB_TRANSFER_STATS_LOCK:
+                    _PREVIEW_BACKUP_ATTEMPTS += 1
+                try:
+                    client = self.clients.get(key)
+                    if client is None:
+                        client = self.clients[key] = browse_client(provider, SLOT_WORK, wait=0,
+                                                                   timeout=PREVIEW_SOCKET_TIMEOUT, probe_capabilities=False)
+                    with _track_browse_client(cancel_check, client):
+                        if not client.is_connected():
+                            client.connect(cancel_check=cancel_check)
+                        stage = io.BytesIO()
+                        count, meta = retrieve_preview_segment(client, target, stage, cancel_check=cancel_check)
+                    with _THUMB_TRANSFER_STATS_LOCK:
+                        _PREVIEW_BACKUP_HITS += 1
+                    return stage, meta, count
+                except BrowseSessionCancelled:
+                    raise
+                except Exception as exc:
+                    if cancel_check is not None:
+                        cancel_check()
+                    if isinstance(exc, ConnectionSlotBusy):
+                        self.skipped.add(key)
+                    elif classify_nntp_failure(exc)["code"] in _PREVIEW_PROVIDER_FAILURES or isinstance(exc, NntpConnectionLost):
+                        self.skipped.add(key)
+                        with _PREVIEW_BACKUP_LOCK:
+                            _PREVIEW_BACKUP_COOLDOWN[key] = time.monotonic() + 60
+                        if key in self.clients:
+                            self.clients.pop(key).close()
+        raise primary_error
+
+
 def _preview_parts(provider: dict[str, Any], group: str, segments_sorted: list[dict[str, Any]], cancel_check=None, max_segments: int | None = None):
     """Fetch preview parts in order and yield (bytes, yEnc details) for each.
 
@@ -8077,30 +8158,33 @@ def _preview_parts(provider: dict[str, Any], group: str, segments_sorted: list[d
     """
     depth = _provider_pipeline_depth(provider) if FAST_PREVIEW_DECODE else 1
     ready: dict[int, bytes] = {}  # parts already fetched together with others
-    for position, seg in enumerate(segments_sorted):
-        if cancel_check is not None:
-            cancel_check()
-        if depth > 1 and id(seg) not in ready and _provider_connection_key(provider) not in _PREVIEW_PIPELINE_OFF:
-            room = depth if max_segments is None else min(depth, max_segments - position)
-            batch = segments_sorted[position:position + room]
-            if len(batch) > 1:
-                ready.update(_fetch_preview_parts_together(provider, group, batch, cancel_check))
-        for attempt in range(2):
-            stage = io.BytesIO()
-            try:
-                client = _preview_worker_client(provider, group, force_reconnect=attempt > 0, cancel_check=cancel_check)
-                with _track_browse_client(cancel_check, client):
-                    part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check, raw=ready.pop(id(seg), None))
-                break
-            except (NntpError, socket.error, ssl.SSLError, OSError) as exc:
-                _close_worker_client()
-                if cancel_check is not None:
-                    cancel_check()
-                failure = classify_nntp_failure(exc)
-                if attempt == 0 and bool(failure.get("retryable")) and failure.get("code") != "timeout":
-                    continue
-                raise
-        yield stage.getvalue(), meta, part_written
+    with closing(_PreviewBackups(provider)) as backups:
+        for position, seg in enumerate(segments_sorted):
+            if cancel_check is not None:
+                cancel_check()
+            if depth > 1 and id(seg) not in ready and _provider_connection_key(provider) not in _PREVIEW_PIPELINE_OFF:
+                room = depth if max_segments is None else min(depth, max_segments - position)
+                batch = segments_sorted[position:position + room]
+                if len(batch) > 1:
+                    ready.update(_fetch_preview_parts_together(provider, group, batch, cancel_check))
+            for attempt in range(2):
+                stage = io.BytesIO()
+                try:
+                    client = _preview_worker_client(provider, group, force_reconnect=attempt > 0, cancel_check=cancel_check)
+                    with _track_browse_client(cancel_check, client):
+                        part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check, raw=ready.pop(id(seg), None))
+                    break
+                except (NntpError, socket.error, ssl.SSLError, OSError) as exc:
+                    _close_worker_client()
+                    if cancel_check is not None:
+                        cancel_check()
+                    failure = classify_nntp_failure(exc)
+                    if attempt == 0 and bool(failure.get("retryable")):
+                        continue
+                    stage, meta, part_written = backups._fetch_preview_segment_from_backups(seg, exc, failure, cancel_check)
+                    break
+            yield stage.getvalue(), meta, part_written
+
 
 def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: list[dict[str, Any]], output_path: Path, lanes: int, max_bytes: int | None = None, cancel_check=None) -> tuple[int, int]:
     """Retrieve one visible large multipart image with a few coordinated BODY lanes.
@@ -8126,6 +8210,12 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
                 if not CONNECTION_BUDGET.try_take(slot):
                     break
                 extra_clients.append(browse_client(provider, slot=slot))
+        except BrowseSessionCancelled:
+            for client in extra_clients:
+                client.close()
+            for _ in range(acquired):
+                THUMB_EXTRA_LANE_SEMAPHORE.release()
+            raise
         except (NntpError, OSError):
             _close_worker_client()  # one lane tries again below
     for _ in range(acquired - len(extra_clients)):
@@ -8140,18 +8230,15 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
     ordered = sorted(segments, key=lambda seg: int(seg.get("part", 1) or 1))
     buckets = [ordered[i::actual] for i in range(actual)]
 
+    backups = _PreviewBackups(provider)
+
     def fetch_bucket(bucket: list[dict[str, Any]], direct_client: NntpClient | None) -> list[tuple[int, bytes, dict[str, Any]]]:
         results: list[tuple[int, bytes, dict[str, Any]]] = []
         warm = direct_client is None
         try:
-            if not warm:
-                with _track_browse_client(cancel_check, direct_client):
-                    direct_client.connect(cancel_check=cancel_check)
-                    direct_client.group(group)
             for seg in bucket:
                 if cancel_check is not None:
                     cancel_check()
-                last_exc = None
                 for attempt in range(2):
                     stage = io.BytesIO()
                     try:
@@ -8164,27 +8251,25 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
                                 except Exception:
                                     pass
                                 direct_client = browse_client(provider, SLOT_WORK, wait=0)
+                            if not direct_client.is_connected():
                                 with _track_browse_client(cancel_check, direct_client):
                                     direct_client.connect(cancel_check=cancel_check)
                                     direct_client.group(group)
                             client = direct_client
                         with _track_browse_client(cancel_check, client):
                             part_written, meta = retrieve_preview_segment(client, seg, stage, cancel_check=cancel_check)
-                        results.append((int(seg.get("part", 1) or 1), stage.getvalue(), meta))
                         break
                     except (NntpError, socket.error, ssl.SSLError, OSError) as exc:
-                        last_exc = exc
                         if warm:
                             _close_worker_client()
                         if cancel_check is not None:
                             cancel_check()
                         failure = classify_nntp_failure(exc)
-                        if attempt == 0 and bool(failure.get("retryable")) and failure.get("code") != "timeout":
+                        if attempt == 0 and bool(failure.get("retryable")):
                             continue
-                        raise
-                else:
-                    if last_exc:
-                        raise last_exc
+                        stage, meta, part_written = backups._fetch_preview_segment_from_backups(seg, exc, failure, cancel_check)
+                        break
+                results.append((int(seg.get("part", 1) or 1), stage.getvalue(), meta))
             return results
         finally:
             if direct_client is not None:
@@ -8225,6 +8310,7 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
         temp_path.unlink(missing_ok=True)
         raise
     finally:
+        backups.close()
         for client in extra_clients:
             client.close()
         for _ in range(acquired):

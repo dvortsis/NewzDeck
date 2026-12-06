@@ -3031,6 +3031,135 @@ def a6_nzb_sidecar_lists_files_and_sizes():
         check(archive_id(2) not in fetched and not result['entries'])
 
 
+@test
+def f5_single_and_multipart_previews_fill_only_gaps_by_message_id():
+    for count, lanes in [(1, 1), (5, 1), (6, 3)]:
+        segments = [{'article': 100 + n, 'message_id': f'<{n}@x>', 'part': n} for n in range(1, count + 1)]
+        def part(n):
+            return fx.yenc(bytes([n]), part=n, total=count, begin=n, size=count)
+        primary = fx.FakeProvider(body=lambda target: part(2) if target == '102' else None)
+        requests = []
+        def body(target):
+            requests.append(target)
+            return next((part(s['part']) for s in segments if s['message_id'] == target), None)
+        backup = fx.FakeProvider(body=body)
+        backup.missing_groups.add('alt.x')
+        disabled = fx.FakeProvider()
+        providers = [primary.record(), disabled.record(id='off', role='backup', use_previews=False),
+                     backup.record(id='b', role='backup', use_recovery=False)]
+        before = S.thumbnail_transfer_stats()
+        path = ROOT / 'f5.jpg'
+        with patch.object(S, 'get_providers', return_value=providers):
+            try:
+                check(S._assemble_segments(providers[0], 'alt.x', segments, path, parallel_lanes=lanes) == (count, count))
+            finally:
+                S._close_worker_client()
+        check(path.read_bytes() == bytes(range(1, count + 1)))
+        check(sorted(requests) == sorted(s['message_id'] for s in segments if s['part'] != 2), requests)
+        check(backup.log.count('CONNECT') == 1 and 'GROUP' not in backup.log and not disabled.log, backup.log)
+        deadline = time.monotonic() + 2
+        while backup.open and time.monotonic() < deadline:
+            time.sleep(.01)
+        check(not backup.open, 'backup connection still open')
+        after = S.thumbnail_transfer_stats()
+        for key in ('backup_hits', 'backup_attempts'):
+            check(after[key] - before[key] == len(requests), after)
+        check(after['parallel_runs'] - before['parallel_runs'] == int(lanes > 1))
+
+
+@test
+def f5_candidates_filter_accounts_sort_and_cap():
+    primary = {'id': 'p', 'host': 'p'}
+    def candidate(name, role, priority=1, **extra):
+        return dict(id=name, host=name, role=role, priority=priority, **extra)
+    records = [dict(primary, host='another'), dict(primary, id='alias'), candidate('secondary', 'primary'),
+               candidate('off', 'backup', enabled=False), candidate('recovery', 'recovery'),
+               candidate('slow', 'backup', 9), candidate('first', 'backup'), candidate('tie', 'backup')]
+    with patch.object(S, 'get_providers', return_value=records):
+        check([p['id'] for p in S._preview_backup_providers(primary)] == ['first', 'tie', 'slow'])
+        del records[-2:]
+        check([p['id'] for p in S._preview_backup_providers(primary)] == ['slow', 'recovery', 'secondary'])
+
+
+@test
+def f5_original_error_cancellation_and_off_switch():
+    primary = {'id': 'p', 'host': 'p'}
+    backup = fx.FakeProvider()
+    segment = {'article': 99, 'message_id': '<one@x>'}
+    with patch.object(S, 'get_providers', return_value=[backup.record(id='b')]):
+        for error, mid, enabled, attempts in [
+                (S.NntpError('423 primary gap'), '', '1', 0),
+                (S.NntpError('430 primary gap'), '<one@x>', '0', 0),
+                (S.BrowseSessionCancelled('stopped'), '<one@x>', '1', 0),
+                (S.NntpError('no supported binary attachment'), '<one@x>', '1', 0),
+                (S.NntpError('423 primary gap'), '<one@x>', '1', 1)]:
+            backup.log.clear()
+            with patch.dict(os.environ, NEWZDECK_PREVIEW_BACKUP_PROVIDER=enabled), patch.object(
+                    S, '_preview_worker_client', side_effect=error):
+                try:
+                    list(S._preview_parts(primary, 'alt.x', [dict(segment, message_id=mid)]))
+                except Exception as caught:
+                    check(caught is error, (caught, error))
+                else:
+                    raise AssertionError('primary error was lost')
+            check(backup.log.count('CONNECT') == attempts, backup.log)
+
+
+@test
+def f5_primary_retry_and_backup_auth_cooldown():
+    primary = {'host': 'primary', 'id': 'p'}
+    broken = fx.FakeProvider()
+    broken.password_ok = False
+    healthy = fx.FakeProvider(body=lambda target: fx.yenc(b'X'))
+    providers = [broken.record(id='broken', role='backup'), healthy.record(id='healthy', role='recovery')]
+    segment = {'article': 23, 'message_id': '<part@x>'}
+    with patch.object(S, 'get_providers', return_value=providers), patch.object(
+            S, '_preview_worker_client', side_effect=TimeoutError('timed out')) as worker:
+        for count in (2, 1):
+            with patch.object(S, '_provider_pipeline_depth', return_value=1):
+                pieces = list(S._preview_parts(primary, 'alt.x', [segment] * count))
+            check([data for data, _, _ in pieces] == [b'X'] * count)
+            check(broken.log.count('CONNECT') == 1, broken.log)
+        check([call.kwargs['force_reconnect'] for call in worker.call_args_list] == [False, True] * 3)
+        broken.password_ok = True
+        S.save_providers(providers)
+        list(S._preview_parts(primary, 'alt.x', [segment]))
+        check(broken.log.count('CONNECT') == 2 and 'BODY' in broken.log)
+
+
+@test
+def f5_backup_read_cancellation_and_early_stop_release_slot():
+    primary = {'id': 'p', 'host': 'p'}
+    first = fx.FakeProvider(body=lambda target: fx.yenc(b'x'))
+    second = fx.FakeProvider()
+    providers = [first.record(id='b'), second.record(id='other')]
+    cancel = S.BrowseCancellation('', '', '')
+    segments = [{'message_id': '<part@x>'}] * 2
+    retrieve = S.retrieve_preview_segment
+    def stopped(client, *args, **kwargs):
+        check(client in cancel.clients, 'active backup was not tracked')
+        cancel.preempt()
+        cancel()
+
+    with patch.object(S, 'get_providers', return_value=providers), patch.object(
+            S, '_preview_worker_client', side_effect=S.NntpError('420 no current article')), patch.object(
+            S, '_provider_pipeline_depth', return_value=1):
+        for stop in (False, True):
+            with patch.object(S, 'retrieve_preview_segment', stopped if stop else retrieve):
+                with contextlib.closing(S._preview_parts(primary, 'alt.x', segments, cancel)) as parts:
+                    if stop:
+                        try:
+                            next(parts)
+                        except S.BrowseSessionCancelled:
+                            pass
+                        else:
+                            raise AssertionError('backup cancellation did not propagate')
+                    else:
+                        check(next(parts)[0] == b'x')
+            check(not cancel.clients and not second.log)
+            check(S.CONNECTION_BUDGET.in_use(providers[0]) == 0, 'backup slot leaked')
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
