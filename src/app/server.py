@@ -226,6 +226,7 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 DOWNLOADS_FILE = DATA_DIR / "downloads.json"
 SAVED_SEARCHES_FILE = DATA_DIR / "saved-searches.json"
 DIAGNOSTICS_LOG_FILE = (USER_ROOT / "logs" if PORTABLE else DATA_DIR) / "diagnostics.log"
+ARCHIVE_CONTENTS_CACHE_FILE = DATA_DIR / "archive-contents-cache.json"
 NAME_RESOLUTION_CACHE_FILE = DATA_DIR / "name-resolution-cache.json"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -253,36 +254,60 @@ NAME_RESOLUTION_REUSE = os.environ.get("NEWZDECK_NAME_REUSE", "1") != "0"
 NAME_RESOLUTION_REPRESENTATIVE_PROBES = 3
 NAME_RESOLUTION_METADATA_MAX_BYTES = 4 * 1024 * 1024
 NAME_RESOLUTION_ARCHIVE_PROBE_BYTES = 512 * 1024
-_ARCHIVE_INSPECTION_LOCK = threading.Lock()
-_archive_foreground_active = False
-_archive_background_check = None
+ARCHIVE_INSPECTION_MAX_CONCURRENT = 4
+ARCHIVE_INSPECTION_BG_MAX_CONCURRENT = 3
+ARCHIVE_INSPECTION_MAX_WAITING = 16
+ARCHIVE_INSPECTION_BG_WAIT_SECONDS = 0.75
+ARCHIVE_INSPECTION_CONNECT_TIMEOUT = 8.0
+ARCHIVE_INSPECTION_READ_TIMEOUT = 6.0
+_ARCHIVE_INSPECTION_GATE = threading.Condition()
+_archive_waiters = {False: deque(), True: deque()}
+_archive_active = 0
+_archive_background_active = 0
 
 
 def _claim_archive_inspection(check, *, background=False):
-    global _archive_foreground_active, _archive_background_check
-    with _ARCHIVE_INSPECTION_LOCK:
-        if _archive_foreground_active or (background and _archive_background_check is not None):
-            return False
-        if background:
-            _archive_background_check = check
-        else:
-            _archive_foreground_active = True
-            if _archive_background_check is not None:
-                _archive_background_check.preempt()
-        return True
+    global _archive_active, _archive_background_active
+    ticket = object()
+    queue = _archive_waiters[background]
+    deadline = time.monotonic() + (ARCHIVE_INSPECTION_BG_WAIT_SECONDS if background else 12.0)
+    with _ARCHIVE_INSPECTION_GATE:
+        queue.append(ticket)
+        try:
+            while True:
+                check()
+                if (queue[0] is ticket and _archive_active < ARCHIVE_INSPECTION_MAX_CONCURRENT and
+                        (not background or (not _archive_waiters[False] and
+                                            _archive_background_active < ARCHIVE_INSPECTION_BG_MAX_CONCURRENT))):
+                    _archive_active += 1
+                    if background:
+                        _archive_background_active += 1
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or sum(map(len, _archive_waiters.values())) > ARCHIVE_INSPECTION_MAX_WAITING:
+                    return False
+                _ARCHIVE_INSPECTION_GATE.wait(min(remaining, 0.05))
+        finally:
+            queue.remove(ticket)
+            _ARCHIVE_INSPECTION_GATE.notify_all()
 
 
 def _release_archive_inspection(*, background=False):
-    global _archive_foreground_active, _archive_background_check
-    with _ARCHIVE_INSPECTION_LOCK:
+    global _archive_active, _archive_background_active
+    with _ARCHIVE_INSPECTION_GATE:
+        _archive_active -= 1
         if background:
-            _archive_background_check = None
-        else:
-            _archive_foreground_active = False
+            _archive_background_active -= 1
+        _ARCHIVE_INSPECTION_GATE.notify_all()
 
 ARCHIVE_HEADER_WIRE_LIMIT = 64 * 1024
-ARCHIVE_CONTENTS_CACHE_MAX = 128
-ARCHIVE_CONTENTS_CACHE_TTL_SECONDS = 600
+ARCHIVE_CONTENTS_POSITIVE_TTL_SECONDS = 90 * 24 * 3600
+ARCHIVE_CONTENTS_NEGATIVE_TTL_SECONDS = 24 * 3600
+ARCHIVE_CONTENTS_DISK_MAX_ENTRIES = 4000
+ARCHIVE_CONTENTS_DISK_MAX_BYTES = 4 * 1024 * 1024
+_ARCHIVE_CONTENTS_DISK_LOADED = False
+_ARCHIVE_CONTENTS_SAVE_TIMER = None
+_ARCHIVE_CONTENTS_SAVE_LOCK = threading.Lock()
 ARCHIVE_AVAILABILITY_CACHE_MAX = 512
 ARCHIVE_AVAILABILITY_CACHE_TTL_SECONDS = 60
 _ARCHIVE_CONTENTS_LOCK = threading.Lock()
@@ -2814,7 +2839,7 @@ class NntpClient:
                 sent = True
             chunk = self.file.read1(min(remaining, 4096))
             if not chunk:
-                break
+                raise NntpConnectionLost('Connection closed during archive inspection')
             remaining -= len(chunk)
             pending.extend(chunk)
             lines = pending.split(b'\n')
@@ -2833,19 +2858,25 @@ class NntpClient:
                 return
         yield from self._archive_probe_lines(f'XOVER {low}-{high}', wire_limit, deadline, cancel_check)
 
-    def archive_header_sample(self, article: int, message_id: str, cancel_check) -> bytes:
-        """Verify the segment against the provider before reading a bounded prefix."""
-        deadline = time.monotonic() + 4
+    def _verified_archive_overview(self, article, message_id, deadline, cancel_check):
         overview = self._archive_overview_lines(article, article, 8 * 1024, deadline, cancel_check)
         if not next(overview, b'').startswith(b'224 '):
-            return b''
+            return None
         record = parse_overview([next(overview, b'')])
         if next(overview, b'') != b'.' or len(record) != 1:
-            return b''
+            return None
         row = record[0]
-        part = row.get('multipart') or {}
         if row['article'] != article or normalize_nzb_message_id(row['message_id']) != message_id:
-            return b''
+            return None
+        return row
+
+    def archive_header_sample(self, article: int, message_id: str, cancel_check, *, read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT) -> bytes | None:
+        """Verify the segment against the provider before reading a bounded prefix."""
+        deadline = time.monotonic() + read_timeout
+        row = self._verified_archive_overview(article, message_id, deadline, cancel_check)
+        if row is None:
+            return None
+        part = row.get('multipart') or {}
         if int(part.get('total') or 0) < 2 or part.get('part') != 1 or row['bytes'] <= ARCHIVE_HEADER_WIRE_LIMIT + 16 * 1024:
             return b''
         response = self._archive_probe_lines(f'BODY {message_id}', ARCHIVE_HEADER_WIRE_LIMIT, deadline, cancel_check)
@@ -2873,19 +2904,13 @@ class NntpClient:
                 decoded.extend(_decode_yenc_data_line(line))
         return bytes(decoded)
 
-    def sidecar_sample(self, article: int, message_id: str, filename: str, cancel_check) -> bytes:
+    def sidecar_sample(self, article: int, message_id: str, filename: str, cancel_check, *, read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT) -> bytes | None:
         """Read a strictly bounded single-article sidecar (PAR2/SFV/NFO <= 64 KB)."""
-        deadline = time.monotonic() + 4
-        overview = self._archive_overview_lines(article, article, 8 * 1024, deadline, cancel_check)
-        if not next(overview, b'').startswith(b'224 '):
-            return b''
-        record = parse_overview([next(overview, b'')])
-        if next(overview, b'') != b'.' or len(record) != 1:
-            return b''
-        row = record[0]
+        deadline = time.monotonic() + read_timeout
+        row = self._verified_archive_overview(article, message_id, deadline, cancel_check)
+        if row is None:
+            return None
         part = row.get('multipart') or {}
-        if row['article'] != article or normalize_nzb_message_id(row['message_id']) != message_id:
-            return b''
         extension = str((row.get('media') or {}).get('extension') or '').casefold()
         if extension not in {'par2', 'sfv', 'nfo', 'txt'} or Path(filename).suffix.casefold() != f'.{extension}':
             return b''
@@ -2893,7 +2918,7 @@ class NntpClient:
             return b''
         response = self._archive_probe_lines(f'BODY {message_id}', ARCHIVE_HEADER_WIRE_LIMIT, deadline, cancel_check)
         if not next(response, b'').startswith(b'222 '):
-            return b''
+            raise NntpError('Archive sidecar is unavailable on this provider')
         decoded = bytearray()
         plain = bytearray()
         in_yenc = False
@@ -5053,7 +5078,7 @@ def _probe_archive_metadata(provider: dict[str, Any], group: str, item: dict[str
             client.connect(cancel_check=cancel_check)
             client.group(group)
             prefix = client.archive_header_sample(article, message_id, cancel_check or (lambda: None))
-        names, source = _parse_archive_prefix_filenames(prefix)
+        names, source = _parse_archive_prefix_filenames(prefix or b'')
         return names[:100], source if names else ""
     except ConnectionSlotBusy:
         raise  # not an answer, so it must not be remembered as "no names"
@@ -6056,14 +6081,90 @@ _provider_reconnect_lock = threading.Lock()
 _providers_reconnecting: set[str] = set()
 
 
+def _archive_contents_positive(payload):
+    return payload.get('names') or payload.get('title') or payload.get('coverage') in {'complete', 'partial', 'password_required'}
+
+
+def _archive_contents_fresh(entry, now):
+    ttl = ARCHIVE_CONTENTS_POSITIVE_TTL_SECONDS if _archive_contents_positive(entry['payload']) else ARCHIVE_CONTENTS_NEGATIVE_TTL_SECONDS
+    return 0 <= now - entry['ts'] < ttl
+
+
+def _load_archive_contents_locked():
+    global _ARCHIVE_CONTENTS_DISK_LOADED
+    if _ARCHIVE_CONTENTS_DISK_LOADED:
+        return
+    _ARCHIVE_CONTENTS_DISK_LOADED = True
+    try:
+        if ARCHIVE_CONTENTS_CACHE_FILE.stat().st_size > ARCHIVE_CONTENTS_DISK_MAX_BYTES:
+            return
+        raw = json_read(ARCHIVE_CONTENTS_CACHE_FILE, {})
+    except OSError:
+        return
+    if not isinstance(raw, dict) or raw.get('version') != 1 or not isinstance(raw.get('entries'), list):
+        return
+    now = time.time()
+    for row in raw['entries'][-ARCHIVE_CONTENTS_DISK_MAX_ENTRIES:]:
+        if not isinstance(row, dict):
+            continue
+        key, payload = row.get('key'), row.get('payload')
+        if (isinstance(key, list) and len(key) in (1, 3) and all(isinstance(k, str) for k in key)
+                and isinstance(payload, dict) and isinstance(payload.get('coverage'), str)
+                and isinstance(row.get('ts'), (float, int)) and _archive_contents_fresh(row, now)):
+            _ARCHIVE_CONTENTS_CACHE[tuple(key)] = {'payload': payload, 'ts': row['ts']}
+
+
+def _expire_archive_contents_locked(now):
+    for key in [k for k, entry in _ARCHIVE_CONTENTS_CACHE.items() if not _archive_contents_fresh(entry, now)]:
+        del _ARCHIVE_CONTENTS_CACHE[key]
+
+
+def _schedule_archive_contents_save_locked():
+    global _ARCHIVE_CONTENTS_SAVE_TIMER
+    if _ARCHIVE_CONTENTS_SAVE_TIMER is None:
+        _ARCHIVE_CONTENTS_SAVE_TIMER = threading.Timer(10, _save_archive_contents_cache)
+        _ARCHIVE_CONTENTS_SAVE_TIMER.daemon = True
+        _ARCHIVE_CONTENTS_SAVE_TIMER.start()
+
+
+def _save_archive_contents_cache(force=False):
+    global _ARCHIVE_CONTENTS_SAVE_TIMER
+    with _ARCHIVE_CONTENTS_SAVE_LOCK:
+        with _ARCHIVE_CONTENTS_LOCK:
+            if not _ARCHIVE_CONTENTS_DISK_LOADED or (not force and _ARCHIVE_CONTENTS_SAVE_TIMER is None):
+                return
+            if _ARCHIVE_CONTENTS_SAVE_TIMER is not None:
+                _ARCHIVE_CONTENTS_SAVE_TIMER.cancel()
+                _ARCHIVE_CONTENTS_SAVE_TIMER = None
+            _expire_archive_contents_locked(time.time())
+            entries = list(_ARCHIVE_CONTENTS_CACHE.items())[-ARCHIVE_CONTENTS_DISK_MAX_ENTRIES:]
+        # ASCII JSON makes the byte count exact, including escaped Unicode names.
+        prefix, suffix = '{"version":1,"entries":[', ']}'
+        size = len(prefix) + len(suffix)
+        pieces = []
+        for key, entry in reversed(entries):
+            piece = json.dumps({'key': key, **entry}, separators=(',', ':'))
+            size += len(piece) + bool(pieces)
+            if size > ARCHIVE_CONTENTS_DISK_MAX_BYTES:
+                break
+            pieces.append(piece)
+        try:
+            _atomic_text_write(ARCHIVE_CONTENTS_CACHE_FILE, prefix + ','.join(reversed(pieces)) + suffix)
+        except OSError as exc:
+            DIAGNOSTICS.event('warning', 'archive-inspection', f'Archive contents could not be saved: {exc}')
+            with _ARCHIVE_CONTENTS_LOCK:
+                _schedule_archive_contents_save_locked()
+
+
 def _clear_archive_inspection_caches(provider_ids: set[str] | None = None) -> None:
+    global _ARCHIVE_CONTENTS_DISK_LOADED
     keys = {_provider_account_key(provider_by_id(pid)) for pid in (provider_ids or ()) if any(p.get("id") == pid for p in get_providers())}
-    with _ARCHIVE_CONTENTS_LOCK:
-        if not provider_ids:
-            _ARCHIVE_CONTENTS_CACHE.clear()
-        else:
-            for k in [key for key in _ARCHIVE_CONTENTS_CACHE if key[0] in provider_ids]:
-                _ARCHIVE_CONTENTS_CACHE.pop(k, None)
+    if provider_ids is None:
+        with _ARCHIVE_CONTENTS_SAVE_LOCK:
+            with _ARCHIVE_CONTENTS_LOCK:
+                _ARCHIVE_CONTENTS_CACHE.clear()
+                _ARCHIVE_CONTENTS_DISK_LOADED = True
+            ARCHIVE_CONTENTS_CACHE_FILE.unlink(missing_ok=True)
     with _ARCHIVE_AVAILABILITY_LOCK:
         if not provider_ids:
             _ARCHIVE_AVAILABILITY_CACHE.clear()
@@ -17557,59 +17658,76 @@ class AppHandler(SimpleHTTPRequestHandler):
             and re.fullmatch(r'<[!-;=?-~]{1,250}>', sidecar_target)
             and Path(sidecar_filename).suffix.casefold() in {'.par2', '.sfv', '.nfo', '.txt'}
         )
-        cache_key = (provider_id, _provider_group_cache_signature(provider), group, article, target,
-                     (sidecar_article, sidecar_target, sidecar_filename) if valid_sidecar else None)
-        now = time.monotonic()
+        cache_key = (target, sidecar_target, sidecar_filename.casefold()) if valid_sidecar else (target,)
         with _ARCHIVE_CONTENTS_LOCK:
-            cached = _ARCHIVE_CONTENTS_CACHE.get(cache_key)
-            if cached and now - cached['ts'] <= ARCHIVE_CONTENTS_CACHE_TTL_SECONDS:
+            _load_archive_contents_locked()
+            entry = _ARCHIVE_CONTENTS_CACHE.get(cache_key)
+            cached_payload = None
+            if entry and _archive_contents_fresh(entry, time.time()):
                 _ARCHIVE_CONTENTS_CACHE.move_to_end(cache_key)
-                cached_payload = cached['payload']
-            else:
-                cached_payload = None
+                cached_payload = entry['payload']
         if cached_payload is not None:
             check()
             return self._json(200, {**cached_payload, 'cached': True})
-        if not _claim_archive_inspection(check, background=background):
-            return self._json(429, {'error': 'Another archive inspection is running. Try again shortly.'})
         connection = getattr(self, 'connection', None)
-        try:
+        with ExitStack() as stack:
+            if connection:
+                stack.enter_context(check.watch_disconnect(connection))
+            if not _claim_archive_inspection(check, background=background):
+                return self._json(429, {'error': 'Another archive inspection is running. Try again shortly.'})
+            stack.callback(_release_archive_inspection, background=background)
+            cacheable = True
+
             def sample_metadata(sidecar_first):
+                nonlocal cacheable
                 # A bounded BODY read can leave unread lines. Close this connection
                 # before sending any new OVER or BODY command.
                 check()
-                client = browse_client(provider, SLOT_WORK if background else SLOT_CLICK, timeout=5, probe_capabilities=False)
+                client = browse_client(provider, SLOT_WORK if background else SLOT_CLICK,
+                                       wait=ARCHIVE_INSPECTION_BG_WAIT_SECONDS if background else None,
+                                       timeout=ARCHIVE_INSPECTION_CONNECT_TIMEOUT, probe_capabilities=False)
                 try:
                     with check.track(client), _track_interactive_client(provider_id, client):
                         client.connect(cancel_check=check)
                         client.group(group)
                         if sidecar_first:
-                            raw = client.sidecar_sample(sidecar_article, sidecar_target, sidecar_filename, check)
-                            return _inspect_sidecar_bytes(raw, sidecar_filename)
-                        return _inspect_archive_prefix(client.archive_header_sample(article, target, check))
+                            raw = client.sidecar_sample(sidecar_article, sidecar_target, sidecar_filename, check,
+                                                        read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT)
+                            cacheable = cacheable and raw is not None
+                            return _inspect_sidecar_bytes(raw or b'', sidecar_filename)
+                        raw = client.archive_header_sample(article, target, check, read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT)
+                        cacheable = cacheable and raw is not None
+                        return _inspect_archive_prefix(raw or b'')
                 finally:
                     client.abort()
                     client.close()
 
-            with (check.watch_disconnect(connection) if connection else nullcontext()):
-                sidecar_info = {}
-                if valid_sidecar:
-                    try:
-                        sidecar_info = sample_metadata(True)
-                    except (NntpError, OSError):
-                        check()
-                if sidecar_info.get('names'):
+            sidecar_info = {}
+            if valid_sidecar:
+                try:
+                    sidecar_info = sample_metadata(True)
+                except ConnectionSlotBusy:
+                    check()
+                    return self._json(429, {'error': 'Provider connections are busy. Try again shortly.'})
+                except (NntpError, OSError):
+                    cacheable = False
+                    check()
+            if sidecar_info.get('names'):
+                info = sidecar_info
+            else:
+                try:
+                    info = sample_metadata(False)
+                except ConnectionSlotBusy:
+                    check()
+                    return self._json(429, {'error': 'Provider connections are busy. Try again shortly.'})
+                except (NntpError, OSError):
+                    cacheable = False
+                    check()
+                    if not sidecar_info.get('title'):
+                        raise
                     info = sidecar_info
-                else:
-                    try:
-                        info = sample_metadata(False)
-                    except (NntpError, OSError):
-                        check()
-                        if not sidecar_info.get('title'):
-                            raise
-                        info = sidecar_info
-                    if sidecar_info.get('title'):
-                        info = {**info, 'title': sidecar_info['title'], 'title_source': sidecar_info['source']}
+                if sidecar_info.get('title'):
+                    info = {**info, 'title': sidecar_info['title'], 'title_source': sidecar_info['source']}
             check()
             names = list(info.get('names') or [])[:100]
             entries = list(info.get('entries') or [])[:100]
@@ -17624,15 +17742,17 @@ class AppHandler(SimpleHTTPRequestHandler):
                 'reason': str(info.get('reason') or ('' if names else 'No file list was found within the header sample.')),
                 'cached': False,
             }
-            if names or payload['coverage'] in {'complete', 'partial', 'password_required'}:
+            if cacheable and (_archive_contents_positive(payload) or payload['coverage'] == 'unavailable'):
                 with _ARCHIVE_CONTENTS_LOCK:
-                    _ARCHIVE_CONTENTS_CACHE[cache_key] = {'ts': time.monotonic(), 'payload': payload}
+                    check()
+                    _ARCHIVE_CONTENTS_CACHE[cache_key] = {'ts': time.time(), 'payload': payload}
                     _ARCHIVE_CONTENTS_CACHE.move_to_end(cache_key)
-                    while len(_ARCHIVE_CONTENTS_CACHE) > ARCHIVE_CONTENTS_CACHE_MAX:
+                    if len(_ARCHIVE_CONTENTS_CACHE) > ARCHIVE_CONTENTS_DISK_MAX_ENTRIES:
+                        _expire_archive_contents_locked(time.time())
+                    while len(_ARCHIVE_CONTENTS_CACHE) > ARCHIVE_CONTENTS_DISK_MAX_ENTRIES:
                         _ARCHIVE_CONTENTS_CACHE.popitem(last=False)
+                    _schedule_archive_contents_save_locked()
             return self._json(200, payload)
-        finally:
-            _release_archive_inspection(background=background)
 
     def archive_availability_api(self, data: dict[str, Any]):
         provider_id = str(data.get('provider_id') or '').strip()
@@ -19208,6 +19328,7 @@ def main():
         httpd.server_close()
         if DATA_DIR.is_dir():
             _save_name_resolution_cache()
+            _save_archive_contents_cache(force=True)
         if THUMB_CACHE_DIR.is_dir():
             _thumbnail_catalog_save()
         if port_file:

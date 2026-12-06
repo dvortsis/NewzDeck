@@ -2,12 +2,16 @@
 """Newsgroups stability checks. Each test names the review item it protects."""
 import contextlib
 import io
+import json
 import os
 import socket
 import struct
 import sys
 import threading
 import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 import newsgroups_fixture as fx
 
@@ -1828,6 +1832,224 @@ def t3_a_leftover_temporary_file_is_removed_later():
     os.utime(old, (day_ago, day_ago))
     S.cleanup_preview_cache(force=True)
     check(not old.exists(), 'the leftover file is still there')
+
+
+def archive_fixture(**options):
+    S._clear_archive_inspection_caches()
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w') as archive:
+        archive.writestr('Poster.pdf', b'poster')
+    content = stream.getvalue().ljust(100000, b'x')
+    archive_wire = fx.wire(fx.yenc(content, 'set.zip', total=2, size=200000))
+
+    def row(number):
+        if number == 2:
+            return fx.header_row(number, '"set.sfv" yEnc (1/1)', size=25)
+        return fx.header_row(number, '"set.zip" yEnc (1/2)')
+
+    def body(target):
+        if target == archive_id(2):
+            return [b'Sidecar.pdf 12345678']
+        if target == archive_id(3):
+            return [b'no archive metadata']
+        return archive_wire
+
+    provider = fx.FakeProvider(row=row, body=body, **options)
+    client = fx.Client(S, provider, connections=2)
+    token = f'a4fixture.{fx.Client.made}'
+    S.register_browse_session('p', client.group, token)
+
+    def inspect(number, **extras):
+        return client.post('/api/articles/archive-contents', {
+            'provider_id': 'p', 'group': client.group, 'browse_session': token,
+            'article': number, 'message_id': archive_id(number), **extras})
+    return provider, inspect
+
+
+def archive_id(number):
+    return f'<{number:024x}@n.invalid>'
+
+
+def reload_archive_cache():
+    with S._ARCHIVE_CONTENTS_LOCK:
+        S._ARCHIVE_CONTENTS_CACHE.clear()
+        S._ARCHIVE_CONTENTS_DISK_LOADED = False
+
+
+@test
+def a4_disk_hit_by_message_id():
+    provider, inspect = archive_fixture()
+    status, first = inspect(1)
+    check(status == 200 and first['names'] == ['Poster.pdf'] and not first['cached'], first)
+    S._save_archive_contents_cache(force=True)
+    disk = json.loads(S.ARCHIVE_CONTENTS_CACHE_FILE.read_bytes())
+    check(disk['version'] == 1 and disk['entries'][0]['key'] == [archive_id(1)], disk)
+    reload_archive_cache()
+    provider.log.clear()
+    status, second = inspect(99, message_id=archive_id(1)[1:-1])
+    check(status == 200 and second == {**first, 'cached': True} and not provider.log, second)
+
+
+@test
+def a4_positive_and_negative_expiry():
+    provider, inspect = archive_fixture()
+    check(inspect(1)[1]['names'])
+    check(inspect(3)[1]['coverage'] == 'unavailable')
+    S._save_archive_contents_cache(force=True)
+    reload_archive_cache()
+    provider.log.clear()
+    now = time.time()
+    with patch.object(S.time, 'time', return_value=now + 86300):
+        check(inspect(3)[1]['cached'] and not provider.log)
+    with patch.object(S.time, 'time', return_value=now + 86401):
+        check(inspect(1)[1]['cached'] and not provider.log)
+        check(not inspect(3)[1]['cached'] and provider.commands('BODY'))
+    provider.log.clear()
+    with patch.object(S.time, 'time', return_value=now + 90 * 86400 + 1):
+        check(not inspect(1)[1]['cached'] and provider.commands('BODY'))
+
+
+@test
+def a4_failed_and_unverified_probes_retry():
+    provider, inspect = archive_fixture()
+    provider.cut_body = 1
+    check(inspect(1)[0] != 200, 'truncated BODY treated as complete')
+    check(not inspect(1)[1]['cached'])
+    for _ in range(2):
+        provider.log.clear()
+        check(inspect(4, message_id=archive_id(5))[1]['coverage'] == 'unavailable')
+        check(provider.commands('OVER') and not provider.commands('BODY'))
+    # A failed sidecar may fall back to a clean archive answer. Retry the sidecar later.
+    sidecar = {'article': 2, 'filename': 'set.sfv', 'message_id': archive_id(2)}
+    body = provider.body
+    provider.body = lambda target: None if target == archive_id(2) else body(target)
+    check(inspect(3, sidecar=sidecar)[1]['coverage'] == 'unavailable')
+    provider.body = body
+    check(inspect(3, sidecar=sidecar)[1]['names'] == ['Sidecar.pdf'])
+
+
+@test
+def a4_late_sidecar_improves_cached_negative():
+    provider, inspect = archive_fixture()
+    check(inspect(3)[1]['coverage'] == 'unavailable')
+    sidecar = {'article': 2, 'filename': 'set.sfv', 'message_id': archive_id(2)}
+    check(inspect(3, sidecar=sidecar)[1]['names'] == ['Sidecar.pdf'])
+    S._save_archive_contents_cache(force=True)
+    reload_archive_cache()
+    provider.log.clear()
+    check(inspect(3)[1]['cached'])
+    check(inspect(3, sidecar={**sidecar, 'filename': 'SET.SFV'})[1]['cached'])
+    check(not provider.log)
+
+
+@test
+def a4_disk_byte_limit_keeps_recently_used_entries():
+    provider, inspect = archive_fixture()
+    for number in (1, 4, 5):
+        check(inspect(number)[1]['names'])
+    check(inspect(1)[1]['cached'])
+    S._save_archive_contents_cache(force=True)
+    cap = S.ARCHIVE_CONTENTS_CACHE_FILE.stat().st_size - 1
+    with patch.object(S, 'ARCHIVE_CONTENTS_DISK_MAX_BYTES', cap):
+        S._save_archive_contents_cache(force=True)
+        raw = S.ARCHIVE_CONTENTS_CACHE_FILE.read_bytes()
+        check(len(raw) <= cap)
+        check([entry['key'] for entry in json.loads(raw)['entries']] == [[archive_id(5)], [archive_id(1)]])
+        reload_archive_cache()
+        provider.log.clear()
+        check(inspect(1)[1]['cached'] and not provider.log)
+        check(not inspect(4)[1]['cached'] and provider.commands('BODY'))
+
+
+@test
+def a4_concurrent_requests_obey_account_budget():
+    provider, inspect = archive_fixture(max_connections=2, delay=0.04)
+    start = threading.Barrier(4)
+
+    def fetch(number):
+        start.wait(3)
+        return inspect(number)
+    with patch.object(S.DOWNLOAD_MANAGER, 'recently_idle', return_value=True, create=True), ThreadPoolExecutor(4) as workers:
+        results = list(workers.map(fetch, (1, 4, 5, 6)))
+    check(all(status == 200 and data['names'] == ['Poster.pdf'] for status, data in results), results)
+    check(provider.peak == 2 and provider.refused == 0, (provider.peak, provider.refused))
+
+
+@test
+def a4_gate_reserves_foreground_and_prioritizes_queued_clicks():
+    noop = lambda: None
+    order = []
+
+    def waiter(background, ready):
+        check(S._claim_archive_inspection(ready.set, background=background))
+        try:
+            order.append(background)
+        finally:
+            S._release_archive_inspection(background=background)
+
+    # Three background jobs saturate their own lane. A click still enters immediately.
+    for _ in range(3):
+        check(S._claim_archive_inspection(noop, background=True))
+    bg_ready, fg_ready = threading.Event(), threading.Event()
+    with ThreadPoolExecutor(2) as workers:
+        bg = workers.submit(waiter, True, bg_ready)
+        check(bg_ready.wait(2))
+        check(S._claim_archive_inspection(noop))
+        fg = workers.submit(waiter, False, fg_ready)
+        check(fg_ready.wait(2))
+        S._release_archive_inspection(background=True)
+        fg.result(2)
+        bg.result(2)
+    S._release_archive_inspection()
+    for _ in range(2):
+        S._release_archive_inspection(background=True)
+    check(order == [False, True], order)
+
+
+@test
+def a4_queue_cancellation_and_backpressure():
+    provider, inspect = archive_fixture()
+    noop = lambda: None
+    entered, cancel = threading.Event(), threading.Event()
+
+    def check_cancelled():
+        entered.set()
+        if cancel.is_set():
+            raise S.BrowseSessionCancelled('test cancellation')
+
+    with contextlib.ExitStack() as held:
+        for _ in range(4):
+            check(S._claim_archive_inspection(noop))
+            held.callback(S._release_archive_inspection)
+        with ThreadPoolExecutor(1) as workers:
+            waiting = workers.submit(S._claim_archive_inspection, check_cancelled)
+            check(entered.wait(2))
+            with patch.object(S, 'ARCHIVE_INSPECTION_MAX_WAITING', 1):
+                check(inspect(1, background=True)[0] == 429)
+            cancel.set()
+            try:
+                waiting.result(1)
+            except S.BrowseSessionCancelled:
+                pass
+            else:
+                raise AssertionError('queued cancellation was ignored')
+        with patch.object(S, 'ARCHIVE_INSPECTION_BG_WAIT_SECONDS', 0.05):
+            check(inspect(1, background=True)[0] == 429)
+    check(not provider.log, 'queued work opened a connection')
+    with patch.object(S.NntpClient, 'connect', side_effect=S.ConnectionSlotBusy()):
+        check(inspect(1, background=True)[0] == 429)
+    check(not inspect(1)[1]['cached'])
+
+
+@test
+def a4_slow_connect_preserves_read_budget():
+    provider, inspect = archive_fixture(delay=0.12)
+    # Greeting, login and GROUP take longer than the entire read allowance.
+    with patch.object(S, 'ARCHIVE_INSPECTION_READ_TIMEOUT', 0.42):
+        check(inspect(1)[1]['names'] == ['Poster.pdf'])
+    with patch.object(S, 'ARCHIVE_INSPECTION_READ_TIMEOUT', 0.03):
+        check(inspect(4)[0] != 200)
+    check(not inspect(4)[1]['cached'], 'read timeout was cached')
 
 
 def main():

@@ -2081,14 +2081,16 @@ function changeArticleSort(){
   loadArticles({page:1});
 }
 const backgroundArchiveRows=new WeakMap();
+const backgroundArchiveControllers=new Set();
 let backgroundTimer=null, backgroundRequest=null, backgroundScan=null, archiveForegroundCount=0;
 function cancelBackgroundDetails(kind){
   clearTimeout(backgroundTimer);backgroundTimer=null;
+  if(!kind||kind==='archive')for(const controller of backgroundArchiveControllers)controller.abort();
   if(backgroundRequest&&(!kind||backgroundRequest.kind===kind))backgroundRequest.controller.abort();
   updateBrowseStop();
 }
 function scheduleBackgroundDetails(delay=450){
-  if(backgroundTimer||backgroundRequest||!activeBrowseSession||!state.articles.length||
+  if(backgroundTimer||backgroundRequest||backgroundArchiveControllers.size>=3||!activeBrowseSession||!state.articles.length||
     document.hidden||state.browseStopped||state.viewerOpen||state.activeView!=='browse'||state.searchMode)return;
   backgroundTimer=setTimeout(warmBackgroundDetails,delay);
 }
@@ -2128,7 +2130,7 @@ function visibleArchiveCandidate(){
 async function warmBackgroundDetails(){
   backgroundTimer=null;
   const session=activeBrowseSession,provider=state.providers.find(item=>item.id===state.providerId);
-  if(!session||!provider||Number(provider.connections||0)<3||document.hidden||state.browseStopped||state.viewerOpen||
+  if(backgroundRequest||backgroundArchiveControllers.size>=3||!session||!provider||Number(provider.connections||0)<3||document.hidden||state.browseStopped||state.viewerOpen||
     state.activeView!=='browse'||state.searchMode||state.browseOfflineIndex||activeDownloadTraffic()||
     state.thumbActive||state.thumbQueue.length||archiveForegroundCount||
     Date.now()-Number(state.lastBrowseScrollTs||0)<500||photoGalleryNeedsProviderPassword())return;
@@ -2137,19 +2139,28 @@ async function warmBackgroundDetails(){
   if(backgroundScan?.session!==session)backgroundScan={session,items,position:0,attempted:new WeakSet()};
   if(backgroundScan.items!==items){backgroundScan.items=items;backgroundScan.position=0;}
   const scan=backgroundScan;
-  let candidate=visibleArchiveCandidate(),fromCatalogue=false;
-  const end=Math.min(items.length,scan.position+128);
-  while(!candidate&&scan.position<end){
-    candidate=backgroundCandidate(items[scan.position++]);
-    fromCatalogue=!!candidate;
+  const pending=[];
+  const limit=isArchiveMode()?3:1;
+  while(!backgroundRequest&&backgroundArchiveControllers.size<limit){
+    let candidate=visibleArchiveCandidate();
+    const start=scan.position,end=Math.min(items.length,start+128);
+    while(!candidate&&scan.position<end)candidate=backgroundCandidate(items[scan.position++]);
+    if(!candidate){if(scan.position<items.length)scheduleBackgroundDetails();break;}
+    if(candidate.kind==='thumbnail'&&backgroundArchiveControllers.size){
+      scan.position=start;
+      break;
+    }
+    pending.push(warmBackgroundCandidate(candidate,scan,provider,session,start));
   }
-  if(!candidate){if(scan.position<items.length)scheduleBackgroundDetails();return;}
-
+  await Promise.all(pending);
+}
+async function warmBackgroundCandidate(candidate,scan,provider,session,start){
   const {a,kind,key,group}=candidate,controller=new AbortController(),parent=session.controller.signal;
   const abort=()=>controller.abort();
   parent.addEventListener('abort',abort,{once:true});
-  backgroundRequest={controller,kind};
-  const options={signal:controller.signal,timeoutMs:8000};
+  if(kind==='archive')backgroundArchiveControllers.add(controller);
+  else backgroundRequest={controller,kind};
+  const options={signal:controller.signal,timeoutMs:kind==='archive'?45000:8000};
   let retry=false;
   scan.attempted.add(a);
   updateBrowseStop();
@@ -2184,9 +2195,10 @@ async function warmBackgroundDetails(){
     if(kind==='thumbnail'&&(retry||controller.signal.aborted))state.speculativeThumbStats.cancelled++;
     if(retry&&session===activeBrowseSession){
       scan.attempted.delete(a);
-      if(fromCatalogue&&scan.items===state.articles)scan.position--;
+      if(scan.items===state.articles)scan.position=Math.min(scan.position,start);
     }
-    backgroundRequest=null;
+    if(kind==='archive')backgroundArchiveControllers.delete(controller);
+    else backgroundRequest=null;
     updateBrowseStop();
   }
   scheduleBackgroundDetails(retry?1600:450);
@@ -2386,7 +2398,7 @@ async function loadOlderArticles({automatic=false}={}){
 }
 function updateBrowseStop(){
   const stop=$('stopBrowseBtn');
-  if(stop)stop.classList.toggle('hidden',!browseForegroundLoading&&!state.continuousLoading&&!state.smartBinaryPending&&!catalogueTimer&&!state.browseRequestsInFlight&&!backgroundRequest&&!state.thumbActive&&!state.thumbQueue.length);
+  if(stop)stop.classList.toggle('hidden',!browseForegroundLoading&&!state.continuousLoading&&!state.smartBinaryPending&&!catalogueTimer&&!state.browseRequestsInFlight&&!backgroundRequest&&!backgroundArchiveControllers.size&&!state.thumbActive&&!state.thumbQueue.length);
 }
 function stopBrowse({render=true}={}){
   cancelBackgroundDetails();
@@ -4411,7 +4423,7 @@ async function inspectArchiveContents(group,members,button){
   if(!a)return;
   if(!session||state.browseStopped){status.textContent='Refresh the group to inspect archive contents.';return}
   button.disabled=true;status.textContent='Reading archive header…';
-  const action=archiveActionAbort(status,18000);
+  const action=archiveActionAbort(status,45000);
   try{
     const result=await fetchArchiveContents(a,group,action.options);
     if(!result||session!==activeBrowseSession)return;
@@ -4752,7 +4764,7 @@ function queueThumbnail(index,priority=1,distance=0,role='item',options=null){
   if(state.unsupportedMediaKeys.has(pkey))return false;
   const cached=a.media.kind==='image'?state.imageThumbCache.get(pkey):state.videoThumbCache.get(pkey);
   if(cached?.url){if(role==='set-cover')updateMediaSetCoverDom({index,setKey,browseSession,sourceArticleKey:articleKey(a)},index,cached,articleKey(a));else updateThumbnailDom(index,cached,role);return false}
-  if(priority===0&&backgroundRequest)cancelBackgroundDetails();
+  if(priority===0&&(backgroundRequest||backgroundArchiveControllers.size))cancelBackgroundDetails();
   if(role==='set-cover'){
     const existing=state.thumbQueue.find(t=>t.qkey===qkey);
     if(existing){

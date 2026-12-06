@@ -320,4 +320,45 @@ async function videoFrames() {
   assert(vm.runInContext('POSTER_KEYS.size', ctx) <= 10000, 'the remembered answers stay limited');
 }
 
-thumbnailChannel().then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
+// A4: open visible rows go first, three requests overlap, and Stop aborts the batch.
+async function archiveWarming() {
+  const articles = Array.from({length: 6}, (_, id) => ({
+    id, segment_total: 2, segments: [{part: 1, article: id + 1, message_id: '<a@test>'}],
+  }));
+  const rows = articles.slice(1).map(a => ({
+    a, open: a.id === 4,
+    getBoundingClientRect: () => a.id === 1 ? {top: -20, bottom: -5} : {top: 1, bottom: 9},
+  }));
+  const calls = [], time = clock();
+  let stopHidden = true;
+  const state = {articles, providerId: 'p', providers: [{id: 'p', connections: 8}],
+    activeView: 'browse', thumbQueue: [], thumbQueued: new Set()};
+  const ctx = {state, rows, ...time, AbortController, document: {hidden: false}, browseEdits: new Map(),
+    $: () => ({classList: {toggle: (_, hidden) => { stopHidden = hidden; }}}),
+    els: {articlesList: {getBoundingClientRect: () => ({top: 0, bottom: 10}), querySelectorAll: () => rows}},
+    activeBrowseSession: {controller: new AbortController()}, browseForegroundLoading: false, catalogueTimer: null,
+    activeDownloadTraffic: () => false, photoGalleryNeedsProviderPassword: () => false,
+    isArchiveMode: () => true, isSpamFiltered: () => false, isPosterBlocked: () => false,
+    binarySetDescriptor: () => ({family: 'ZIP', order: 1}), archiveSampleMember: members => members[0],
+    archiveSidecarCandidate: () => null, cancelBrowseSession() {}, pauseAutomaticBrowse() {}, setArticleLoading() {},
+    fetchArchiveContents(a, group, {signal}) {
+      calls.push({id: a.id, signal});
+      return new Promise(resolve => signal.addEventListener('abort', () => resolve(null), {once: true}));
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(source('const backgroundArchiveRows=', 'let catalogueTimer=')
+    + source('function updateBrowseStop()', 'function updateArticlePaging()'), ctx);
+  vm.runInContext('for(const row of rows)backgroundArchiveRows.set(row,{members:[{a:row.a}],group:{related:[]}})', ctx);
+  const batch = ctx.warmBackgroundDetails();
+  await ctx.warmBackgroundDetails();
+  assert.deepStrictEqual(calls.map(c => c.id), [4, 2, 3]);
+  assert.strictEqual(stopHidden, false);
+  ctx.stopBrowse({render: false});
+  assert(calls.every(c => c.signal.aborted));
+  await batch;
+  assert.strictEqual(stopHidden, true);
+  assert.strictEqual(time.pending, 0);
+}
+
+archiveWarming().then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
