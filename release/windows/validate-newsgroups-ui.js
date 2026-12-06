@@ -387,7 +387,7 @@ async function archiveWarming() {
     activeDownloadTraffic: () => false, photoGalleryNeedsProviderPassword: () => false,
     isArchiveMode: () => true, isSpamFiltered: () => false, isPosterBlocked: () => false,
     binarySetDescriptor: () => ({family: 'ZIP', order: 1}),
-    archiveSidecarCandidate: () => null, cancelBrowseSession() {}, pauseAutomaticBrowse() {}, setArticleLoading() {},
+    archiveSidecarCandidate: () => null, cancelBrowseSession() {}, pauseAutomaticBrowse() {}, setArticleLoading() {}, scheduleBrowseLiveStatus() {},
     fetchArchiveContents(a, group, {signal}) {
       calls.push({id: a.id, signal});
       return new Promise(resolve => signal.addEventListener('abort', () => resolve(null), {once: true}));
@@ -395,7 +395,7 @@ async function archiveWarming() {
   };
   vm.createContext(ctx);
   vm.runInContext(source('const backgroundArchiveRows=', 'let catalogueTimer=')
-    + source('function updateBrowseStop()', 'function updateArticlePaging()')
+    + source('function updateBrowseStop()', '// Live status on the page:')
     + source('function archiveSampleEligible(', 'function archiveSidecarCandidate('), ctx);
   vm.runInContext('for(const row of rows)backgroundArchiveRows.set(row,{members:[{a:row.a,descriptor:binarySetDescriptor(row.a)}],group:{related:[]}})', ctx);
   const batch = ctx.warmBackgroundDetails();
@@ -640,6 +640,180 @@ async function resumeSearch(){
   assert.strictEqual(tab.view.browse_anchor,undefined,'a copy for another group is ignored');
 }
 
+// F5: the page shows working, paused (and why) or idle, with header speed and browser memory.
+{
+  const time = clock(), n = v => v.toLocaleString(), writes = { className: 0, title: 0, label: 0, metrics: 0 };
+  const prop = (target, key, counter) => { let value = ''; Object.defineProperty(target, key, { get: () => value, set: v => { value = v; writes[counter]++; } }); return target; };
+  const label = prop({}, 'textContent', 'label'), metrics = prop({}, 'textContent', 'metrics');
+  const chip = prop(prop({ children: [label, metrics] }, 'className', 'className'), 'title', 'title');
+  let chipShown = true, lookups = 0, batchFull = false, hasNext = true, downloading = false, connections = 5;
+  const state = { selectedGroup: 'alt.one', providerId: 'p', searchMode: false, articles: { length: 1200 }, thumbActive: 0, thumbQueue: [],
+    continuousLoading: false, smartBinaryPending: false, browseStopped: false, continuousMode: true, browseRequestsInFlight: 0 };
+  const summary = { html: '', writes: 0, get innerHTML() { return this.html; }, set innerHTML(v) { this.html = v; this.writes++; }, classList: { remove() {} } };
+  const ctx = { state, ...time, document: { hidden: false }, els: { articleSummary: summary, articlesList: { classList: { add() {} } } },
+    $: id => { if (id !== 'browseLiveStatus') return null; lookups++; return chipShown ? chip : null; },
+    groupStateKey: () => `${state.providerId}::${state.selectedGroup}`, escapeHtml: s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`),
+    browseForegroundLoading: false, jumpDateRequest: null, backgroundRequest: null, backgroundArchiveControllers: new Set(),
+    autoBrowseDemand: { paused: false, failures: 0, retryAt: 0 }, catalogueTimer: null,
+    browseBatchFull: () => batchFull, hasNextBrowsePage: () => hasNext, activeDownloadTraffic: () => downloading,
+    effectivePreviewProvider: () => ({ connections }) };
+  vm.createContext(ctx);
+  vm.runInContext(source('const BROWSE_SPEED_SAMPLES=', 'function updateArticlePaging('), ctx);
+  const status = () => ctx.browseLiveStatusModel(ctx.browseLiveStatusInputs());
+  const is = (expected, message) => { const s = status(); assert.deepStrictEqual([s.state, s.label], expected, message); return s; };
+
+  is(['idle', 'Idle'], 'nothing pending with more headers to read');
+  hasNext = false;
+  is(['idle', 'Caught up'], 'every retained header loaded');
+  hasNext = true;
+
+  // Working, most specific first.
+  ctx.browseForegroundLoading = true; is(['working', 'Loading headers'], 'a foreground page load'); ctx.browseForegroundLoading = false;
+  state.continuousLoading = true; is(['working', 'Loading headers'], 'a continuous page load'); state.continuousLoading = false;
+  ctx.jumpDateRequest = { key: 'p::alt.one' }; is(['working', 'Finding date'], 'a date jump'); ctx.jumpDateRequest = null;
+  state.smartBinaryPending = true; is(['working', 'Scanning'], 'progressive multipart completion'); state.smartBinaryPending = false;
+  ctx.backgroundArchiveControllers.add({}); is(['working', 'Scanning'], 'archive contents in the background'); ctx.backgroundArchiveControllers.clear();
+  state.thumbActive = 6; state.thumbQueue = [1, 2, 3, 4];
+  let s = is(['working', 'Loading thumbs (6 active)'], 'active thumbnails');
+  assert.strictEqual(s.detail, '4 queued');
+  assert.strictEqual(s.speedText, '6 thumbs');
+  batchFull = true;
+  is(['working', 'Loading thumbs (6 active)'], 'work under way beats a pause');
+  state.thumbActive = 0; state.thumbQueue = [];
+
+  // Paused, with the reason.
+  is(['paused', 'Paused (50k window)'], 'the 50,000-post window is full'); batchFull = false;
+  state.browseStopped = true; ctx.autoBrowseDemand.paused = true;
+  is(['paused', 'Paused (stopped)'], 'stopped by the user, though Stop also pauses automatic loading');
+  state.browseStopped = false;
+  is(['paused', 'Paused'], 'automatic loading paused after a failed page');
+  state.continuousMode = false;
+  is(['idle', 'Idle'], 'manual paging is never shown as paused');
+  state.continuousMode = true; ctx.autoBrowseDemand.paused = false;
+  ctx.autoBrowseDemand.retryAt = time.Date.now() + 3200; ctx.catalogueTimer = 7;
+  s = is(['paused', 'Paused (retrying)'], 'a retry is waiting, though its timer is set');
+  assert.strictEqual(s.detail, 'in 4s');
+  ctx.autoBrowseDemand.retryAt = 0;
+  is(['working', 'Loading headers'], 'the next automatic page is due'); ctx.catalogueTimer = null;
+  downloading = true; connections = 2;
+  is(['paused', 'Paused (downloads)'], 'downloads hold a small connection budget');
+  connections = 5;
+  is(['idle', 'Idle'], 'enough connections keep loading going');
+  downloading = false;
+
+  // Header speed: the sum over recent responses, reset on another group.
+  ctx.recordBrowseHeaderSpeed(1420, 1000);
+  assert.strictEqual(status().speedText, `${n(1420)} hdr/s`);
+  for (const [headers, ms] of [[0, 50], [300, 0], [NaN, 100], [undefined, undefined], [Infinity, 10]]) ctx.recordBrowseHeaderSpeed(headers, ms);
+  assert.strictEqual(vm.runInContext('browseHeaderSpeed.samples.length', ctx), 1, 'empty or invalid responses are skipped');
+  ctx.recordBrowseHeaderSpeed(580, 1000);
+  assert.strictEqual(Math.round(ctx.browseHeaderRate()), 1000, 'total headers over total time');
+  for (let i = 0; i < 8; i++) ctx.recordBrowseHeaderSpeed(100, 100);
+  assert.strictEqual(vm.runInContext('browseHeaderSpeed.samples.length', ctx), 6, 'only the last six responses');
+  time.run(31000);
+  assert.strictEqual(status().speedText, '', 'an old speed is not shown when nothing is loading');
+  ctx.browseForegroundLoading = true;
+  assert.strictEqual(status().speedText, `${n(1000)} hdr/s`, 'while loading, the last response still counts');
+  ctx.browseForegroundLoading = false;
+  ctx.recordBrowseHeaderSpeed(300, 100);
+  state.selectedGroup = 'alt.two';
+  assert.strictEqual(ctx.browseHeaderRate(), 0, 'another group has no speed yet');
+  ctx.recordBrowseHeaderSpeed(50, 1000);
+  assert.deepStrictEqual([vm.runInContext('browseHeaderSpeed.samples.length', ctx), status().speedText], [1, '50 hdr/s'], 'the window starts again');
+
+  // Memory, when Chromium shows it.
+  s = status();
+  assert.strictEqual(s.memoryText, '', 'no memory reading, no suffix');
+  assert(!/memory|NaN|N\/A|undefined/i.test(s.tooltip), 'the tooltip leaves memory out');
+  ctx.performance = {};
+  assert.strictEqual(status().memoryText, '', 'another browser without performance.memory');
+  ctx.performance = { memory: { usedJSHeapSize: 142 * 1048576 + 1000 } };
+  s = status();
+  assert.strictEqual(s.memoryText, '142 MB');
+  assert.deepStrictEqual(s.tooltip.split('\n'), ['Idle — Nothing is loading. Load older reads the next headers.', 'Header speed: 50 headers/s',
+    'Thumbnails: 0 active, 0 queued', `Loaded: ${n(1200)} posts`, 'Browser memory: 142 MB']);
+
+  // The chip markup, then in-place updates that leave the rest of the summary alone.
+  const html = ctx.browseLiveStatusHtml(Object.assign(s, { tooltip: 'a "b" <c>' }));
+  assert(html.startsWith('<span class="browse-live-status is-idle" id="browseLiveStatus" title="a &#34;b&#34; &#60;c&#62;"><b>Idle</b><span>50 hdr/s • 142 MB</span>'));
+  const summaryRender = source('function renderArticleSummary(', 'function clearPreviewUnavailableForGroup(');
+  assert(summaryRender.includes('innerHTML=`${liveChip}${offlineBadge}${modeChip}'), 'the summary renders the chip first, beside the mode chips');
+  assert(summaryRender.indexOf('ensureBrowseLiveTick()') > summaryRender.indexOf('innerHTML='));
+  ctx.updateBrowseLiveStatus();
+  assert.deepStrictEqual([chip.className, label.textContent, metrics.textContent], ['browse-live-status is-idle', 'Idle', '50 hdr/s • 142 MB']);
+  for (const key in writes) writes[key] = 0;
+  ctx.updateBrowseLiveStatus();
+  assert.deepStrictEqual(writes, { className: 0, title: 0, label: 0, metrics: 0 }, 'nothing changed, nothing written');
+  ctx.performance.memory.usedJSHeapSize += 1000;
+  ctx.updateBrowseLiveStatus();
+  assert.deepStrictEqual(writes, { className: 0, title: 0, label: 0, metrics: 0 }, 'memory is compared in whole megabytes');
+  state.thumbActive = 2;
+  ctx.updateBrowseLiveStatus();
+  assert.deepStrictEqual(writes, { className: 1, title: 1, label: 1, metrics: 1 });
+  assert.deepStrictEqual([chip.className, label.textContent, metrics.textContent], ['browse-live-status is-working', 'Loading thumbs (2 active)', '50 hdr/s • 2 thumbs • 142 MB']);
+
+  // The real summary: the chip leads, and updates never rebuild the summary or drop its other chips.
+  vm.runInContext(source('function renderArticleSummary(', 'function clearPreviewUnavailableForGroup('), ctx);
+  Object.assign(ctx, { summarizeLoadedArticles: () => ({ images: 0, videos: 0, previewable: 0, unseen: 0, fresh: 0 }),
+    daysBackFromLoaded: () => 0, isAllPostsMode: () => false, articleNumberSpan: () => 0, formatCount: n, renderSearchModeSummary() {} });
+  Object.assign(state, { articlePaging: null, loadedPages: new Set(), browseSinceArticle: 9950, browseSinceCount: 50, browseAnchorArticle: 0 });
+  for (const [mode, text] of [[{}, 'New since last visit (50 headers)'], [{ browseAnchorArticle: 4200 }, 'Resumed position']]) {
+    Object.assign(state, mode, { thumbActive: 2 });
+    ctx.renderArticleSummary();
+    assert(summary.html.startsWith('<span class="browse-live-status is-working" id="browseLiveStatus"'), 'the chip leads the summary');
+    assert(summary.html.indexOf(text) > summary.html.indexOf('id="browseLiveStatus"'), `${text} stays beside the chip`);
+    summary.html += '<span class="header-cache-chip">⚡ memory</span>';
+    const rendered = summary.html, rebuilt = summary.writes;
+    state.thumbActive = 5;
+    ctx.updateBrowseLiveStatus();
+    assert.strictEqual(label.textContent, 'Loading thumbs (5 active)');
+    assert.deepStrictEqual([summary.writes, summary.html], [rebuilt, rendered], `${text} and the cache chip survive an update`);
+  }
+  state.thumbActive = 2;
+
+  // A thumbnail burst updates at most every 250 ms.
+  ctx.document.hidden = true;
+  time.run(2000);
+  lookups = 0;
+  for (let i = 0; i < 48; i++) { state.thumbActive = i % 7 + 1; ctx.scheduleBrowseLiveStatus(); }
+  assert.strictEqual(lookups, 1, 'the first change shows at once');
+  time.run(249);
+  assert.strictEqual(lookups, 1);
+  time.run(1);
+  assert.strictEqual(lookups, 2, 'the rest of the burst lands together');
+  assert.strictEqual(label.textContent, 'Loading thumbs (6 active)');
+  state.thumbActive = 0;
+
+  // The 1.5 s refresh runs only while a group's page shows.
+  time.run(2000);
+  assert.strictEqual(vm.runInContext('browseLiveTick', ctx), null, 'no refresh while the window is hidden');
+  ctx.document.hidden = false;
+  ctx.autoBrowseDemand.retryAt = time.Date.now() + 3200;
+  ctx.updateBrowseLiveStatus();
+  assert.strictEqual(metrics.textContent, 'in 4s • 50 hdr/s • 142 MB');
+  ctx.performance.memory.usedJSHeapSize = 200 * 1048576;
+  lookups = 0;
+  time.run(1500);
+  assert.deepStrictEqual([lookups, metrics.textContent], [1, 'in 2s • 50 hdr/s • 200 MB'], 'memory and the retry countdown stay fresh');
+  time.run(3000);
+  assert.deepStrictEqual([lookups, label.textContent], [3, 'Idle'], 'the retry ran out');
+  ctx.autoBrowseDemand.retryAt = 0;
+  state.searchMode = true;
+  time.run(1500);
+  assert.strictEqual(lookups, 3, 'search pages have their own live chip');
+  assert.strictEqual(vm.runInContext('browseLiveTick', ctx), null);
+  state.searchMode = false; chipShown = false;
+  ctx.updateBrowseLiveStatus();
+  time.run(3000);
+  assert.strictEqual(vm.runInContext('browseLiveTick', ctx), null, 'without the chip the refresh stops');
+
+  assert(source('function updateBrowseStop(', 'function stopBrowse(').includes('scheduleBrowseLiveStatus()'), 'thumbnails, Stop and background work update the chip');
+  assert(source('function pauseAutomaticBrowse(', '// A browser tab slows down').includes('scheduleBrowseLiveStatus()'));
+  assert(source('async function resumeCatalogue(', 'function scheduleProgressiveBinaryCompletion(').includes('scheduleBrowseLiveStatus()'));
+  assert(source('async function loadArticles(', 'async function loadOlderArticles(').includes("if(!data.cache_source||data.cache_source==='provider')recordBrowseHeaderSpeed(data.raw_header_count,data.elapsed_ms)"), 'cached pages never set the speed');
+  assert(js.includes('else{scheduleBackgroundDetails();scheduleCatalogue();updateBrowseLiveStatus()}'), 'a shown window refreshes the chip');
+}
+
 async function jumpDate(){
   const pages=[], notices=[], calls=[];
   const state={selectedGroup:'alt.one',providerId:'p',galleryGeneration:1,loadedPages:new Set(),
@@ -651,7 +825,7 @@ async function jumpDate(){
   let finish;
   const ctx={els,state,browseForegroundLoading:false,groupStateKey:()=>state.selectedGroup,
     browsePayload:p=>({...p,browse_session:'visit'}),browseRequestOptions:()=>({signal:'signal'}),
-    hasNextBrowsePage:()=>true,goToArticlePage:p=>pages.push(p),toast:m=>notices.push(m),
+    hasNextBrowsePage:()=>true,goToArticlePage:p=>pages.push(p),toast:m=>notices.push(m),scheduleBrowseLiveStatus:()=>{},
     api:(...args)=>{calls.push(args);return new Promise(resolve=>{finish=resolve})}};
   vm.createContext(ctx);
   vm.runInContext(source('function updateArticlePaging()', 'function goToArticlePage('),ctx);

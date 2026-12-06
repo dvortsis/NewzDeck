@@ -2347,6 +2347,17 @@ button.is-busy{cursor:progress;box-shadow:none}
 /* F5: "New since last visit" and "Resumed position" scope chip */
 .browse-mode-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;border:1px solid var(--nz-accent-border-a380,rgba(66,221,255,.38));color:var(--nz-accent,#83e6f8)!important;font-size:12px;font-weight:700}
 .browse-mode-chip button{min-height:0;padding:0 2px;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer}
+/* F5: live browse status — working, paused (and why) or idle, with speed and memory */
+.browse-live-status{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 6px;max-width:100%;padding:2px 8px;border-radius:999px;border:1px solid var(--nz-border-strong,rgba(149,169,186,.4));color:var(--nz-text-2,#95a9ba);font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;cursor:help}
+.browse-live-status b{color:inherit}
+.browse-live-status b:before{content:'';display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;background:currentColor;vertical-align:1px}
+.browse-live-status span:empty{display:none}
+.browse-live-status.is-working{border-color:var(--nz-accent-border,rgba(66,221,255,.38));color:var(--nz-accent,#83e6f8)}
+.browse-live-status.is-working b:before{animation:browse-live-pulse 1.4s ease-in-out infinite}
+.browse-live-status.is-paused{border-color:var(--nz-warning-border,rgba(234,184,94,.32));color:var(--nz-warning,#eab85e)}
+.browse-live-status.is-paused b:before{background:none;box-shadow:inset 0 0 0 1.5px currentColor}
+@keyframes browse-live-pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.browse-live-status.is-working b:before{animation:none}}
 /* Material surface and action hierarchy */
 .topbar, .sidebar, .modal-head, .settings-nav { background: var(--nz-surface-2); }
 .topbar, .modal, .related-sets-summary { backdrop-filter: none; }

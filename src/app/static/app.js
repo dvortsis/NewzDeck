@@ -2084,7 +2084,9 @@ function renderArticleSummary(elapsedMs=0){
   const modeChip=state.browseAnchorArticle?'<span class="browse-mode-chip">Resumed position • <button type="button" data-browse-mode="latest">Jump to latest</button></span>'
     :state.browseSinceArticle?`<span class="browse-mode-chip">New since last visit (${Number(state.browseSinceCount||0).toLocaleString()} headers) • <button type="button" data-browse-mode="all">Show all posts</button></span>`:'';
   els.articleSummary.classList.remove('hidden');els.articlesList.classList.add('has-summary');
-  els.articleSummary.innerHTML=`${offlineBadge}${modeChip}${pageText}${depthText}<span><b>${images.toLocaleString()}</b> image${images===1?'':'s'} loaded</span><span><b>${videos.toLocaleString()}</b> video${videos===1?'':'s'} loaded</span><span><b>${unseen.toLocaleString()}</b> unseen</span>${fresh?`<span class="new-summary"><b>${fresh.toLocaleString()}</b> new this visit</span>`:''}<span title="Complete image and video posts in the loaded headers"><b>${previewable.toLocaleString()}</b> previewable</span>${videoScanText}${scanText}${retained?`<span title="The provider’s article-number range can include gaps and separate parts of the same file."><b>${formatCount(retained)}</b> retained article positions</span>`:''}${elapsedMs?`<span>${elapsedMs} ms</span>`:''}`;
+  const liveChip=browseLiveStatusHtml(browseLiveStatusModel(browseLiveStatusInputs()));
+  els.articleSummary.innerHTML=`${liveChip}${offlineBadge}${modeChip}${pageText}${depthText}<span><b>${images.toLocaleString()}</b> image${images===1?'':'s'} loaded</span><span><b>${videos.toLocaleString()}</b> video${videos===1?'':'s'} loaded</span><span><b>${unseen.toLocaleString()}</b> unseen</span>${fresh?`<span class="new-summary"><b>${fresh.toLocaleString()}</b> new this visit</span>`:''}<span title="Complete image and video posts in the loaded headers"><b>${previewable.toLocaleString()}</b> previewable</span>${videoScanText}${scanText}${retained?`<span title="The provider’s article-number range can include gaps and separate parts of the same file."><b>${formatCount(retained)}</b> retained article positions</span>`:''}${elapsedMs?`<span>${elapsedMs} ms</span>`:''}`;
+  ensureBrowseLiveTick();
 }
 function clearPreviewUnavailableForGroup(group){
   const prefix=`${state.providerId}|${group}|`;
@@ -2280,6 +2282,7 @@ function resetAutomaticBrowse(){
 }
 function pauseAutomaticBrowse(){
   if(autoBrowseDemand)autoBrowseDemand.paused=true;
+  scheduleBrowseLiveStatus();
 }
 // A browser tab slows down with too many posts, so loading pauses here until Continue.
 const BROWSE_BATCH_POSTS=50000;
@@ -2344,6 +2347,7 @@ async function resumeCatalogue(){
   if(!activeBrowseSession)await rotateBrowsePreviewSession();
   updateContinuousSentinelInPlace();
   scheduleCatalogue();
+  scheduleBrowseLiveStatus();
 }
 function scheduleProgressiveBinaryCompletion(request,generation,attempt=0,reservation=null){
   const page=request.page;
@@ -2430,6 +2434,8 @@ async function loadArticles({page=null,append=false,refresh=false,pageJump=false
       if(append){generation=++state.galleryGeneration;state.thumbQueue=[];state.thumbQueued.clear();}
       renderArticles({preserveScroll:(append||retainResults)&&!pageJump,scrollTop:pageJump?0:liveScroll,anchor:pageJump?null:liveAnchors,reason:append?'continuous-page':'page-load'});
     }
+    // Cached pages answer in about 0 ms with an old header count, so only provider reads set the speed.
+    if(!data.cache_source||data.cache_source==='provider')recordBrowseHeaderSpeed(data.raw_header_count,data.elapsed_ms);
     perfRecord('headers',Number(data.elapsed_ms||0));updateArticlePaging();renderArticleSummary(data.elapsed_ms||0);if(data.cache_source&&data.cache_source!=='provider')els.articleSummary.insertAdjacentHTML('beforeend',`<span class="header-cache-chip">⚡ ${escapeHtml(data.cache_source)}${Number(data.cache_age_seconds||0)?` • ${Number(data.cache_age_seconds)}s`:''}</span>`);if(pageJump){armContinuousAfterJump(1350);requestAnimationFrame(()=>{if(generation===state.galleryGeneration){els.articlesList.scrollTop=0;scheduleThumbnailDemandScan()}})}if(state.smartBinaryPending)scheduleProgressiveBinaryCompletion(request,generation,0,reservation);else settleAutomaticBrowse(reservation,data);
     scheduleBrowsePositionSave();
   }catch(e){
@@ -2474,6 +2480,7 @@ async function loadOlderArticles({automatic=false}={}){
 function updateBrowseStop(){
   const stop=$('stopBrowseBtn');
   if(stop)stop.classList.toggle('hidden',!browseForegroundLoading&&!state.continuousLoading&&!state.smartBinaryPending&&!catalogueTimer&&!state.browseRequestsInFlight&&!backgroundRequest&&!backgroundArchiveControllers.size&&!state.thumbActive&&!state.thumbQueue.length);
+  scheduleBrowseLiveStatus();
 }
 function stopBrowse({render=true}={}){
   cancelBackgroundDetails();
@@ -2483,6 +2490,87 @@ function stopBrowse({render=true}={}){
   cancelBrowseSession();pauseAutomaticBrowse();
   setArticleLoading(false);updateBrowseStop();
   if(render)renderArticles({preserveScroll:true,reason:'browse-stopped'});
+}
+// Live status on the page: working, paused (and why) or idle, with header speed and browser memory.
+const BROWSE_SPEED_SAMPLES=6,BROWSE_SPEED_WINDOW_MS=30000;
+const browseHeaderSpeed={key:'',samples:[]};
+let browseLiveTimer=null,browseLiveTick=null,browseLiveAt=0;
+function recordBrowseHeaderSpeed(headers,ms,key=groupStateKey(),now=Date.now()){
+  if(browseHeaderSpeed.key!==key){browseHeaderSpeed.key=key;browseHeaderSpeed.samples=[]}
+  headers=Number(headers);ms=Number(ms);
+  if(!(Number.isFinite(headers)&&headers>0&&Number.isFinite(ms)&&ms>0))return;
+  browseHeaderSpeed.samples.push({headers,ms,at:now});
+  if(browseHeaderSpeed.samples.length>BROWSE_SPEED_SAMPLES)browseHeaderSpeed.samples.shift();
+}
+// Headers per second over the recent responses; while loading, the last one counts even when older.
+function browseHeaderRate(key=groupStateKey(),now=Date.now(),active=false){
+  const all=browseHeaderSpeed.key===key?browseHeaderSpeed.samples:[];
+  const fresh=all.filter(s=>now-s.at<=BROWSE_SPEED_WINDOW_MS),used=fresh.length?fresh:active?all.slice(-1):[];
+  const ms=used.reduce((sum,s)=>sum+s.ms,0);
+  return ms>0?used.reduce((sum,s)=>sum+s.headers,0)*1000/ms:0;
+}
+function browseLiveStatusModel(s){
+  const thumbs=Math.max(0,Number(s.thumbActive)||0),queued=Math.max(0,Number(s.thumbQueued)||0);
+  const rate=Math.round(Number(s.headersPerSec)||0),bytes=Number(s.memoryBytes),retryMs=(Number(s.retryAt)||0)-s.now;
+  const waiting=s.continuousMode&&s.hasNext;
+  const [state,label,detail,why]=s.loading||s.continuous?['working','Loading headers','','Header pages are loading.']
+    :s.jumping?['working','Finding date','','Looking for the page nearest the chosen date.']
+    :s.progressive?['working','Scanning','','Searching older headers to complete multipart posts.']
+    :thumbs||queued?['working',thumbs?`Loading thumbs (${thumbs.toLocaleString()} active)`:'Loading thumbs',queued?`${queued.toLocaleString()} queued`:'','Thumbnails are loading.']
+    :s.scanning?['working','Scanning','','Looking up file names and archive contents in the background.']
+    :s.requests?['working','Working','','Requests to the provider are still running.']
+    :s.batchFull?['paused','Paused (50k window)','','50,000 posts are loaded, so loading paused to keep the page fast. Continue loads the next batch.']
+    :s.stopped?['paused','Paused (stopped)','','Loading was stopped. Load older resumes it.']
+    :retryMs>0?['paused','Paused (retrying)',`in ${Math.ceil(retryMs/1000)}s`,'The last automatic page failed and is retried shortly.']
+    :waiting&&s.downloads?['paused','Paused (downloads)','','Downloads are using the provider connections, so automatic loading waits.']
+    :waiting&&s.paused?['paused','Paused','','Automatic loading paused after a page failed or made no progress. Load older resumes it.']
+    :s.scheduled?['working','Loading headers','','The next header pages load automatically.']
+    :s.hasNext?['idle','Idle','','Nothing is loading. Load older reads the next headers.']
+    :['idle','Caught up','','Every retained header is loaded.'];
+  const speedText=[rate>0?`${rate.toLocaleString()} hdr/s`:'',thumbs?`${thumbs.toLocaleString()} thumb${thumbs===1?'':'s'}`:''].filter(Boolean).join(' • ');
+  const memoryText=Number.isFinite(bytes)&&bytes>0?`${Math.round(bytes/1048576).toLocaleString()} MB`:'';
+  const tooltip=[`${label}${detail?` • ${detail}`:''} — ${why}`,`Header speed: ${rate>0?`${rate.toLocaleString()} headers/s`:'no recent pages'}`,
+    `Thumbnails: ${thumbs.toLocaleString()} active, ${queued.toLocaleString()} queued`,`Loaded: ${Math.max(0,Number(s.posts)||0).toLocaleString()} posts`,
+    memoryText?`Browser memory: ${memoryText}`:''].filter(Boolean).join('\n');
+  return {state,label,detail,tooltip,speedText,memoryText};
+}
+function browseLiveStatusInputs(now=Date.now()){
+  const active=browseForegroundLoading||state.continuousLoading;
+  return {now,loading:browseForegroundLoading,continuous:state.continuousLoading,jumping:!!jumpDateRequest,progressive:state.smartBinaryPending,
+    thumbActive:state.thumbActive,thumbQueued:state.thumbQueue.length,scanning:!!backgroundRequest||backgroundArchiveControllers.size>0,
+    requests:Number(state.browseRequestsInFlight||0)>0,batchFull:browseBatchFull(),stopped:state.browseStopped,retryAt:autoBrowseDemand?.retryAt||0,
+    continuousMode:state.continuousMode,hasNext:hasNextBrowsePage(),paused:!!autoBrowseDemand?.paused,scheduled:!!catalogueTimer,
+    downloads:activeDownloadTraffic()&&Number(effectivePreviewProvider()?.connections||0)<3,
+    headersPerSec:browseHeaderRate(groupStateKey(),now,active),posts:state.articles.length,
+    memoryBytes:typeof performance!=='undefined'?performance.memory?.usedJSHeapSize:0};
+}
+function browseLiveMetrics(s){return [s.detail,s.speedText,s.memoryText].filter(Boolean).join(' • ')}
+function browseLiveStatusHtml(s){
+  return `<span class="browse-live-status is-${s.state}" id="browseLiveStatus" title="${escapeHtml(s.tooltip)}"><b>${escapeHtml(s.label)}</b><span>${escapeHtml(browseLiveMetrics(s))}</span></span>`;
+}
+// Changes only what differs, so the rest of the summary and its chips stay untouched.
+function updateBrowseLiveStatus(){
+  clearTimeout(browseLiveTimer);browseLiveTimer=null;browseLiveAt=Date.now();
+  const chip=$('browseLiveStatus');
+  if(!chip||state.searchMode)return;
+  const s=browseLiveStatusModel(browseLiveStatusInputs()),[label,metrics]=chip.children,className=`browse-live-status is-${s.state}`,text=browseLiveMetrics(s);
+  if(chip.className!==className)chip.className=className;
+  if(chip.title!==s.tooltip)chip.title=s.tooltip;
+  if(label.textContent!==s.label)label.textContent=s.label;
+  if(metrics.textContent!==text)metrics.textContent=text;
+  ensureBrowseLiveTick();
+}
+// Thumbnail bursts call this many times a second; the chip changes at most every 250 ms.
+function scheduleBrowseLiveStatus(){
+  if(browseLiveTimer)return;
+  const wait=browseLiveAt+250-Date.now();
+  if(wait<=0)updateBrowseLiveStatus();else browseLiveTimer=setTimeout(updateBrowseLiveStatus,wait);
+}
+// Memory and retry countdowns refresh every 1.5 s, only while a group's page is showing.
+function browseLiveTickAllowed(){return !document.hidden&&!!state.selectedGroup&&!state.searchMode}
+function ensureBrowseLiveTick(){
+  if(browseLiveTick||!browseLiveTickAllowed())return;
+  browseLiveTick=setTimeout(()=>{browseLiveTick=null;if(browseLiveTickAllowed())updateBrowseLiveStatus()},1500);
 }
 function updateArticlePaging(){
   const p=state.articlePaging;
@@ -2535,7 +2623,7 @@ async function jumpToBrowseDate(){
   const request={key:groupStateKey(),generation:state.galleryGeneration};
   const current=()=>request===jumpDateRequest&&request.key===groupStateKey()&&request.generation===state.galleryGeneration&&!state.searchMode;
   jumpDateRequest=request;
-  updateJumpDateControl();
+  updateJumpDateControl();scheduleBrowseLiveStatus();
   try{
     const direction=state.browseDirection||'newest';
     const data=await api('/api/group/jump-date',browsePayload({provider_id:state.providerId,group:state.selectedGroup,
@@ -2548,7 +2636,7 @@ async function jumpToBrowseDate(){
     toast(data.clamped==='newest'?'Target date is newer than the latest retained post':
       data.clamped==='oldest'?'Target date is older than the oldest retained post':`Jumped to headers near ${date}.`,'info');
   }catch(e){if(current())toast(e.message,'error')}
-  finally{if(jumpDateRequest===request){jumpDateRequest=null;updateJumpDateControl()}}
+  finally{if(jumpDateRequest===request){jumpDateRequest=null;updateJumpDateControl();scheduleBrowseLiveStatus()}}
 }
 function goToArticlePage(page){
   const max=Math.max(1,Number(state.articlePaging?.page_count||1));
@@ -6826,7 +6914,7 @@ els.articlesList.addEventListener('scroll',onBrowseScrollPerformance,{passive:tr
 els.articlesList.addEventListener('scroll',scheduleBrowsePositionSave,{passive:true});
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){cancelBackgroundDetails();persistBrowsePosition()}
-  else{scheduleBackgroundDetails();scheduleCatalogue()}
+  else{scheduleBackgroundDetails();scheduleCatalogue();updateBrowseLiveStatus()}
 });
 // Closing the window: keep the position locally, and send unsaved tab changes if the revision is known.
 function saveBrowsePositionOnExit(){
