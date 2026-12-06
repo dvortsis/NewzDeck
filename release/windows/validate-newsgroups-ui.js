@@ -533,6 +533,113 @@ async function resumeSearch(){
   assert(js.includes('els.resumeEntireGroupSearchBtn.onclick=resumeEntireGroupSearch'));
 }
 
+// F5: a revisit opens on the posts new since the last visit, and a restart reopens at the saved article.
+{
+  const state={providerId:'p',selectedGroup:'alt.one',browseDirection:'newest',articlePaging:{high:10000,low:1},
+    browseSinceArticle:0,browseAnchorArticle:0};
+  const ctx={state,els:{articleLimit:{value:'300'}},browsePayload:p=>p};
+  vm.createContext(ctx);
+  vm.runInContext(source('function articlePageRequest(', 'function hasNextBrowsePage('),ctx);
+  const plain=ctx.articlePageRequest(1,{refresh:true});
+  assert.strictEqual(plain.anchor,0);
+  assert(!('since_article' in plain),'a first visit asks exactly as before');
+  state.browseSinceArticle=9950;
+  assert.strictEqual(ctx.articlePageRequest(1).since_article,9950);
+  assert.strictEqual(ctx.articlePageRequest(2).anchor,10000,'later new-since pages keep the paging anchor');
+  state.browseDirection='oldest';
+  assert(!('since_article' in ctx.articlePageRequest(1)),'new-since is newest-first only');
+  state.browseDirection='newest';state.browseAnchorArticle=4200;
+  for(const page of [1,2]){
+    const resumed=ctx.articlePageRequest(page,{refresh:page===1});
+    assert.strictEqual(resumed.anchor,4200,'a resumed view counts every page from the saved article');
+    assert(!('since_article' in resumed),'a resumed view is not scoped to new posts');
+  }
+}
+{
+  const loads=[];
+  const state={browseAnchorArticle:0,browseSinceArticle:0,browseSinceCount:0,searchMode:false,articlePaging:{page:1}};
+  const ctx={state,loadArticles:o=>loads.push(o)};
+  vm.createContext(ctx);
+  vm.runInContext(source('function browseStartMode(', 'function groupStateKey('),ctx);
+  const plain=(o)=>JSON.parse(JSON.stringify(o));
+  assert.deepStrictEqual(plain(ctx.browseStartMode({page:1},0)),{anchor:0,since:0,page:1,refresh:true},'no earlier visit opens as before');
+  assert.deepStrictEqual(plain(ctx.browseStartMode(undefined,9950)),{anchor:0,since:9950,page:1,refresh:true});
+  assert.deepStrictEqual(plain(ctx.browseStartMode({page:1},9950,{direction:'oldest'})),{anchor:0,since:0,page:1,refresh:true});
+  assert.deepStrictEqual(plain(ctx.browseStartMode({page:3},9950,{fromTab:true})),{anchor:0,since:0,page:3,refresh:true},'an older saved page still opens');
+  assert.deepStrictEqual(plain(ctx.browseStartMode({page:3,direction:'newest',browse_anchor:4200},9950,{fromTab:true})),
+    {anchor:4200,since:0,page:1,refresh:false},'a restart opens at the saved article without reloading from the top');
+  assert.strictEqual(ctx.browseStartMode({browse_anchor:4200},0).anchor,0,'only a restored tab resumes');
+  assert.strictEqual(ctx.browseStartMode({browse_anchor:4200,direction:'oldest'},0,{fromTab:true}).anchor,0,'a watermark from the other direction is ignored');
+  assert.strictEqual(ctx.leaveBrowsePositionMode(),false);
+  assert.strictEqual(loads.length,0,'Latest pages normally when no mode is on');
+  Object.assign(state,{browseSinceArticle:9950,browseSinceCount:50});
+  assert.strictEqual(ctx.leaveBrowsePositionMode(),true);
+  assert.deepStrictEqual([state.browseSinceArticle,state.browseSinceCount,state.articlePaging],[0,0,null]);
+  Object.assign(state,{browseAnchorArticle:4200});
+  assert.strictEqual(ctx.leaveBrowsePositionMode({refresh:true}),true);
+  assert.strictEqual(state.browseAnchorArticle,0);
+  assert.deepStrictEqual(plain(loads),[{page:1,append:false,refresh:false,pageJump:true},{page:1,append:false,refresh:true,pageJump:true}]);
+  Object.assign(state,{browseAnchorArticle:4200,searchMode:true});
+  assert.strictEqual(ctx.leaveBrowsePositionMode(),false,'search pages keep their own First button');
+  const select=source('async function selectGroup(', '\nfunction mergeArticlePages(');
+  assert(select.includes('browseStartMode(tab?.view,state.groupVisitBaseline[seenKey(group)],{fromTab:!!opts.fromTab,direction:state.browseDirection})'));
+  assert(select.includes('loadArticles({page:start.page,append:false,refresh:start.refresh})'),'a resumed tab skips the forced refresh');
+  assert(select.includes('if(opts.fromTab)mergeResumeSnapshot(tab)'),'a restored tab takes the newer local copy');
+  assert(select.indexOf('clearBrowsePositionModes()')<select.indexOf('cacheMatches'),'modes never carry over from another group');
+  assert(select.includes('state.browseAnchorArticle=cachedTab.browseAnchorArticle||0'),'a cached tab keeps its mode');
+  const load=source('async function loadArticles(', 'async function loadOlderArticles(');
+  assert(load.includes("if(data.paging?.new_since_active)state.browseSinceCount=Number(data.paging.new_since_count||0);else{state.browseSinceArticle=0;"),'nothing new falls back to every post');
+  assert(load.includes('scheduleBrowsePositionSave()'),'each loaded page saves the position');
+  assert(js.includes('els.latestArticlesBtn.onclick=()=>leaveBrowsePositionMode()||goToArticlePage(1)'));
+  assert(js.includes(':leaveBrowsePositionMode({refresh:true})||loadArticles({page:state.articlePage,append:false,refresh:true})'),'Refresh leaves a scoped view');
+  assert(js.includes("if(event.target.closest?.('[data-browse-mode]'))leaveBrowsePositionMode()"),'the summary chip leaves the mode');
+  assert(js.includes("els.articlesList.addEventListener('scroll',scheduleBrowsePositionSave,{passive:true})"));
+  assert(js.includes("window.addEventListener('pagehide',event=>{if(!event.persisted)saveBrowsePositionOnExit();"));
+}
+{
+  const store=new Map(), saves=[];
+  const tab={id:'t1',provider_id:'p',group:'alt.one',view:{browse_anchor:3000,updated_ts:5}};
+  const state={browserTabs:[tab],activeBrowserTabId:'t1',selectedGroup:'alt.one',providerId:'p',searchMode:false,
+    articlePaging:{start:3901,end:4200,high:4200,low:1},articlePage:1,browseDirection:'newest',browseAnchorArticle:0,
+    articles:[{article:4190,segments:[{article:4190},{article:4202}]}]};
+  const els={contentFilter:{value:'all'},articleSort:{value:'newest'},articleLimit:{value:'300'},articlesList:{scrollTop:0}};
+  let top=null, now=1000;
+  const ctx={state,els,browseWindowStart:1,browseForegroundLoading:false,Date:{now:()=>now},JSON,
+    captureBrowseAnchor:()=>top,loadedArticlePosition:()=>0,cacheActiveTabArticles:()=>{},saveUiSettings:()=>saves.push(1),
+    groupStateKey:(g,p)=>`${p}::${g}`,setTimeout:()=>1,clearTimeout:()=>{},
+    localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v))}};
+  vm.createContext(ctx);
+  vm.runInContext(source('function captureBrowserTabView(', 'function browseStartMode('),ctx);
+  ctx.captureBrowserTabView();
+  assert.strictEqual(tab.view.browse_anchor,0,'the top of the latest page saves no watermark');
+  assert.strictEqual(tab.view.updated_ts,1000);
+  els.articlesList.scrollTop=5000;top={key:'k',article:4190,offset:-12};
+  ctx.persistBrowsePosition();
+  assert.strictEqual(tab.view.browse_anchor,4202,'a post is anchored by its last part, as the server keeps it');
+  assert.strictEqual(saves.length,1);
+  now=2000;ctx.persistBrowsePosition();
+  assert.strictEqual(saves.length,1,'the same position is not written to settings again');
+  const copy=JSON.parse(store.get('newzdeck_resume_tabs')).t1;
+  assert.deepStrictEqual([copy.key,copy.view.browse_anchor,copy.view.updated_ts],['p::alt.one',4202,2000],'every capture keeps a local copy');
+  els.articleSort.value='size_desc';
+  ctx.persistBrowsePosition();
+  assert.strictEqual(tab.view.browse_anchor,4200,'another sort falls back to the page bound');
+  ctx.browseForegroundLoading=true;state.articlePaging={start:1,end:300};
+  ctx.captureBrowserTabView();
+  assert.strictEqual(tab.view.browse_anchor,4200,'a loading page keeps the saved watermark');
+  ctx.browseForegroundLoading=false;state.articlePaging={start:3901,end:4200};
+  // A restart: the saved settings are older than the local copy.
+  tab.view={browse_anchor:1,updated_ts:1};
+  ctx.mergeResumeSnapshot(tab);
+  assert.strictEqual(tab.view.browse_anchor,4200,'a newer local copy wins');
+  tab.view={browse_anchor:7,updated_ts:9e15};
+  ctx.mergeResumeSnapshot(tab);
+  assert.strictEqual(tab.view.browse_anchor,7,'an older local copy is ignored');
+  tab.group='alt.two';tab.view={updated_ts:1};
+  ctx.mergeResumeSnapshot(tab);
+  assert.strictEqual(tab.view.browse_anchor,undefined,'a copy for another group is ignored');
+}
+
 async function jumpDate(){
   const pages=[], notices=[], calls=[];
   const state={selectedGroup:'alt.one',providerId:'p',galleryGeneration:1,loadedPages:new Set(),

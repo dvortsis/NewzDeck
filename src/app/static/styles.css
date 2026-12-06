@@ -2344,6 +2344,9 @@ button.is-busy{cursor:progress;box-shadow:none}
 .header-index-card{margin-top:16px}
 .entire-search-btn.active{border-color:var(--nz-accent-border-a380,rgba(66,221,255,.38))!important;color:var(--nz-accent,#83e6f8)!important;background:var(--nz-accent-soft-a240,rgba(15,77,92,.24))!important}
 .offline-index-chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;border:1px solid var(--nz-warning-border-a320,rgba(234,184,94,.32));color:var(--nz-warning,#eab85e);font-size:12px;font-weight:700}
+/* F5: "New since last visit" and "Resumed position" scope chip */
+.browse-mode-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;border:1px solid var(--nz-accent-border-a380,rgba(66,221,255,.38));color:var(--nz-accent,#83e6f8)!important;font-size:12px;font-weight:700}
+.browse-mode-chip button{min-height:0;padding:0 2px;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer}
 /* Material surface and action hierarchy */
 .topbar, .sidebar, .modal-head, .settings-nav { background: var(--nz-surface-2); }
 .topbar, .modal, .related-sets-summary { backdrop-filter: none; }

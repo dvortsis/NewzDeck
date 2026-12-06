@@ -3238,6 +3238,91 @@ def f5_jump_date_cancel_releases_lease():
     check(client.page(1)[0] == 200)
 
 
+def f5_recording_provider(seen, high=10_000):
+    """A 1..high group that notes every article number the server asks headers for.
+
+    A five-part video straddles 9950, so smart-binary reconstruction wants older headers."""
+    def row(number):
+        seen.append(number)
+        if 9948 <= number <= 9952:
+            return fx.header_row(number, subject=f'Clip "clip.mkv" yEnc ({number - 9947}/5)')
+        return fx.header_row(number)
+    return fx.FakeProvider(high=high, row=row)
+
+
+@test
+def f5_new_since_scopes_to_new_headers_and_falls_back_when_empty():
+    seen = []
+    client = fx.Client(S, f5_recording_provider(seen))
+    for smart in (True, False):
+        seen.clear()
+        status, data = client.page(1, since_article=9950, smart_binaries=smart)
+        check(status == 200, data)
+        paging = data['paging']
+        check(seen and min(seen) >= 9951 and max(seen) <= 10_000, (smart, min(seen), max(seen)))
+        check(paging['new_since_active'] and paging['since_article'] == 9950 and paging['new_since_count'] == 50, paging)
+        check(paging['page_count'] == 1 and (paging['start'], paging['end']) == (9951, 10_000), paging)
+        check((paging['group_low'], paging['group_high']) == (1, 10_000) and not paging['has_next'], paging)
+        check(len(data['articles']) == 49, len(data['articles']))
+    # The page as the browser asks for it: progressive, finished by the background worker.
+    seen.clear()
+    background = fx.Client(S, f5_recording_provider(seen))
+    status, data = background.page(1, since_article=9950, progressive=True)
+    deadline = time.monotonic() + 20
+    while status == 200 and data.get('smart_binary_pending') and time.monotonic() < deadline:
+        time.sleep(0.05)
+        status, data = background.page(1, since_article=9950, progressive=True)
+    check(status == 200 and not data.get('smart_binary_pending'), str(data)[:300])
+    check(seen and min(seen) >= 9951, ('progressive', min(seen)))
+    paging = data['paging']
+    check(paging['new_since_active'] and paging['new_since_count'] == 50 and paging['group_low'] == 1, paging)
+    original = S.NntpClient.group
+
+    def retention_moved(connection, name):
+        return {**original(connection, name), 'low': 5000}
+
+    for since, patched in ((10_000, False), (12_000, False), (4000, True)):
+        with patch.object(S.NntpClient, 'group', retention_moved) if patched else contextlib.nullcontext():
+            status, data = client.page(1, since_article=since, smart_binaries=False)
+        check(status == 200, data)
+        paging = data['paging']
+        check(paging['new_since_active'] is False and paging['since_article'] == 0, (since, paging))
+        check('group_low' not in paging and paging['end'] == 10_000 and paging['start'] == 9701, (since, paging))
+        check(paging['page_count'] == (17 if patched else 34) and len(data['articles']) >= 290, (since, paging))
+    status, data = client.page(1, since_article=9950, direction='oldest', smart_binaries=False)
+    check(status == 200 and 'new_since_active' not in data['paging'] and data['paging']['start'] == 1, data['paging'])
+
+
+@test
+def f5_resume_anchor_persists_in_browser_tabs_and_loads_directly():
+    seen = []
+    client = fx.Client(S, f5_recording_provider(seen))
+
+    def settings():
+        conn = http.client.HTTPConnection('127.0.0.1', client.httpd.server_port, timeout=30)
+        conn.request('GET', '/api/settings')
+        return json.loads(conn.getresponse().read())
+
+    view = {'page': 3, 'direction': 'newest', 'anchor': {'key': 'k', 'article': 4200, 'offset': 0},
+            'scroll_top': 0, 'browse_anchor': '4200', 'updated_ts': 1765000000000.0}
+    tabs = [{'id': 'tab-1', 'provider_id': 'p', 'group': client.group, 'title': client.group, 'view': view},
+            {'id': 'tab-2', 'provider_id': 'p', 'group': 'alt.other', 'view': {'browse_anchor': 'junk'}}]
+    status, saved = client.post('/api/settings/save', {'browser_tabs': tabs, 'active_browser_tab': 'tab-1',
+                                                       'browser_tabs_revision': settings()['browser_tabs_revision']})
+    check(status == 200, saved)
+    restored = settings()['browser_tabs']
+    check(restored[0]['view'] == {**view, 'browse_anchor': 4200, 'updated_ts': 1765000000000}, restored[0])
+    check(restored[1]['view'] == {'browse_anchor': 0}, restored[1])
+    status, data = client.page(1, anchor=restored[0]['view']['browse_anchor'], direction='newest', smart_binaries=False)
+    check(status == 200, data)
+    paging = data['paging']
+    check((paging['page'], paging['start'], paging['end'], paging['high']) == (1, 3901, 4200, 4200), paging)
+    check((paging['group_low'], paging['group_high']) == (1, 10_000), paging)
+    overlap = min(200, max(25, 300 // 10))
+    check(max(seen) <= 4200 and min(seen) >= 3901 - overlap, (min(seen), max(seen)))
+    check(max(a['article'] for a in data['articles']) == 4200 and len(data['articles']) == 300, paging)
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

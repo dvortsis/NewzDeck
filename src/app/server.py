@@ -1367,6 +1367,21 @@ def _browser_tabs_revision_token() -> str:
     return f'{_settings_epoch}:{_browser_tabs_revision}'
 
 
+def _normalized_browser_tab(tab: dict) -> dict:
+    """A saved tab whose resume position (article watermark and time) is a whole number."""
+    tab = dict(tab)
+    if isinstance(tab.get('view'), dict):
+        view = dict(tab['view'])
+        for key in ('browse_anchor', 'updated_ts'):
+            if key in view:
+                try:
+                    view[key] = max(0, int(float(view[key] or 0)))
+                except (TypeError, ValueError, OverflowError):
+                    view[key] = 0
+        tab['view'] = view
+    return tab
+
+
 def _patch_group_settings(current: dict, patch: dict, revision: str) -> tuple[str, set[str]]:
     epoch, _, revision_number = str(revision or '').partition(':')
     if epoch != _settings_epoch or not revision_number.isdecimal() or len(revision_number) > 16:
@@ -16834,6 +16849,9 @@ def _merge_overview_headers(*groups: list[dict[str, Any]]) -> list[dict[str, Any
                 merged[article] = row
     return [merged[key] for key in sorted(merged)]
 
+_BROWSE_SCOPE_PAGING_KEYS = ("group_low", "group_high", "since_article", "new_since_active", "new_since_count")
+
+
 def _replace_progressive_browse_page(cache_key, job_field, job_token, cancel_check, *, payload=None, error=None):
     with _BROWSE_SESSION_LOCK, ARTICLE_PAGE_CACHE_LOCK:
         if cancel_check is not None:
@@ -16845,6 +16863,10 @@ def _replace_progressive_browse_page(cache_key, job_field, job_token, cancel_che
         if error is not None:
             payload = {**current, "smart_binary_pending": False, "video_discovery_pending": False,
                        "smart_binary_background_error": str(error)[:300]}
+        else:
+            # Workers rebuild paging; keep the request's scope and the real group bounds.
+            scope = {k: v for k, v in (current.get("paging") or {}).items() if k in _BROWSE_SCOPE_PAGING_KEYS}
+            payload = {**payload, "paging": {**scope, **(payload.get("paging") or {})}}
         ARTICLE_PAGE_CACHE[cache_key] = {"cached_at": time.time(), "payload": payload}
         _trim_article_page_cache_locked()
         return True
@@ -16996,7 +17018,8 @@ def _finish_progressive_video_page(provider_id: str, provider: dict[str, Any], g
                    "overview_calls": calls, "raw_header_count": len(raw), "header_positions": positions}
         if _replace_progressive_browse_page(cache_key, "video_discovery_job", job_token, cancel_check, payload=payload):
             _submit_group_header_index(provider, group, grouped, range_start=scan_low, range_end=scan_high,
-                                       group_low=low, group_high=high, background=True)
+                                       group_low=int(info.get("low") or low), group_high=int(info.get("high") or high),
+                                       background=True)
         _browse_perf_add(_BROWSER_PERF_SERVER, "videos", "background_total", (time.perf_counter() - started) * 1000)
         _browse_perf_counter("videos", "background_overview_calls", calls)
         _browse_perf_counter("videos", "background_completions", 1)
@@ -18499,6 +18522,8 @@ class AppHandler(SimpleHTTPRequestHandler):
         if header_budget and header_budget < limit:
             raise ValueError("The automatic browse header budget is exhausted")
         anchor = int(data.get("anchor") or 0)
+        # "New since last visit": only the headers above the last-visit watermark.
+        since_article = max(0, int(data.get("since_article") or 0)) if direction == "newest" else 0
         refresh = bool(data.get("refresh", False))
         mode = _browse_mode(data.get("content_filter"))
         video_discovery = mode == "videos" and bool(data.get("video_discovery", False))
@@ -18512,6 +18537,8 @@ class AppHandler(SimpleHTTPRequestHandler):
         cache_key = (provider_id, group, limit, requested_page, smart_binaries, video_discovery, direction, anchor, header_budget)
         if auto_pages > 1:
             cache_key += (auto_pages,)
+        if since_article:
+            cache_key += (("since", since_article),)
         owned_key = (*cache_key, cancel_check.token) if cancel_check.token else cache_key
         started = time.perf_counter()
 
@@ -18557,11 +18584,16 @@ class AppHandler(SimpleHTTPRequestHandler):
                 group_started = time.perf_counter(); info = client.group(group)
                 _browse_perf_add(_BROWSER_PERF_SERVER, mode, "group_select", (time.perf_counter() - group_started) * 1000.0)
                 high = int(info["high"]); low = int(info["low"]); group_count = int(info.get("count", 0) or 0)
+                group_low, group_high = low, high
                 if low <= anchor <= high:
                     if direction == "oldest":
                         low = anchor
                     else:
                         high = anchor
+                # Nothing new, or the watermark fell out of retention: browse the whole group.
+                new_since = bool(since_article) and low <= since_article < high
+                if new_since:
+                    low = since_article + 1
                 if group_count <= 0 or high < low or (high == 0 and low == 0):
                     page_count = 0; page = scanned_end = 1; start_num = end_num = 0; articles = []
                 else:
@@ -18641,6 +18673,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                     paging_off = dict(offline.get("paging") or {})
                     paging_off["smart_binary_scan"] = False
                     paging_off["video_discovery_scan"] = False
+                    paging_off.update(since_article=0, new_since_active=False)
                     cancel_check()
                     return self._json(200, {
                         "group": {
@@ -18672,6 +18705,12 @@ class AppHandler(SimpleHTTPRequestHandler):
             "video_discovery_scan": bool(video_discovery),
             "auto_pages": auto_pages,
         }
+        if (low, high) != (group_low, group_high):
+            # The real bounds, so the header index never reads a scoped page as a group reset.
+            paging.update(group_low=group_low, group_high=group_high)
+        if since_article:
+            paging.update(since_article=since_article if new_since else 0, new_since_active=new_since,
+                          new_since_count=high - since_article if new_since else 0)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         _browse_perf_add(_BROWSER_PERF_SERVER, mode, "article_total", elapsed_ms)
         base_payload = {"group": info, "articles": articles, "paging": paging, "elapsed_ms": round(elapsed_ms), "cache_source": "provider", "cache_age_seconds": 0, "smart_binary_headers": max(0, (fetch_end - fetch_start + 1) if smart_binaries and fetch_end and fetch_start else 0), "smart_binary_pending": bool(background_smart or background_video), "video_discovery_pending": bool(background_video), "video_discovery_job": video_job, "progressive_first_paint": bool(first_paint_deferred), "overview_calls": overview_calls, "raw_header_count": raw_header_count}
@@ -18696,7 +18735,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         cancel_check()
         if video_discovery and not background_video and raw_articles is not None:
             _submit_group_header_index(provider, group, grouped, range_start=fetch_start, range_end=fetch_end,
-                                       group_low=low, group_high=high, background=True)
+                                       group_low=group_low, group_high=group_high, background=True)
         self._index_browse_page(provider, group, payload, articles)
         if media_only:
             visible_articles = [a for a in visible_articles if a.get("media")]
@@ -18713,7 +18752,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             HEADER_INDEX_WRITER.submit(
                 _provider_account_key(provider), group, articles,
                 range_start=paging.get("start", 0), range_end=paging.get("end", 0),
-                group_low=paging.get("low", 0), group_high=paging.get("high", 0),
+                group_low=paging.get("group_low", paging.get("low", 0)),
+                group_high=paging.get("group_high", paging.get("high", 0)),
                 limit_mb=idx_limit_mb,
             )
 
@@ -20245,7 +20285,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             "spam_filter_level": spam_filter_level if type(spam_filter_level) is int and 0 <= spam_filter_level <= 3 else 0,
             "group_seen_high": dict(list((merged.get("group_seen_high") or {}).items())[-500:]) if isinstance(merged.get("group_seen_high"), dict) else {},
             "group_read_states": group_read_states,
-            "browser_tabs": [dict(x) for x in (merged.get("browser_tabs") or []) if isinstance(x, dict)][:BROWSER_TAB_LIMIT],
+            "browser_tabs": [_normalized_browser_tab(x) for x in (merged.get("browser_tabs") or []) if isinstance(x, dict)][:BROWSER_TAB_LIMIT],
             "active_browser_tab": str(merged.get("active_browser_tab") or "")[:80],
             "desktop_browser": desktop_browser,
             "desktop_private_browsing": merged.get('desktop_private_browsing') is not False,

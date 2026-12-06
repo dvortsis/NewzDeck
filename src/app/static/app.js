@@ -14,7 +14,7 @@ const state = {
   thumbActive: 0, thumbVideoActive: 0, thumbSetActive: 0, thumbHttpActive: 0, thumbHttpQueue: [], thumbHttpSeq: 0, thumbConcurrency: 7, videoThumbConcurrency: 1, setCoverConcurrency: 3, galleryGeneration: 0, previewConcurrencyMode:'idle', previewRamp:null, thumbFailureCache: new Map(), thumbImageRecovery: new Map(), thumbQualityQueue:[], thumbQualityTimer:null, emptyImageSweepTimer:null, thumbActiveTasks: new Map(), thumbEscalations: new Map(), thumbEscalationActive: 0, thumbDeferredRecoveryTimers:new Map(), thumbDeferredRecoveryStarted:new Map(), unsupportedMediaKeys: new Set(), unpreviewableMediaKeys: new Set(), mediaSetBrokenKeys:new Set(), mediaSetProbePromises:new Map(), mediaSetStreamAnchors:new Map(), mediaSetIndexBuckets:new Map(), mediaSetIndexValid:false, relatedSetPaneKey:'', relatedCoverResumeTimer:null, relatedCoverStats:{started:0,completed:0,failed:0,totalQueueWaitMs:0,maxQueueWaitMs:0,totalRunMs:0,maxRunMs:0,domTargetMisses:0,orphanRepairs:0,activationPasses:0,cachePaints:0,activationQueues:0,queuePromotions:0,crossGenerationPaints:0,staleSessionDrops:0}, lastRelatedCoverSnapshot:'', unavailableHideQueue: new Map(), unavailableHideTimer: null,
   downloadSnapshot: {paused:false,jobs:[],collections:[],counts:{},folder:''}, downloadedIndex: new Set(), queuedIndex: new Set(), downloadIndexSignature:'', downloadFilter:'active', removingAllCompleted:false, downloadHistoryLimit:50, downloadHistoryOffset:0, downloadHistoryLoaded:[], downloadHistorySearchTerm:'', downloadSearchTerm:'', selectedDownloads:new Set(), downloadSelectionAnchor:'', expandedDownloads:new Set(), expandedCollections:new Set(), postProgressMemory:new Map(), activeView:'browse', downloadOrganization:'flat',
   groupSearchJob:null, searchMode:false, browsePageBeforeSearch:1, groupSearchPollTimer:null, favorites:new Set(), bookmarkFolders:[], recentGroups:[], groupStates:{}, groupMode:'all', nameResolutionInFlight:false, nameResolutionAttempted:new Set(), nameResolutionFailures:new Map(), nameResolutionDeferred:new Map(), nameResolutionClassifications:new Map(), nameResolutionTimer:null, nameResolutionAutoRemaining:24, nameResolutionBackoffUntil:0, nameResolutionResultRenderTimer:null, nameResolutionResultRenderDirty:false, nameResolutionResultRenderBatches:0, nameResolutionResultRenderGroup:'', nameResolutionResultRenderProvider:'', nameResolutionResultRenderFirstAt:0, nameResolutionResultRenderManual:false,
-  viewerOpen:false, viewerKey:'', viewerFit:true, viewerMode:'fit', viewerZoom:1, viewerRotation:0, viewerSetOnly:false, viewerReturnState:null, viewerPreloadTimer:null, viewerDrag:null, viewerInfoOpen:false, articleSearchReturn:null, articleSearchHistory:[], articleSearchTimer:null, perfMetrics:{}, perfTelemetryPending:[], perfTelemetryTimer:null, perfTelemetrySending:false, uiSaveTimer:null, groupStateSaveTimer:null, groupsPaneWidth:320, groupRelatedMedia:false, groupBinarySets:true, binaryPackageFilter:'downloadable', binaryPackageSort:'newest', binaryMinSizeValue:0, binaryMinSizeUnit:'MB', expandedBinarySets:new Set(), binarySetGroups:new Map(), settingsData:{}, activeMediaSetKey:'', savedSearches:[], activeSavedSearchId:'', blockedPosters:new Set(), showBlockedPosters:false, groupSeenHigh:{}, groupReadStates:{}, currentSeenArticles:new Set(), currentUnseenArticles:new Set(), currentReadStateKey:'', groupVisitBaseline:{}, articleStatusFilter:'all', trackedGroupStatus:{}, groupStatusRefreshTimer:null, browserTabs:[], activeBrowserTabId:'', diagnosticsSnapshot:null, onlineUpdate:null, pendingNzbFiles:[], currentNzbPreview:null, archivePasswordJobId:'', dragDownloadId:'', onboardingActive:false, serviceStatus:null, serviceTransition:'', automation:null, automationTab:'tv', automationLoadError:'', automationCalendarView:readBrowserPreference('newzdeckAutomationCalendarView')==='month'?'month':'guide', automationCalendarKind:readBrowserPreference('newzdeckAutomationCalendarKind')||'all', automationCalendarStatus:readBrowserPreference('newzdeckAutomationCalendarStatus')||'all', automationCalendarRange:Number(readBrowserPreference('newzdeckAutomationCalendarRange')||30), automationCalendarMonth:'', automationCalendarSelectedDate:'', discover:null, discoverTab:'home', discoverItems:[], discoverCurrentDetail:null, discoverLoadToken:0, discoverDetailToken:0, discoverDetailCache:{}, discoverDetailCacheTs:{}, discoverDetailInflight:{}, discoverDetailPrefetchTimers:{}, discoverDetailPrefetchActive:0, discoverDetailPrefetchLimit:2, discoverGenres:{tv:[],movie:[]}, discoverPersonReturn:null, discoverPage:1, discoverPayloadCache:{home:null,for_you:null}, discoverPayloadCacheTs:{home:0,for_you:0}
+  viewerOpen:false, viewerKey:'', viewerFit:true, viewerMode:'fit', viewerZoom:1, viewerRotation:0, viewerSetOnly:false, viewerReturnState:null, viewerPreloadTimer:null, viewerDrag:null, viewerInfoOpen:false, articleSearchReturn:null, articleSearchHistory:[], articleSearchTimer:null, perfMetrics:{}, perfTelemetryPending:[], perfTelemetryTimer:null, perfTelemetrySending:false, uiSaveTimer:null, groupStateSaveTimer:null, groupsPaneWidth:320, groupRelatedMedia:false, groupBinarySets:true, binaryPackageFilter:'downloadable', binaryPackageSort:'newest', binaryMinSizeValue:0, binaryMinSizeUnit:'MB', expandedBinarySets:new Set(), binarySetGroups:new Map(), settingsData:{}, activeMediaSetKey:'', savedSearches:[], activeSavedSearchId:'', blockedPosters:new Set(), showBlockedPosters:false, groupSeenHigh:{}, groupReadStates:{}, currentSeenArticles:new Set(), currentUnseenArticles:new Set(), currentReadStateKey:'', groupVisitBaseline:{}, browseSinceArticle:0, browseSinceCount:0, browseAnchorArticle:0, articleStatusFilter:'all', trackedGroupStatus:{}, groupStatusRefreshTimer:null, browserTabs:[], activeBrowserTabId:'', diagnosticsSnapshot:null, onlineUpdate:null, pendingNzbFiles:[], currentNzbPreview:null, archivePasswordJobId:'', dragDownloadId:'', onboardingActive:false, serviceStatus:null, serviceTransition:'', automation:null, automationTab:'tv', automationLoadError:'', automationCalendarView:readBrowserPreference('newzdeckAutomationCalendarView')==='month'?'month':'guide', automationCalendarKind:readBrowserPreference('newzdeckAutomationCalendarKind')||'all', automationCalendarStatus:readBrowserPreference('newzdeckAutomationCalendarStatus')||'all', automationCalendarRange:Number(readBrowserPreference('newzdeckAutomationCalendarRange')||30), automationCalendarMonth:'', automationCalendarSelectedDate:'', discover:null, discoverTab:'home', discoverItems:[], discoverCurrentDetail:null, discoverLoadToken:0, discoverDetailToken:0, discoverDetailCache:{}, discoverDetailCacheTs:{}, discoverDetailInflight:{}, discoverDetailPrefetchTimers:{}, discoverDetailPrefetchActive:0, discoverDetailPrefetchLimit:2, discoverGenres:{tv:[],movie:[]}, discoverPersonReturn:null, discoverPage:1, discoverPayloadCache:{home:null,for_you:null}, discoverPayloadCacheTs:{home:0,for_you:0}
 };
 const UI_VERSION = '3.7.35';
 const $ = (id) => document.getElementById(id);
@@ -1579,6 +1579,7 @@ function cacheActiveTabArticles(tab){
     direction:state.browseDirection,limit:Number(els.articleLimit?.value||300),
     articles:[...state.articles],articlePaging:state.articlePaging?{...state.articlePaging}:null,
     articlePage:state.articlePage,loadedPages:[...state.loadedPages],cachedAt:Date.now(),
+    browseAnchorArticle:state.browseAnchorArticle,browseSinceArticle:state.browseSinceArticle,browseSinceCount:state.browseSinceCount,
   });
   pruneTabArticleCache();
 }
@@ -1715,9 +1716,10 @@ async function restoreClosedBrowserTabs(batch,{single=false}={}){
   focusBrowserTab();
   if(!single&&batch.entries.length)toast('Some tabs remain closed. Close a tab to reopen more.');
 }
-function captureBrowserTabView(id=state.activeBrowserTabId){
+function captureBrowserTabView(id=state.activeBrowserTabId,{cache=true}={}){
   const tab=state.browserTabs.find(item=>item.id===id&&item.group===state.selectedGroup&&item.provider_id===state.providerId);
-  if(!tab||state.searchMode)return;
+  if(!tab||state.searchMode)return null;
+  const anchor=captureBrowseAnchor();
   tab.view={
     ...tab.view,
     content_filter:els.contentFilter.value,
@@ -1730,10 +1732,69 @@ function captureBrowserTabView(id=state.activeBrowserTabId){
     spam_filter_level:state.spamFilterLevel,
     page: browseWindowStart,
     direction:state.browseDirection,
-    anchor:captureBrowseAnchor(),
+    anchor,
     scroll_top:els.articlesList.scrollTop,
+    // Until a page has loaded there is no position to read, so the saved one stays.
+    browse_anchor:state.articlePaging&&!browseForegroundLoading?browseResumeArticle(anchor):Number(tab.view?.browse_anchor||0),
+    updated_ts:Date.now(),
   };
-  cacheActiveTabArticles(tab);
+  if(cache)cacheActiveTabArticles(tab);
+  return tab;
+}
+// The article number a restart reopens at: the top post on screen, or 0 at the top of the latest page.
+function browseResumeArticle(anchor=captureBrowseAnchor()){
+  const p=state.articlePaging,oldest=state.browseDirection==='oldest';
+  if(!p||!(state.browseAnchorArticle>0||state.articlePage>1||browseWindowStart>1||els.articlesList.scrollTop>120))return 0;
+  const art=anchor?.key&&els.articleSort.value===(oldest?'oldest':'newest')?state.articles[loadedArticlePosition(anchor.key)]:null;
+  // The server keeps a post by its last part, so a newest-first anchor uses the highest part number.
+  const parts=(art?.segments||[]).map(s=>Number(s.article||0)).filter(n=>n>0);
+  const top=art?(parts.length?(oldest?Math.min(...parts):Math.max(...parts)):Number(art.article||0)):0;
+  return Math.max(0,top||Number((oldest?p.start:p.end)||0));
+}
+const RESUME_TABS_KEY='newzdeck_resume_tabs';
+function readResumeSnapshots(){try{const all=JSON.parse(localStorage.getItem(RESUME_TABS_KEY)||'{}');return all&&typeof all==='object'?all:{}}catch{return {}}}
+// A copy that survives an abrupt close, before the settings save lands.
+function writeResumeSnapshot(tab){
+  if(!tab?.view)return;
+  const all=readResumeSnapshots(),live=new Set(state.browserTabs.map(t=>t.id));
+  const {page,direction,anchor,scroll_top,browse_anchor,updated_ts}=tab.view;
+  all[tab.id]={key:groupStateKey(tab.group,tab.provider_id),view:{page,direction,anchor,scroll_top,browse_anchor,updated_ts}};
+  for(const id of Object.keys(all))if(!live.has(id))delete all[id];
+  try{localStorage.setItem(RESUME_TABS_KEY,JSON.stringify(all))}catch{}
+}
+function mergeResumeSnapshot(tab){
+  const saved=readResumeSnapshots()[tab?.id];
+  if(!saved?.view||saved.key!==groupStateKey(tab.group,tab.provider_id)||Number(saved.view.updated_ts||0)<=Number(tab.view?.updated_ts||0))return;
+  tab.view={...tab.view,...saved.view};
+}
+let browsePositionTimer=null,browsePositionSaved='';
+function persistBrowsePosition({save=true}={}){
+  clearTimeout(browsePositionTimer);browsePositionTimer=null;
+  if(browseForegroundLoading||!state.articlePaging)return null;
+  const tab=captureBrowserTabView(state.activeBrowserTabId,{cache:false});
+  if(!tab)return null;
+  writeResumeSnapshot(tab);
+  // Settings are written only when the position really moved, not on every small scroll.
+  const v=tab.view,mark=[tab.id,v.browse_anchor,v.page,Math.round(Number(v.scroll_top||0)/600)].join('|');
+  if(save&&mark!==browsePositionSaved){browsePositionSaved=mark;saveUiSettings()}
+  return tab;
+}
+function scheduleBrowsePositionSave(){clearTimeout(browsePositionTimer);browsePositionTimer=setTimeout(persistBrowsePosition,1200)}
+// How a group opens: at a position saved before a restart, with only the posts new since the last visit, or as before.
+function browseStartMode(view,baseline,{fromTab=false,direction='newest'}={}){
+  const resume=fromTab&&(view?.direction||'newest')===direction?Math.max(0,Number(view?.browse_anchor||0)||0):0;
+  if(resume)return {anchor:resume,since:0,page:1,refresh:false};
+  const page=fromTab?Math.max(1,Number(view?.page||1)||1):1;
+  const since=page===1&&direction==='newest'&&Number(baseline||0)>0?Number(baseline):0;
+  return {anchor:0,since,page,refresh:true};
+}
+function clearBrowsePositionModes(){state.browseAnchorArticle=0;state.browseSinceArticle=0;state.browseSinceCount=0}
+// Latest, Refresh, "Show all posts" and "Jump to latest" all leave the scoped view for the live first page.
+function leaveBrowsePositionMode({refresh=false}={}){
+  if(state.searchMode||!(state.browseAnchorArticle||state.browseSinceArticle))return false;
+  clearBrowsePositionModes();state.articlePaging=null;
+  loadArticles({page:1,append:false,refresh,pageJump:true});
+  return true;
 }
 function groupStateKey(group=state.selectedGroup,provider=state.providerId){return `${provider||''}::${group||''}`}
 function currentProviderRecentNames(){const prefix=`${state.providerId}::`;return state.recentGroups.filter(x=>String(x).startsWith(prefix)).map(x=>String(x).slice(prefix.length)).filter(Boolean)}
@@ -1867,7 +1928,7 @@ function renderGroups(){
   const list=state.groupMode==='recent'?recentGroupObjects():state.groups;if(!list.length){els.groupsList.innerHTML=state.groupMode==='recent'?'<div class="empty-state"><h3>No recently viewed groups</h3><p>Groups you open will appear here automatically.</p></div>':'<div class="empty-state"><h3>No groups found</h3><p>Try another search term or refresh the provider.</p></div>';return}
   els.groupsList.innerHTML=list.map(g=>groupRowMarkup(g,{recentHistory:state.groupMode==='recent'})).join('');bindGroupRows();
 }
-async function selectGroup(group,opts={}){if(!group)return;if(!opts.fromTab)captureBrowserTabView();const previousGroup=state.selectedGroup,previousProvider=state.providerId;const tab=ensureBrowserTab(group,{newTab:false,tabId:opts.tabId||''});if(!tab)return;state.activeBrowserTabId=tab.id;if(group===state.selectedGroup&&state.articles.length&&!opts.fromTab&&!state.searchMode){state.loadedPages.clear();state.articlePage=1;state.articlePaging=null;state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();state.mediaSetBrokenKeys.clear();state.mediaSetProbePromises.clear();state.mediaSetStreamAnchors.clear();els.articlesList.scrollTop=0;await loadArticles({page:1,append:false,refresh:true});return}if(previousGroup&&previousGroup!==group)endGroupVisit(previousGroup,previousProvider);if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status)&&state.groupSearchJob.group!==group){api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});}if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}closeMediaViewer();state.selectedGroup=group;state.nameResolutionAttempted.clear();state.nameResolutionFailures.clear();state.nameResolutionDeferred.clear();state.nameResolutionClassifications.clear();state.nameResolutionBackoffUntil=0;state.nameResolutionAutoRemaining=24;clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;clearNameResolutionResultRenderQueue();beginGroupVisit(group);state.browseOfflineIndex=false;state.browseIndexCoverage=null;void refreshHeaderIndexStatus({group});catalogueBeforeSearch=null;markRecentGroup(group);renderBrowserTabs();state.selectedItems.clear();state.selectionAnchorKey='';state.articleSearchTerm='';state.activeMediaSetKey='';state.mediaSetBrokenKeys.clear();state.mediaSetProbePromises.clear();state.mediaSetStreamAnchors.clear();state.searchMode=false;state.groupSearchJob=null;state.continuousLoading=false;els.articleSearch.value='';state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();renderGroups();updateSelectionBar();updateArticleSearchUi();els.entireGroupSearchBtn.disabled=false;els.articleTitle.textContent=group;els.articleEyebrow.classList?.remove('is-search');els.articleEyebrow.textContent='VISUAL NEWSGROUP BROWSER';resetPreview();const key=groupStateKey(group),persisted=currentGroupPreferences(key);applyStoredGroupControls({...persisted,...tab?.view});state.browseDirection=tab?.view?.direction==='oldest'||els.articleSort.value==='oldest'?'oldest':'newest';state.articles=[];state.selectedArticleKey='';state.articlePage=Math.max(1,Number(tab?.view?.page||1));state.articlePaging=null;state.loadedPages.clear();state.browseScrollTop=0;state.browsePageBeforeSearch=1;state.browsePagingBeforeSearch=null;els.articlesList.scrollTop=0;const generation=state.galleryGeneration,cachedTab=opts.fromTab?tabArticleCache.get(tab.id):null;const cacheMatches=cachedTab&&cachedTab.provider_id===state.providerId&&cachedTab.group===group&&cachedTab.direction===state.browseDirection&&cachedTab.limit===Number(els.articleLimit?.value||300)&&(Date.now()-cachedTab.cachedAt)<TAB_ARTICLE_CACHE_MAX_AGE_MS;if(cacheMatches){browseWindowStart=Math.max(1,Number(tab.view?.page||1));resetAutomaticBrowse();try{await beginBrowseSession(group);}catch(_e){}if(generation!==state.galleryGeneration||key!==groupStateKey())return;state.articles=[...cachedTab.articles];state.articlePaging=cachedTab.articlePaging?{...cachedTab.articlePaging}:null;state.articlePage=cachedTab.articlePage||1;state.loadedPages=new Set(cachedTab.loadedPages||[state.articlePage]);sortArticles(false);renderArticles({preserveScroll:false,scrollTop:tab?.view?.scroll_top||0,anchor:tab?.view?.anchor||null,reason:'tab-cache-restore'});updateArticlePaging();renderArticleSummary(0);requestAnimationFrame(()=>{if(generation===state.galleryGeneration&&key===groupStateKey()){restoreBrowsePosition(tab?.view?.anchor,tab?.view?.scroll_top||0);markGroupSeen(group)}});return;}const targetPage=opts.fromTab?Math.max(1,Number(tab?.view?.page||1)):1;const load=loadArticles({page:targetPage,append:false,refresh:true});await load;requestAnimationFrame(()=>{if(generation===state.galleryGeneration&&key===groupStateKey()){restoreBrowsePosition(tab?.view?.anchor,tab?.view?.scroll_top||0);markGroupSeen(group)}});}
+async function selectGroup(group,opts={}){if(!group)return;if(!opts.fromTab)captureBrowserTabView();const previousGroup=state.selectedGroup,previousProvider=state.providerId;const tab=ensureBrowserTab(group,{newTab:false,tabId:opts.tabId||''});if(!tab)return;state.activeBrowserTabId=tab.id;if(opts.fromTab)mergeResumeSnapshot(tab);if(group===state.selectedGroup&&state.articles.length&&!opts.fromTab&&!state.searchMode){clearBrowsePositionModes();state.loadedPages.clear();state.articlePage=1;state.articlePaging=null;state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();state.mediaSetBrokenKeys.clear();state.mediaSetProbePromises.clear();state.mediaSetStreamAnchors.clear();els.articlesList.scrollTop=0;await loadArticles({page:1,append:false,refresh:true});return}if(previousGroup&&previousGroup!==group)endGroupVisit(previousGroup,previousProvider);if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status)&&state.groupSearchJob.group!==group){api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});}if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}closeMediaViewer();state.selectedGroup=group;state.nameResolutionAttempted.clear();state.nameResolutionFailures.clear();state.nameResolutionDeferred.clear();state.nameResolutionClassifications.clear();state.nameResolutionBackoffUntil=0;state.nameResolutionAutoRemaining=24;clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;clearNameResolutionResultRenderQueue();beginGroupVisit(group);state.browseOfflineIndex=false;state.browseIndexCoverage=null;void refreshHeaderIndexStatus({group});catalogueBeforeSearch=null;markRecentGroup(group);renderBrowserTabs();state.selectedItems.clear();state.selectionAnchorKey='';state.articleSearchTerm='';state.activeMediaSetKey='';state.mediaSetBrokenKeys.clear();state.mediaSetProbePromises.clear();state.mediaSetStreamAnchors.clear();state.searchMode=false;state.groupSearchJob=null;state.continuousLoading=false;els.articleSearch.value='';state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();renderGroups();updateSelectionBar();updateArticleSearchUi();els.entireGroupSearchBtn.disabled=false;els.articleTitle.textContent=group;els.articleEyebrow.classList?.remove('is-search');els.articleEyebrow.textContent='VISUAL NEWSGROUP BROWSER';resetPreview();const key=groupStateKey(group),persisted=currentGroupPreferences(key);applyStoredGroupControls({...persisted,...tab?.view});state.browseDirection=tab?.view?.direction==='oldest'||els.articleSort.value==='oldest'?'oldest':'newest';clearBrowsePositionModes();state.articles=[];state.selectedArticleKey='';state.articlePage=Math.max(1,Number(tab?.view?.page||1));state.articlePaging=null;state.loadedPages.clear();state.browseScrollTop=0;state.browsePageBeforeSearch=1;state.browsePagingBeforeSearch=null;els.articlesList.scrollTop=0;const generation=state.galleryGeneration,cachedTab=opts.fromTab?tabArticleCache.get(tab.id):null;const cacheMatches=cachedTab&&cachedTab.provider_id===state.providerId&&cachedTab.group===group&&cachedTab.direction===state.browseDirection&&cachedTab.limit===Number(els.articleLimit?.value||300)&&(Date.now()-cachedTab.cachedAt)<TAB_ARTICLE_CACHE_MAX_AGE_MS;if(cacheMatches){browseWindowStart=Math.max(1,Number(tab.view?.page||1));resetAutomaticBrowse();try{await beginBrowseSession(group);}catch(_e){}if(generation!==state.galleryGeneration||key!==groupStateKey())return;state.articles=[...cachedTab.articles];state.articlePaging=cachedTab.articlePaging?{...cachedTab.articlePaging}:null;state.browseAnchorArticle=cachedTab.browseAnchorArticle||0;state.browseSinceArticle=cachedTab.browseSinceArticle||0;state.browseSinceCount=cachedTab.browseSinceCount||0;state.articlePage=cachedTab.articlePage||1;state.loadedPages=new Set(cachedTab.loadedPages||[state.articlePage]);sortArticles(false);renderArticles({preserveScroll:false,scrollTop:tab?.view?.scroll_top||0,anchor:tab?.view?.anchor||null,reason:'tab-cache-restore'});updateArticlePaging();renderArticleSummary(0);requestAnimationFrame(()=>{if(generation===state.galleryGeneration&&key===groupStateKey()){restoreBrowsePosition(tab?.view?.anchor,tab?.view?.scroll_top||0);markGroupSeen(group)}});return;}const start=browseStartMode(tab?.view,state.groupVisitBaseline[seenKey(group)],{fromTab:!!opts.fromTab,direction:state.browseDirection});state.browseAnchorArticle=start.anchor;state.browseSinceArticle=start.since;const load=loadArticles({page:start.page,append:false,refresh:start.refresh});await load;requestAnimationFrame(()=>{if(generation===state.galleryGeneration&&key===groupStateKey()){if(!state.browseSinceArticle)restoreBrowsePosition(tab?.view?.anchor,start.anchor?0:tab?.view?.scroll_top||0);markGroupSeen(group)}});}
 
 function mergeArticlePages(existing,incoming){
   const map=new Map(existing.map(a=>[articleKey(a),a]));
@@ -2014,14 +2075,16 @@ function renderArticleSummary(elapsedMs=0){
   const pageLabel=pages.length>1?`Header pages ${pages[0].toLocaleString()}–${pages.at(-1).toLocaleString()}`:pages.length?`Header page ${pages[0].toLocaleString()}`:'';
   const pageText=pageLabel&&pageCount?`<span><b>${pageLabel}</b> of ${pageCount.toLocaleString()}</span>`:'';
   const depth=daysBackFromLoaded(),itemWord=isAllPostsMode()?'binary items':'posts';const depthText=state.articles.length?`<span class="browse-depth"><b>${state.articles.length.toLocaleString()}</b> ${itemWord} loaded • ${depth?`${depth.toLocaleString()} day${depth===1?'':'s'} back`:'latest'}</span>`:'';
-  const retained=pageCount?articleNumberSpan(paging):0;
+  const retained=pageCount?articleNumberSpan({low:paging.group_low??paging.low,high:paging.group_high??paging.high}):0;
   const videoScanText=videoScan?(state.smartBinaryPending?'<span>Searching older headers for complete videos…</span>':`<span>${Math.max(0,Number(paging.video_header_positions||0)).toLocaleString()} header positions checked for videos</span>`):'';
   const scanText=paging?.smart_binary_scan&&paging.header_positions>0&&Number.isFinite(paging.raw_header_count)?`<span>Latest scan returned <b>${paging.raw_header_count.toLocaleString()}</b> headers from ${paging.header_positions.toLocaleString()} positions</span>`:'';
   const offlineCov=state.browseIndexCoverage;
   const offlineRange=offlineCov?.ranges?.length?` • coverage ${offlineCov.ranges.map(([a,b])=>`${a.toLocaleString()}–${b.toLocaleString()}`).slice(0,3).join(', ')}${offlineCov.gap_count?` (${offlineCov.gap_count} gap${offlineCov.gap_count===1?'':'s'})`:''}`:'';
   const offlineBadge=state.browseOfflineIndex?`<span class="offline-index-chip" title="${escapeHtml(state.browseOfflineReason||'Provider unreachable')}">Offline — local header index${offlineRange}</span>`:'';
+  const modeChip=state.browseAnchorArticle?'<span class="browse-mode-chip">Resumed position • <button type="button" data-browse-mode="latest">Jump to latest</button></span>'
+    :state.browseSinceArticle?`<span class="browse-mode-chip">New since last visit (${Number(state.browseSinceCount||0).toLocaleString()} headers) • <button type="button" data-browse-mode="all">Show all posts</button></span>`:'';
   els.articleSummary.classList.remove('hidden');els.articlesList.classList.add('has-summary');
-  els.articleSummary.innerHTML=`${offlineBadge}${pageText}${depthText}<span><b>${images.toLocaleString()}</b> image${images===1?'':'s'} loaded</span><span><b>${videos.toLocaleString()}</b> video${videos===1?'':'s'} loaded</span><span><b>${unseen.toLocaleString()}</b> unseen</span>${fresh?`<span class="new-summary"><b>${fresh.toLocaleString()}</b> new this visit</span>`:''}<span title="Complete image and video posts in the loaded headers"><b>${previewable.toLocaleString()}</b> previewable</span>${videoScanText}${scanText}${retained?`<span title="The provider’s article-number range can include gaps and separate parts of the same file."><b>${formatCount(retained)}</b> retained article positions</span>`:''}${elapsedMs?`<span>${elapsedMs} ms</span>`:''}`;
+  els.articleSummary.innerHTML=`${offlineBadge}${modeChip}${pageText}${depthText}<span><b>${images.toLocaleString()}</b> image${images===1?'':'s'} loaded</span><span><b>${videos.toLocaleString()}</b> video${videos===1?'':'s'} loaded</span><span><b>${unseen.toLocaleString()}</b> unseen</span>${fresh?`<span class="new-summary"><b>${fresh.toLocaleString()}</b> new this visit</span>`:''}<span title="Complete image and video posts in the loaded headers"><b>${previewable.toLocaleString()}</b> previewable</span>${videoScanText}${scanText}${retained?`<span title="The provider’s article-number range can include gaps and separate parts of the same file."><b>${formatCount(retained)}</b> retained article positions</span>`:''}${elapsedMs?`<span>${elapsedMs} ms</span>`:''}`;
 }
 function clearPreviewUnavailableForGroup(group){
   const prefix=`${state.providerId}|${group}|`;
@@ -2065,8 +2128,11 @@ function appendGalleryPage(changes, anchors, scrollTop){
 }
 function articlePageRequest(page,{refresh=false,progressive=false,budget=0,pages=1}={}){
   const direction=state.browseDirection||'newest';
-  const anchor=!refresh&&page>1?Number(state.articlePaging?.[direction==='oldest'?'low':'high']||0):0;
-  return browsePayload({provider_id:state.providerId,group:state.selectedGroup,limit:Number(els.articleLimit.value),page,direction,anchor,header_budget:budget,media_only:false,content_filter:'all',smart_binaries:true,progressive,refresh,...(pages>1?{auto_pages:pages}:{})});
+  // A position saved before a restart opens right there; its later pages count from it too.
+  const resume=Math.max(0,Number(state.browseAnchorArticle||0));
+  const anchor=resume||(!refresh&&page>1?Number(state.articlePaging?.[direction==='oldest'?'low':'high']||0):0);
+  const since=!resume&&direction==='newest'?Math.max(0,Number(state.browseSinceArticle||0)):0;
+  return browsePayload({provider_id:state.providerId,group:state.selectedGroup,limit:Number(els.articleLimit.value),page,direction,anchor,header_budget:budget,media_only:false,content_filter:'all',smart_binaries:true,progressive,refresh,...(since?{since_article:since}:{}),...(pages>1?{auto_pages:pages}:{})});
 }
 function hasNextBrowsePage(p=state.articlePaging){return !!(p?.has_next??p?.has_older)}
 function nextBrowsePage(p=state.articlePaging){return Number(p?.next_page??p?.next_older_page??(state.articlePage+1))}
@@ -2078,6 +2144,7 @@ function changeArticleSort(){
   saveGroupPreferences({article_sort:sort});
   if(!state.selectedGroup||state.searchMode||!['oldest','newest'].includes(sort)||sort===(state.browseDirection||'newest')){sortArticles();return}
   state.browseDirection=sort;
+  clearBrowsePositionModes();
   state.articlePaging=null;
   state.loadedPages.clear();
   loadArticles({page:1});
@@ -2351,6 +2418,9 @@ async function loadArticles({page=null,append=false,refresh=false,pageJump=false
     const loadedStart=Number(data.paging?.page||targetPage),loadedEnd=Math.max(loadedStart,Number(data.paging?.scanned_page_end||loadedStart));if(!append&&!retainResults)state.loadedPages=new Set();for(let pg=loadedStart;pg<=loadedEnd;pg++)state.loadedPages.add(pg);
 
     state.articlePaging=browseResponsePaging(data);
+    // The server answers with every post when nothing is new or the watermark left retention.
+    if(state.browseSinceArticle){if(data.paging?.new_since_active)state.browseSinceCount=Number(data.paging.new_since_count||0);else{state.browseSinceArticle=0;state.browseSinceCount=0}}
+    if(state.browseAnchorArticle&&Number(data.paging?.[state.browseDirection==='oldest'?'low':'high']||0)!==state.browseAnchorArticle)state.browseAnchorArticle=0;
     // After several pages at once, the last one counts as the current page, as when they came one by one.
     state.articlePage=data.paging?.auto_pages>1?loadedEnd:Number(data.paging?.page||1);
     if(!append&&!retainResults)browseWindowStart=state.articlePage;
@@ -2361,6 +2431,7 @@ async function loadArticles({page=null,append=false,refresh=false,pageJump=false
       renderArticles({preserveScroll:(append||retainResults)&&!pageJump,scrollTop:pageJump?0:liveScroll,anchor:pageJump?null:liveAnchors,reason:append?'continuous-page':'page-load'});
     }
     perfRecord('headers',Number(data.elapsed_ms||0));updateArticlePaging();renderArticleSummary(data.elapsed_ms||0);if(data.cache_source&&data.cache_source!=='provider')els.articleSummary.insertAdjacentHTML('beforeend',`<span class="header-cache-chip">⚡ ${escapeHtml(data.cache_source)}${Number(data.cache_age_seconds||0)?` • ${Number(data.cache_age_seconds)}s`:''}</span>`);if(pageJump){armContinuousAfterJump(1350);requestAnimationFrame(()=>{if(generation===state.galleryGeneration){els.articlesList.scrollTop=0;scheduleThumbnailDemandScan()}})}if(state.smartBinaryPending)scheduleProgressiveBinaryCompletion(request,generation,0,reservation);else settleAutomaticBrowse(reservation,data);
+    scheduleBrowsePositionSave();
   }catch(e){
     if(generation===state.galleryGeneration&&e?.code!=='browse-cancelled'){
       recordProviderHealth(state.providerId,false,e);
@@ -2425,7 +2496,7 @@ function updateArticlePaging(){
   const previous=!!(p.has_previous??p.has_prev??p.has_newer),oldest=!searchPaging&&p.direction==='oldest';
   els.olderArticlesBtn.disabled=!hasNextBrowsePage(p)||state.continuousLoading||state.smartBinaryPending;
   els.newerArticlesBtn.disabled=!previous;
-  els.latestArticlesBtn.disabled=!previous;
+  els.latestArticlesBtn.disabled=!previous&&(searchPaging||!(state.browseAnchorArticle||state.browseSinceArticle));
   els.articlePageInput.disabled=pages===0;
   els.articlePageInput.min='1';els.articlePageInput.max=String(Math.max(1,pages));els.articlePageInput.value=String(current);
   els.articlePageTotal.textContent=pages?`of ${pages.toLocaleString()}`:'of 0';
@@ -2442,7 +2513,7 @@ function updateArticlePaging(){
     els.articleRangeLabel.textContent=count?`Matches ${from.toLocaleString()}–${to.toLocaleString()} of ${count.toLocaleString()} • “${q}”`:`No matches yet • “${q}”`;
   }else{
     const loaded=[...state.loadedPages].sort((a,b)=>a-b),scanWord=p.video_discovery_scan?'searched':p.smart_binary_scan?'scanned':'loaded';const loadedText=loaded.length>1?`Header pages ${loaded[0].toLocaleString()}–${loaded[loaded.length-1].toLocaleString()} ${scanWord} • `:'';
-    els.articleRangeLabel.textContent=pages?`${loadedText}${oldest?'Oldest first':'Newest first'} • ${Number(p.start).toLocaleString()}–${Number(p.end).toLocaleString()} • retained ${Number(p.low).toLocaleString()}–${Number(p.high).toLocaleString()}`:'No retained headers';
+    els.articleRangeLabel.textContent=pages?`${loadedText}${oldest?'Oldest first':'Newest first'} • ${Number(p.start).toLocaleString()}–${Number(p.end).toLocaleString()} • retained ${Number(p.group_low??p.low).toLocaleString()}–${Number(p.group_high??p.high).toLocaleString()}`:'No retained headers';
   }
 }
 let jumpDateRequest=null;
@@ -2471,7 +2542,9 @@ async function jumpToBrowseDate(){
       date,limit:Number(els.articleLimit.value),direction,anchor:state.articlePaging[direction==='oldest'?'low':'high'],
       tz_offset_minutes:new Date().getTimezoneOffset()}),browseRequestOptions());
     if(!current())return;
-    goToArticlePage(data.page);
+    // The date's page counts through the whole group, past a scoped view's last page.
+    if(state.browseAnchorArticle||state.browseSinceArticle){clearBrowsePositionModes();loadArticles({page:data.page,append:false,pageJump:true})}
+    else goToArticlePage(data.page);
     toast(data.clamped==='newest'?'Target date is newer than the latest retained post':
       data.clamped==='oldest'?'Target date is older than the oldest retained post':`Jumped to headers near ${date}.`,'info');
   }catch(e){if(current())toast(e.message,'error')}
@@ -2897,7 +2970,7 @@ async function exitEntireGroupSearch(){
   if(tab){tab.title=tab.group;renderBrowserTabs();saveUiSettings()}
   if(!previous?.paging||previous.direction!==direction||previous.provider!==state.providerId||
     previous.group!==state.selectedGroup||previous.tab!==state.activeBrowserTabId){
-    state.articlePaging=null;
+    state.articlePaging=null;clearBrowsePositionModes();
     await loadArticles({page:1});
     return;
   }
@@ -6713,7 +6786,7 @@ els.settingsCloseBtn.onclick=requestCloseSettings;els.settingsCancelBtn.onclick=
 els.providerSelect.onchange=()=>{const oldGroup=state.selectedGroup,oldProvider=state.providerId;stopBrowse({render:false});if(oldGroup)endGroupVisit(oldGroup,oldProvider);if(state.groupSearchJob&&['queued','scanning','cancelling'].includes(state.groupSearchJob.status))api('/api/group-search/cancel',{id:state.groupSearchJob.id}).catch(()=>{});if(state.groupSearchPollTimer){clearInterval(state.groupSearchPollTimer);state.groupSearchPollTimer=null}closeMediaViewer();state.providerId=els.providerSelect.value;catalogueBeforeSearch=null;state.groups=[];state.groupsTotal=0;state.trackedGroupStatus={};startTrackedGroupRefresh();state.selectedGroup='';state.articles=[];state.nameResolutionAttempted.clear();state.nameResolutionFailures.clear();state.nameResolutionDeferred.clear();state.nameResolutionBackoffUntil=0;state.nameResolutionAutoRemaining=24;clearTimeout(state.nameResolutionTimer);state.nameResolutionTimer=null;clearNameResolutionResultRenderQueue();state.selectedArticleKey='';state.selectedItems.clear();state.selectionAnchorKey='';state.articlePage=1;state.articlePaging=null;state.loadedPages.clear();state.articleSearchTerm='';state.searchMode=false;state.groupSearchJob=null;state.continuousLoading=false;state.activeBrowserTabId='';els.articleSearch.value='';state.galleryGeneration++;state.thumbQueue=[];state.thumbQueued.clear();renderBrowserTabs();saveUiSettings();updateProviderState();renderGroups();els.groupsMoreWrap.classList.add('hidden');els.articleTitle.textContent='Articles';els.articleEyebrow.classList?.remove('is-search');els.articleEyebrow.textContent='NO GROUP SELECTED';els.articleSummary.classList.add('hidden');els.entireGroupSearchBtn.disabled=true;updateArticlePaging();resetPreview();renderArticles({preserveScroll:false,reason:'provider-change'});};
 $('groupSearchBtn').onclick=()=>loadGroups();els.groupAllBtn.onclick=()=>{state.groupMode='all';renderGroups()};els.groupFavoritesBtn.onclick=()=>{state.groupMode='favorites';renderGroups()};els.groupRecentBtn.onclick=()=>{state.groupMode='recent';renderGroups()};if(els.newBookmarkFolderBtn)els.newBookmarkFolderBtn.onclick=createBookmarkFolder;if(els.clearRecentBtn)els.clearRecentBtn.onclick=clearCurrentProviderRecentGroups;
 $('refreshGroupsBtn').onclick=()=>loadGroups({refresh:true});els.groupSearch.addEventListener('keydown',e=>{if(e.key==='Enter')loadGroups()});let groupSearchDebounce=null;els.groupSearch.addEventListener('input',()=>{clearTimeout(groupSearchDebounce);groupSearchDebounce=setTimeout(()=>loadGroups(),280)});els.groupSort.onchange=()=>loadGroups();els.loadMoreGroupsBtn.onclick=()=>loadGroups({append:true});
-$('refreshArticlesBtn').onclick=()=>state.searchMode?(state.groupSearchJob?.source==='local_index'?searchLocalHeaderIndex(state.articlePage):loadEntireGroupSearchResults(state.articlePage)):loadArticles({page:state.articlePage,append:false,refresh:true});els.articleLimit.onchange=()=>{state.articlePage=1;saveGroupPreferences({article_limit:Number(els.articleLimit.value)});if(state.searchMode){if(state.groupSearchJob?.source==='local_index')searchLocalHeaderIndex(1);else loadEntireGroupSearchResults(1)}else loadArticles({page:1,append:false})};els.articleSort.onchange=()=>{state.mediaSetStreamAnchors.clear();changeArticleSort()};els.contentFilter.onchange=()=>{
+$('refreshArticlesBtn').onclick=()=>state.searchMode?(state.groupSearchJob?.source==='local_index'?searchLocalHeaderIndex(state.articlePage):loadEntireGroupSearchResults(state.articlePage)):leaveBrowsePositionMode({refresh:true})||loadArticles({page:state.articlePage,append:false,refresh:true});els.articleLimit.onchange=()=>{state.articlePage=1;saveGroupPreferences({article_limit:Number(els.articleLimit.value)});if(state.searchMode){if(state.groupSearchJob?.source==='local_index')searchLocalHeaderIndex(1);else loadEntireGroupSearchResults(1)}else loadArticles({page:1,append:false})};els.articleSort.onchange=()=>{state.mediaSetStreamAnchors.clear();changeArticleSort()};els.contentFilter.onchange=()=>{
   if(isAllPostsMode())state.nameResolutionAutoRemaining=Math.max(state.nameResolutionAutoRemaining,24);
   state.activeMediaSetKey='';
   resetPreview();
@@ -6750,11 +6823,20 @@ function onBrowseScrollPerformance(){
   const now=performance.now(),top=els.articlesList.scrollTop,dt=Math.max(16,now-Number(state.lastBrowseScrollPerfTs||now)),raw=(top-Number(state.lastBrowseScrollTop||top))/dt;state.browseScrollVelocity=state.browseScrollVelocity*.65+raw*.35;if(Math.abs(raw)>.015)state.browseScrollDirection=raw>=0?1:-1;state.lastBrowseScrollTop=top;state.lastBrowseScrollPerfTs=now;state.lastBrowseScrollTs=Date.now();scheduleMediaWindowPaint();scheduleThumbnailDemandScan();scheduleCatalogue();scheduleBrowsingMemoryTrim();scheduleRelatedSetCoverResume();scheduleRelatedSetCoverActivation(140);
 }
 els.articlesList.addEventListener('scroll',onBrowseScrollPerformance,{passive:true});
+els.articlesList.addEventListener('scroll',scheduleBrowsePositionSave,{passive:true});
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden)cancelBackgroundDetails();
+  if(document.hidden){cancelBackgroundDetails();persistBrowsePosition()}
   else{scheduleBackgroundDetails();scheduleCatalogue()}
 });
-window.addEventListener('pagehide',()=>cancelBrowseSession({keepalive:true}));
+// Closing the window: keep the position locally, and send unsaved tab changes if the revision is known.
+function saveBrowsePositionOnExit(){
+  persistBrowsePosition({save:false});
+  const snapshot=uiSettingsSnapshot();
+  if(!browserTabsRevision||JSON.stringify(snapshot.browser_tabs)===JSON.stringify(lastUiSettings.browser_tabs)&&!('browser_tabs' in pendingUiSettings))return false;
+  api('/api/settings/save',{browser_tabs:snapshot.browser_tabs,active_browser_tab:snapshot.active_browser_tab,browser_tabs_revision:browserTabsRevision},{keepalive:true}).catch(()=>{});
+  return true;
+}
+window.addEventListener('pagehide',event=>{if(!event.persisted)saveBrowsePositionOnExit();cancelBrowseSession({keepalive:true})});
 els.previewContent?.addEventListener('scroll',()=>{scheduleMediaWindowPaint();scheduleRelatedSetCoverActivation(40)},{passive:true});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.activeView==='browse')scheduleRelatedSetCoverActivation()});
 els.thumbnailSize.onchange=()=>{state.thumbnailSize=els.thumbnailSize.value;applyThumbnailSize();saveGroupPreferences({thumbnail_size:state.thumbnailSize});renderArticles()};els.continuousBrowseBtn.onclick=()=>{state.continuousMode=!state.continuousMode;updateContinuousButton();saveGroupPreferences({continuous_browse:state.continuousMode});updateArticlePaging();renderArticles()};els.groupRelatedBtn.onclick=()=>{state.groupRelatedMedia=!state.groupRelatedMedia;state.activeMediaSetKey='';state.mediaSetStreamAnchors.clear();resetMediaSetIndex();recalculatePreviewConcurrency();updateGroupRelatedButton();saveUiSettings();renderArticles({preserveScroll:false})};els.binaryPackagesBtn.onclick=()=>{if(state.groupBinarySets)return;state.groupBinarySets=true;state.nameResolutionAutoRemaining=Math.max(state.nameResolutionAutoRemaining,24);state.expandedBinarySets.clear();updateBrowseModeControls();saveUiSettings();renderArticles({preserveScroll:false})};els.rawPostsBtn.onclick=()=>{if(!state.groupBinarySets)return;state.groupBinarySets=false;state.expandedBinarySets.clear();updateBrowseModeControls();saveUiSettings();renderArticles({preserveScroll:false})};els.mutedPostersBtn.onclick=()=>{state.showBlockedPosters=!state.showBlockedPosters;updateMutedPostersButton();renderArticles()};
 $('archiveCompleteness').onchange=event=>setArchiveCompleteness(event.target.value);
@@ -6779,7 +6861,7 @@ photoNzbInput.onchange=()=>{
 els.jumpDateBtn.onclick=jumpToBrowseDate;
 els.articleJumpDateInput.addEventListener('input',updateJumpDateControl);
 els.articleJumpDateInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();jumpToBrowseDate()}});
-els.olderArticlesBtn.onclick=()=>state.searchMode||!state.continuousMode?goToArticlePage(state.articlePage+1):loadOlderArticles();els.newerArticlesBtn.onclick=()=>goToArticlePage(state.articlePage-1);els.latestArticlesBtn.onclick=()=>goToArticlePage(1);els.articlePageInput.addEventListener('change',()=>goToArticlePage(els.articlePageInput.value));els.articlePageInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();goToArticlePage(els.articlePageInput.value)}});
+els.olderArticlesBtn.onclick=()=>state.searchMode||!state.continuousMode?goToArticlePage(state.articlePage+1):loadOlderArticles();els.newerArticlesBtn.onclick=()=>goToArticlePage(state.articlePage-1);els.latestArticlesBtn.onclick=()=>leaveBrowsePositionMode()||goToArticlePage(1);els.articleSummary.addEventListener('click',event=>{if(event.target.closest?.('[data-browse-mode]'))leaveBrowsePositionMode()});els.articlePageInput.addEventListener('change',()=>goToArticlePage(els.articlePageInput.value));els.articlePageInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();goToArticlePage(els.articlePageInput.value)}});
 els.clearSelectionBtn.onclick=clearSelection;els.selectVisibleBtn.onclick=selectViewport;els.selectLoadedBtn.onclick=selectAllLoaded;els.invertSelectionBtn.onclick=invertVisibleSelection;els.downloadSelectedBtn.onclick=e=>downloadItems(Array.from(state.selectedItems.values()),e.currentTarget);
 els.viewerCloseBtn.onclick=closeMediaViewer;$('viewerMoreBtn').onclick=()=>setViewerToolsOpen(!$('viewerTools').classList.contains('open'));els.mediaViewer.addEventListener('pointerdown',event=>{if(!event.target.closest('#viewerTools,#viewerMoreBtn'))setViewerToolsOpen(false)});els.viewerPrevBtn.onclick=()=>navigateViewer(-1);els.viewerNextBtn.onclick=()=>navigateViewer(1);els.viewerFitBtn.onclick=()=>setViewerFit(true);els.viewerFillBtn.onclick=setViewerFill;els.viewerActualBtn.onclick=setViewerActual;els.viewerZoomOutBtn.onclick=()=>zoomViewer(-.25);els.viewerZoomInBtn.onclick=()=>zoomViewer(.25);els.viewerRotateBtn.onclick=rotateViewer;els.viewerSetBtn.onclick=toggleViewerSet;els.viewerInfoBtn.onclick=toggleViewerInfo;els.viewerSelectBtn.onclick=toggleViewerSelection;els.viewerQueueBtn.onclick=e=>{const a=viewerCurrentArticle();if(a)downloadItems([a],e.currentTarget)};els.mediaViewer.addEventListener('click',e=>{if(e.target===els.mediaViewer)closeMediaViewer()});els.viewerStage.addEventListener('wheel',viewerWheel,{passive:false});els.viewerStage.addEventListener('pointerdown',viewerPointerDown);els.viewerStage.addEventListener('pointermove',viewerPointerMove);els.viewerStage.addEventListener('pointerup',viewerPointerUp);els.viewerStage.addEventListener('pointercancel',viewerPointerUp);els.viewerStage.addEventListener('dblclick',e=>{if(viewerCurrentArticle()?.media?.kind!=='image')return;e.preventDefault();state.viewerMode==='fit'?setViewerActual():setViewerFit(true)});
 
