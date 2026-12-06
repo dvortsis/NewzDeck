@@ -2094,26 +2094,24 @@ function scheduleBackgroundDetails(delay=450){
     document.hidden||state.browseStopped||state.viewerOpen||state.activeView!=='browse'||state.searchMode)return;
   backgroundTimer=setTimeout(warmBackgroundDetails,delay);
 }
-function backgroundCandidate(a,member=null,group=null){
-  if(!a||backgroundScan.attempted.has(a)||isSpamFiltered(a)||isPosterBlocked(a)||
+function backgroundCandidate(a,group=null){
+  if(!a||isSpamFiltered(a)||isPosterBlocked(a)||
      (browseEdits.size&&browseEdits.get(browseEditKey(a))===''))return null;
   if(a.media?.kind==='image'&&a.complete&&a.bytes>0&&a.bytes<=4*1024*1024&&!a.cached_thumbnail_url&&!a.small_image_suppressed){
     const key=previewKey(a);
-    if(!state.imageThumbCache.has(key)&&!state.imageThumbPromises.has(key))return {a,kind:'thumbnail',key};
+    if(!backgroundScan.attempted.has(a)&&!state.imageThumbCache.has(key)&&!state.imageThumbPromises.has(key))return {a,kind:'thumbnail',key};
   }
-  if(!a.archive_inspection){
-    const descriptor=member?.descriptor||binarySetDescriptor(a);
-    if(descriptor&&['RAR','ZIP','7Z'].includes(descriptor.family)&&archiveSampleEligible(a)){
-      if(descriptor.order===1||descriptor.pattern==='zip_main'||member)return {a,kind:'archive',group};
-      if(descriptor.family==='RAR'){
-        archiveGroups(state.articles);
-        const fallback=archiveProjection.laterRarSamples.get(a);
-        if(fallback)return {a,kind:'archive',group:fallback};
-      }
-    }
+  if(!group){
+    const descriptor=binarySetDescriptor(a);
+    if(!descriptor||!['RAR','ZIP','7Z'].includes(descriptor.family))return null;
+    archiveGroups(state.articles);
+    group=archiveProjection.sampleGroups.get(a);
   }
-  if(!a.archive_inspection&&group&&archiveSidecarCandidate(group.related))return {a,kind:'archive',group};
-  return null;
+  if(!group)return null;
+  const sidecarId=archiveSidecarCandidate(group.related)?.message_id||'';
+  if(backgroundScan.attempted.get(a)===sidecarId||
+     (a.archive_inspection&&(!sidecarId||a.archive_inspection_sidecar===sidecarId)))return null;
+  return {a,kind:'archive',group,sidecarId};
 }
 function visibleArchiveCandidate(){
   if(!isArchiveMode())return null;
@@ -2126,7 +2124,7 @@ function visibleArchiveCandidate(){
   for(const row of rows){
     const info=backgroundArchiveRows.get(row);
     const member=archiveSampleMember(info?.members||[],{sidecar:!!archiveSidecarCandidate(info?.group.related)});
-    const candidate=member&&backgroundCandidate(member.a,member,info.group);
+    const candidate=member&&backgroundCandidate(member.a,info.group);
     if(candidate)return candidate;
   }
   return null;
@@ -2140,7 +2138,7 @@ async function warmBackgroundDetails(){
     Date.now()-Number(state.lastBrowseScrollTs||0)<500||photoGalleryNeedsProviderPassword())return;
 
   const items=state.articles;
-  if(backgroundScan?.session!==session)backgroundScan={session,items,position:0,attempted:new WeakSet()};
+  if(backgroundScan?.session!==session)backgroundScan={session,items,position:0,attempted:new WeakMap()};
   if(backgroundScan.items!==items){backgroundScan.items=items;backgroundScan.position=0;}
   const scan=backgroundScan;
   const pending=[];
@@ -2166,14 +2164,14 @@ async function warmBackgroundCandidate(candidate,scan,provider,session,start){
   else backgroundRequest={controller,kind};
   const options={signal:controller.signal,timeoutMs:kind==='archive'?45000:8000};
   let retry=false;
-  scan.attempted.add(a);
+  scan.attempted.set(a,candidate.sidecarId||'');
   updateBrowseStop();
   try{
     if(kind==='archive'){
       const result=await fetchArchiveContents(a,group,options,{background:true});
       if(!controller.signal.aborted&&session===activeBrowseSession&&result){
         // Sidecars that arrive later can still improve an inconclusive sampling result.
-        if(result.names?.length||result.title||result.coverage==='password_required')applyArchiveInspection(a,result);
+        if(result.names?.length||result.title||result.coverage==='password_required')applyArchiveInspection(a,result,group);
       }
     }else{
       state.speculativeThumbStats.started++;
@@ -3865,7 +3863,16 @@ async function resolveObfuscatedNames({manual=false}={}){
 }
 
 function binaryNameResolutionInfo(members){
-  const resolved=members.map(x=>x.a?.name_resolution).filter(Boolean),withHint=resolved.find(r=>r.title_hint),hint=withHint?.title_hint||'',source=withHint?.title_source||withHint?.metadata_source||withHint?.archive_source||(resolved.length?'yEnc header':'');return{resolved:resolved.length>0,hint,source};
+  const resolved=members.map(x=>x.a?.name_resolution).filter(Boolean);
+  const withHint=resolved.reduce((best,r)=>r.title_hint&&(!best||
+    archiveTitlePriority(r.title_source)>archiveTitlePriority(best.title_source))?r:best,null);
+  return {resolved:!!resolved.length,hint:withHint?.title_hint||'',
+    source:withHint?.title_source||withHint?.metadata_source||withHint?.archive_source||(resolved.length?'yEnc header':'')};
+}
+function archiveTitlePriority(source){
+  if(source==='NFO sidecar'||source==='Text sidecar')return 3;
+  if(source==='PAR2 index'||source==='PAR2 metadata')return 2;
+  return source&&source!=='yEnc header'?1:0;
 }
 
 function binarySetDescriptor(a){
@@ -3881,7 +3888,7 @@ function binarySetDescriptor(a){
   else if((m=filename.match(/^(.*?)\.vol(\d+)[+_](\d+)\.par2$/i))){base=m[1];family='PAR2';order=Number(m[2]);volume=true;pattern='par2_volume';}
   else if((m=filename.match(/^(.*?)\.par2$/i))){base=m[1];family='PAR2';order=1;pattern='par2_main';}
   else if((m=filename.match(/^(.*?)\.(\d{3,5})$/i))){base=m[1];family='SPLIT';order=Number(m[2]);volume=true;pattern='numeric_split';}
-  else if((m=filename.match(/^(.*?)\.(sfv|nfo|srr|txt)$/i))){base=m[1];family='SIDECAR';order=999998;pattern='sidecar';}
+  else if((m=filename.match(/^(.*?)\.(sfv|nfo|srr|txt|nzb)$/i))){base=m[1];family='SIDECAR';order=999998;pattern='sidecar';}
   else return null;
   base=normalizeBinarySetBase(base);if(base.length<3)return null;
   const poster=String(a.from||'').trim().toLocaleLowerCase(),normalized=base.replace(/\s+/g,' ').toLocaleLowerCase();
@@ -4046,13 +4053,12 @@ function archiveGroups(articles){
     }
   }
   groups.sort((a,b)=>a.index-b.index);
-  const laterRarSamples=new WeakMap();
+  const sampleGroups=new WeakMap();
   for(const group of groups){
-    if(group.family!=='RAR')continue;
-    const sample=archiveSampleMember(group.members);
-    if(sample&&sample.descriptor.order>1)laterRarSamples.set(sample.a,group);
+    const sample=archiveSampleMember(group.members,{sidecar:!!archiveSidecarCandidate(group.related)});
+    if(sample)sampleGroups.set(sample.a,group);
   }
-  archiveProjection={source:articles,length:articles.length,groups,laterRarSamples};
+  archiveProjection={source:articles,length:articles.length,groups,sampleGroups};
   return groups;
 }
 function archiveMissingVolumeSummary(volumes,patterns){
@@ -4164,7 +4170,7 @@ function archiveDetailsMarkup(group,members,visibleMember){
   const coverageLabel=coverage==='complete'?'Complete file list':coverage==='partial'?'Partial file list':coverage==='password_required'?'Password required':'Contents unavailable from loaded headers';
   const coverageClass=coverage==='complete'?'complete':coverage==='password_required'?'password':coverage==='partial'?'partial':'';
   const entryMarkup=entries
-    ?`<div class="archive-entries-list">${entries.slice(0,100).map(entry=>{
+    ?`<div class="archive-entries-list">${entries.map(entry=>{
         const metaParts=[];
         if(typeof entry.size==='number')metaParts.push(formatBytes(entry.size));
         if(entry.mtime)metaParts.push(escapeHtml(entry.mtime));
@@ -4314,29 +4320,32 @@ async function reviewArchiveNzb(group,members,file,button){
   }catch(error){if(session===activeBrowseSession&&button.isConnected&&status)status.textContent=error.message}
   finally{done()}
 }
-async function checkArchiveAvailability(members,button){
-  const section=button.closest('.archive-section')||button.parentElement;
-  const status=section.querySelector('[data-archive-check-status]');
-  if(!activeBrowseSession||state.browseStopped){status.textContent='Refresh the group to check availability.';return}
-  const candidates=members.some(({a})=>!a.complete)?members.filter(({a})=>!a.complete):members;
-  const ids=new Set();let limited=false,unseenCount=0,totalExpected=0;
+function sampleArchiveAvailabilityIds(candidates,maxIds=32){
+  const known=new Set();let unseenCount=0,totalExpected=0;
   for(const {a} of candidates){
     const loadedSegs=(a.segments||[]).filter(part=>part.message_id);
     const total=Math.max(Number(a.segment_total||0),loadedSegs.length);
     totalExpected+=total;
     unseenCount+=Math.max(0,total-loadedSegs.length);
-    for(const part of loadedSegs){
-      if(ids.size>=32){limited=true;break}
-      ids.add(part.message_id);
-    }
+    for(const part of loadedSegs)known.add(part.message_id);
   }
-  if(!ids.size){status.textContent='The missing parts have no known message IDs. Look for an NZB from the original post.';return}
+  const all=[...known],totalKnown=all.length,sampled=totalKnown>maxIds;
+  const ids=sampled?Array.from({length:maxIds},(_,i)=>all[Math.round(i*(totalKnown-1)/Math.max(1,maxIds-1))]):all;
+  return {ids,totalKnown,unseenCount,totalExpected,sampled};
+}
+async function checkArchiveAvailability(members,button){
+  const section=button.closest('.archive-section')||button.parentElement;
+  const status=section.querySelector('[data-archive-check-status]');
+  if(!activeBrowseSession||state.browseStopped){status.textContent='Refresh the group to check availability.';return}
+  const candidates=members;
+  const {ids,totalKnown,unseenCount,totalExpected,sampled}=sampleArchiveAvailabilityIds(candidates);
+  if(!ids.length){status.textContent='The missing parts have no known message IDs. Look for an NZB from the original post.';return}
   const session=activeBrowseSession,groupName=articleGroup(candidates[0].a);
   button.disabled=true;status.textContent='Checking known parts…';
   const action=archiveActionAbort(status,16000);
   try{
     const result=await api('/api/articles/archive-availability',browsePayload({provider_id:state.providerId,
-      group:groupName,message_ids:[...ids]}),action.options);
+      group:groupName,message_ids:ids}),action.options);
     if(session!==activeBrowseSession||!button.isConnected)return;
     const found=new Map(),absentIds=new Set();let unverified=0,unchecked=0;
     for(const part of result.parts||[]){
@@ -4350,7 +4359,7 @@ async function checkArchiveAvailability(members,button){
     if(unchecked)labels.push(`${unchecked} unchecked (timed out)`);
     if(unverified)labels.push(`${unverified} unverified`);
     if(unseenCount>0)labels.push(`${unseenCount} of ${totalExpected} segments unseen — search nearby headers or compare an NZB`);
-    if(limited)labels.push('First 32 known parts checked');
+    if(sampled)labels.push(`Sampled ${ids.length} of ${totalKnown.toLocaleString()} known parts (estimate)`);
     else if(!unseenCount&&candidates.some(({a})=>!a.complete))labels.push('Unseen parts can be checked after finding their message IDs or a matching NZB');
     status.textContent=labels.join(' • ')||'No parts could be verified.';
     for(const {a} of candidates){
@@ -4391,9 +4400,11 @@ function archiveSampleMember(members,{sidecar=false}={}){
   return later||(sidecar?members.find(({a})=>a.segments?.some(s=>s.article&&s.message_id)):undefined);
 }
 function archiveSidecarCandidate(related=[]){
-  const priority=name=>/\.par2$/i.test(name)?0:/\.nfo$/i.test(name)?1:2;
-  const item=[...related].sort((l,r)=>priority(l.descriptor?.filename)-priority(r.descriptor?.filename)).find(({a,descriptor})=>Number(a.segment_total||1)<=1&&Number(a.bytes||0)>0&&Number(a.bytes||0)<=64*1024
-    &&a.segments?.[0]?.article&&a.segments?.[0]?.message_id&&/\.(?:par2|sfv|nfo|txt)$/i.test(descriptor?.filename||''));
+  const priority=({descriptor})=>descriptor.pattern==='par2_main'?0:/\.par2$/i.test(descriptor.filename)?1:
+    /\.nzb$/i.test(descriptor.filename)?2:/\.nfo$/i.test(descriptor.filename)?3:4;
+  const item=related.filter(({a,descriptor})=>Number(a.segment_total||1)===1&&a.segments?.length===1&&a.bytes>0&&a.bytes<=64*1024
+    &&a.segments[0].article&&a.segments[0].message_id&&/\.(?:par2|nzb|sfv|nfo|txt)$/i.test(descriptor?.filename||''))
+    .sort((l,r)=>priority(l)-priority(r)||l.a.bytes-r.a.bytes)[0];
   if(!item)return null;
   const seg=item.a.segments[0];
   return {article:Number(seg.article),message_id:seg.message_id,filename:item.descriptor?.filename||''};
@@ -4420,7 +4431,8 @@ function archiveTailSegments(a,group){
 }
 function fetchArchiveContents(a,group,options,{background=false}={}){
   const sidecar=archiveSidecarCandidate(group?.related);
-  const first=a.segments.find(s=>Number(s.part)===1)||(sidecar||Number(a.segment_total||1)===1?a.segments[0]:null);
+  const first=a.segments.find(s=>Number(s.part)===1&&s.article&&s.message_id)||
+    (sidecar||Number(a.segment_total||1)===1?a.segments.find(s=>s.article&&s.message_id):null);
   if(!first?.article||!first?.message_id)return null;
   const rar=binarySetDescriptor(a)?.family==='RAR'&&a.segments.length>=2?a.segments
     .map(s=>({article:Number(s.article),message_id:s.message_id,part:Number(s.part)}))
@@ -4432,14 +4444,31 @@ function fetchArchiveContents(a,group,options,{background=false}={}){
     background,...(sidecar?{sidecar}:{}),...(tail.length?{tail_segments:tail}:{}),...(rar.length?{rar_segments:rar}:{}),
   }),options);
 }
-function applyArchiveInspection(a,result){
+function applyArchiveInspection(a,result,group=null){
   const index=loadedArticlePosition(articleKey(a));
   if(index<0)return;
   const current=state.articles[index];
   current.archive_inspection=result;
+  current.archive_inspection_sidecar=archiveSidecarCandidate(group?.related)?.message_id||'';
   if(result.names?.length||result.title){
-    current.name_resolution={...current.name_resolution,archive_names:result.names,archive_source:result.source,
-      title_hint:current.name_resolution?.title_hint||result.title,title_source:current.name_resolution?.title_hint?current.name_resolution.title_source:(result.title_source||result.source)};
+    const members=(archiveProjection?.sampleGroups.get(current)||archiveGroups(state.articles)
+      .find(g=>g.members.some(member=>member.a===current)))?.members||[{a:current}];
+    const existing=binaryNameResolutionInfo(members),source=result.title_source||result.source;
+    const useExisting=existing.hint&&(!result.title||archiveTitlePriority(existing.source)>=archiveTitlePriority(source));
+    const title=useExisting?existing.hint:result.title,titleSource=useExisting?existing.source:source;
+    for(const {a:volume} of members){
+      const resolution={...volume.name_resolution};
+      if(result.par2)resolution.par2=result.par2;
+      if(result.names?.length&&(volume===current||!resolution.archive_names?.length||result.coverage==='complete')){
+        resolution.archive_names=result.names;
+        resolution.archive_source=result.source;
+      }
+      if(title&&(!resolution.title_hint||archiveTitlePriority(titleSource)>archiveTitlePriority(resolution.title_source))){
+        resolution.title_hint=title;
+        resolution.title_source=titleSource;
+      }
+      volume.name_resolution=resolution;
+    }
   }
   archiveProjection=null;
   if(!isArchiveMode())return;
@@ -4471,7 +4500,7 @@ async function inspectArchiveContents(group,members,button){
   try{
     const result=await fetchArchiveContents(a,group,action.options);
     if(!result||session!==activeBrowseSession)return;
-    applyArchiveInspection(a,result);
+    applyArchiveInspection(a,result,group);
     if(isArchiveMode()){
       renderArticles({reason:'archive-inspection'});
       const summary=[...els.articlesList.querySelectorAll('[data-binary-set-key]')].find(row=>row.dataset.binarySetKey===group.key);

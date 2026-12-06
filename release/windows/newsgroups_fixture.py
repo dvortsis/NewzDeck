@@ -83,6 +83,7 @@ class FakeProvider:
         self.goodbye, self.cut_body, self.silent = False, 0, set()
         self.unknown_reply = b'500 unknown command\r\n'
         self.missing_groups = set()
+        self.stat_replies = {}
         owner = self
 
         class Handler(socketserver.StreamRequestHandler):
@@ -201,7 +202,9 @@ class FakeProvider:
                 return False
             out.write(b'430 no such article\r\n' if lines is None else b'222 body\r\n' + (lines if isinstance(lines, bytes) else wire(lines)))
         elif name == 'STAT':
-            out.write(b'223 0 ok\r\n' if self.body(text.split()[1]) is not None else b'430 no such article\r\n')
+            target = text.split()[1]
+            out.write(self.stat_replies.get(target) or
+                      (b'223 0 ok\r\n' if self.body(target) is not None else b'430 no such article\r\n'))
         elif name == 'QUIT':
             return False
         else:

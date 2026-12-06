@@ -274,11 +274,12 @@ _archive_active = 0
 _archive_background_active = 0
 
 
-def _claim_archive_inspection(check, *, background=False):
+def _claim_archive_inspection(check, *, background=False, deadline=None):
     global _archive_active, _archive_background_active
     ticket = object()
     queue = _archive_waiters[background]
-    deadline = time.monotonic() + (ARCHIVE_INSPECTION_BG_WAIT_SECONDS if background else 12.0)
+    if deadline is None:
+        deadline = time.monotonic() + (ARCHIVE_INSPECTION_BG_WAIT_SECONDS if background else 12.0)
     with _ARCHIVE_INSPECTION_GATE:
         queue.append(ticket)
         try:
@@ -318,8 +319,9 @@ ARCHIVE_CONTENTS_DISK_MAX_BYTES = 4 * 1024 * 1024
 _ARCHIVE_CONTENTS_DISK_LOADED = False
 _ARCHIVE_CONTENTS_SAVE_TIMER = None
 _ARCHIVE_CONTENTS_SAVE_LOCK = threading.Lock()
-ARCHIVE_AVAILABILITY_CACHE_MAX = 512
+ARCHIVE_AVAILABILITY_CACHE_MAX = 4096
 ARCHIVE_AVAILABILITY_CACHE_TTL_SECONDS = 60
+ARCHIVE_AVAILABILITY_FOUND_TTL_SECONDS = 24 * 3600
 _ARCHIVE_CONTENTS_LOCK = threading.Lock()
 _ARCHIVE_CONTENTS_CACHE: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 _ARCHIVE_AVAILABILITY_LOCK = threading.Lock()
@@ -2497,24 +2499,31 @@ class NntpClient:
     def __exit__(self, exc_type, exc, tb):
         self.close()
 
-    def connect(self, *, cancel_check=None):
+    def connect(self, *, cancel_check=None, deadline=None):
         with self._state_lock:
             if cancel_check is None:
                 self._aborted = False
         if cancel_check is not None:
             cancel_check()
         if self.slot is None:
-            return self._open()
+            return self._open(deadline)
         try:
             self.slot.take(cancel_check, lambda: self._aborted)
-            return self._open()
+            return self._open(deadline)
         except BaseException:
             self.close()
             raise
 
-    def _open(self):
-        raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
-        raw.settimeout(self.timeout)
+    def _open(self, deadline=None):
+        def timeout():
+            if deadline is None:
+                return self.timeout
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Connection deadline reached")
+            return min(self.timeout, remaining)
+
+        raw = socket.create_connection((self.host, self.port), timeout=timeout())
         try:
             raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -2525,6 +2534,7 @@ class NntpClient:
         except OSError:
             pass
         try:
+            raw.settimeout(timeout())
             with self._state_lock:
                 if self._aborted:
                     raise BrowseSessionCancelled("Browsing connection cancelled")
@@ -2537,13 +2547,16 @@ class NntpClient:
             raw.close()
             self.close()
             raise
+        conn.settimeout(timeout())
         code, greeting = self._read_status()
         if code not in (200, 201):
             raise NntpError(f"Server rejected connection: {code} {greeting}")
 
         if self.username:
+            conn.settimeout(timeout())
             code, msg = self.command(f"AUTHINFO USER {self.username}")
             if code == 381:
+                conn.settimeout(timeout())
                 code, msg = self.command(f"AUTHINFO PASS {self.password}")
             if code not in (281, 250):
                 raise NntpError(f"Authentication failed: {code} {msg}")
@@ -2658,6 +2671,42 @@ class NntpClient:
     def command(self, command: str) -> tuple[int, str]:
         self._send(command)
         return self._read_status()
+
+    def stat_batch(self, message_ids: list[str], *, deadline: float, cancel_check=None,
+                   pipelined: bool = True) -> list[tuple[str, str]]:
+        if any(not re.fullmatch(r'<[!-;=?-~]{1,250}>', mid) for mid in message_ids):
+            raise ValueError('Invalid Message-ID')
+
+        def ready():
+            if cancel_check:
+                cancel_check()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('Availability check timed out')
+            sock = self.sock
+            if sock is None:
+                raise NntpConnectionLost('Not connected')
+            sock.settimeout(remaining)
+            return sock
+
+        results = []
+        depth = 32 if pipelined else 1
+        for start in range(0, len(message_ids), depth):
+            chunk = message_ids[start:start + depth]
+            if time.monotonic() >= deadline:
+                break
+            try:
+                ready().sendall(''.join(f'STAT {mid}\r\n' for mid in chunk).encode('ascii'))
+                for mid in chunk:
+                    ready()
+                    code, _ = self._read_status()
+                    results.append((mid, {223: 'found', 430: 'absent'}.get(code, 'failed')))
+            except (OSError, NntpError):
+                if cancel_check:
+                    cancel_check()
+                results.extend((mid, 'failed') for mid in message_ids[len(results):start + depth])
+                break
+        return results
 
     def command_multiline(self, command: str) -> tuple[int, str, list[bytes]]:
         self._send(command)
@@ -3043,14 +3092,14 @@ class NntpClient:
         return None
 
     def sidecar_sample(self, article: int, message_id: str, filename: str, cancel_check, *, read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT) -> bytes | None:
-        """Read a strictly bounded single-article sidecar (PAR2/SFV/NFO <= 64 KB)."""
+        """Read a verified single-article sidecar within the 64 KB wire budget."""
         deadline = time.monotonic() + read_timeout
         row = self._verified_archive_overview(article, message_id, deadline, cancel_check)
         if row is None:
             return None
         part = row.get('multipart') or {}
         extension = str((row.get('media') or {}).get('extension') or '').casefold()
-        if extension not in {'par2', 'sfv', 'nfo', 'txt'} or Path(filename).suffix.casefold() != f'.{extension}':
+        if extension not in {'par2', 'nzb', 'sfv', 'nfo', 'txt'} or Path(filename).suffix.casefold() != f'.{extension}':
             return b''
         if int(part.get('total') or 1) > 1 or not (0 < int(row['bytes'] or 0) <= ARCHIVE_HEADER_WIRE_LIMIT):
             return b''
@@ -3062,12 +3111,18 @@ class NntpClient:
         in_yenc = False
         for line in response:
             if line == b'.':
+                if in_yenc:
+                    return None  # Missing yEnc end marker.
                 break
             if line.startswith(b'..'):
                 line = line[1:]
             control = _control_view(line)
             lower = control.lower()
             if lower.startswith(b'=ybegin'):
+                meta = {}
+                _parse_yenc_begin(control, meta)
+                if meta.get('total', 1) != 1 or meta.get('part', 1) != 1 or meta.get('size', 0) > ARCHIVE_HEADER_WIRE_LIMIT:
+                    return b''
                 in_yenc = True
                 continue
             if lower.startswith((b'=ypart', b'=yend')):
@@ -3078,6 +3133,8 @@ class NntpClient:
                 decoded.extend(_decode_yenc_data_line(line))
             else:
                 plain.extend(line + b'\n')
+        else:
+            return None  # Wire budget exhausted before the sidecar ended.
         return bytes(decoded if in_yenc else plain)
 
     def body_control_prefix(self, article: int | str, *, max_bytes: int = NAME_RESOLUTION_PROBE_BYTES, max_lines: int = 80,
@@ -4584,7 +4641,7 @@ def _parse_par2_filenames(data: bytes) -> list[str]:
         pos = idx + packet_len
     return names[:250]
 
-def _parse_par2_file_descriptors(data: bytes) -> list[dict[str, Any]]:
+def _parse_par2_file_descriptors(data: bytes, *, limit: int | None = 500) -> list[dict[str, Any]]:
     """Return exact PAR2 FileDesc identity records for local filename recovery.
 
     PAR2 FileDesc packets carry the protected file's original filename, byte length
@@ -4631,7 +4688,7 @@ def _parse_par2_file_descriptors(data: bytes) -> list[dict[str, Any]]:
         if key in seen:
             continue
         seen.add(key); unique.append(item)
-    return unique[:500]
+    return unique[:limit]
 
 def _local_par2_file_descriptors(path: Path) -> list[dict[str, Any]]:
     try:
@@ -5364,12 +5421,40 @@ def _inspect_sidecar_bytes(data: bytes, filename: str = "") -> dict[str, Any]:
     ext = Path(str(filename or "")).suffix.casefold()
     entries: list[dict[str, Any]] = []
     source = ""
+    coverage = "partial"
+    wrappers_only = False
     if b"PAR2\x00PKT" in data[:1024 * 64] or ext == ".par2":
         source = "PAR2 index"
-        for item in _parse_par2_file_descriptors(data)[:100]:
+        for item in _parse_par2_file_descriptors(data, limit=None):
             path = _normalize_archive_entry_path(str(item.get("filename") or ""))
             if path:
                 entries.append(_archive_entry_record(path, int(item.get("size") or 0)))
+        wrappers = sum(bool(re.search(r"\.(?:rar|r\d{2,3}|zip|z\d{2,3}|7z(?:\.\d{3,5})?)$", entry["name"], re.I))
+                       for entry in entries)
+        wrappers_only = bool(entries) and wrappers == len(entries)
+        if not wrappers:
+            coverage = "complete"
+    elif ext == ".nzb" and len(data) <= ARCHIVE_HEADER_WIRE_LIMIT:
+        class NoDoctype(ET.TreeBuilder):
+            def doctype(self, name, pubid, system):
+                raise ValueError("DTD in NZB sidecar")
+
+        source = "NZB sidecar"
+        try:
+            root = ET.fromstring(data, parser=ET.XMLParser(target=NoDoctype()))
+            if root.tag.split('}')[-1] == 'nzb':
+                for file in root.findall('{*}file'):
+                    subject = file.get('subject', '').strip()
+                    segments = file.findall('{*}segments/{*}segment')
+                    if not subject or not segments:
+                        raise ValueError("Incomplete NZB file")
+                    sizes = [segment.get('bytes', '') for segment in segments]
+                    if any(not re.fullmatch(r'[0-9]{1,19}', size) for size in sizes):
+                        raise ValueError("Invalid NZB segment size")
+                    entries.append(_archive_entry_record(_nzb_filename(subject, ''), sum(map(int, sizes))))
+                coverage = "complete"
+        except (ET.ParseError, ValueError, LookupError):
+            entries.clear()
     elif ext == ".sfv":
         source = "SFV sidecar"
         for name in _parse_sfv_filenames(data)[:100]:
@@ -5396,9 +5481,10 @@ def _inspect_sidecar_bytes(data: bytes, filename: str = "") -> dict[str, Any]:
     return {
         "names": names,
         "entries": entries,
-        "title": title,
+        "title": _metadata_title_hint(names) if wrappers_only else title,
+        "wrappers_only": wrappers_only,
         "source": source if entries or title else "",
-        "coverage": "partial" if entries else "unavailable",
+        "coverage": coverage if entries else "unavailable",
         "encrypted": False,
         "reason": "" if entries else "No file list was found within the header or sidecar sample.",
     }
@@ -5501,7 +5587,7 @@ def _metadata_title_hint(names: list[str]) -> str:
         base = str(name or "").replace("\\", "/").split("/")[-1].strip()
         base = re.sub(r"(?i)\.vol\d+[+_]\d+\.par2$", "", base)
         base = re.sub(r"(?i)[._ -]part0*\d{1,5}\.rar$", "", base)
-        base = re.sub(r"(?i)\.r\d{2,3}$", "", base)
+        base = re.sub(r"(?i)\.[rz]\d{2,3}$", "", base)
         base = re.sub(r"(?i)\.(?:rar|par2|sfv|nfo|srr|7z|zip|mkv|mp4|m4v|avi|mov|webm|mp3|flac|wav|iso|img|exe|msi|pdf|epub)$", "", base)
         base = re.sub(r"(?i)\.7z\.\d{3,5}$", "", base)
         base = re.sub(r"\.\d{3,5}$", "", base)
@@ -18058,9 +18144,13 @@ class AppHandler(SimpleHTTPRequestHandler):
         valid_sidecar = bool(
             sidecar and type(sidecar_article) is int and 0 < sidecar_article < 2**63
             and re.fullmatch(r'<[!-;=?-~]{1,250}>', sidecar_target)
-            and Path(sidecar_filename).suffix.casefold() in {'.par2', '.sfv', '.nfo', '.txt'}
+            and Path(sidecar_filename).suffix.casefold() in {'.par2', '.nzb', '.sfv', '.nfo', '.txt'}
         )
-        cache_key = (target, sidecar_target, sidecar_filename.casefold()) if valid_sidecar else (target,)
+        cache_key = (target,)
+        if valid_sidecar:
+            filename_key = sidecar_filename.casefold()
+            # Older PAR2 results may list only the volume wrappers.
+            cache_key += (sidecar_target, 'filedesc:' + filename_key if filename_key.endswith('.par2') else filename_key)
         rar_segments = _archive_rar_segments(data)
         if rar_segments:
             fingerprint = hashlib.sha256(json.dumps(sorted(rar_segments.items())).encode()).hexdigest()[:24]
@@ -18071,7 +18161,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         with _ARCHIVE_CONTENTS_LOCK:
             _load_archive_contents_locked()
             base = _ARCHIVE_CONTENTS_CACHE.get((target,))
-            lookup = ((target,) if (segments or rar_segments) and base and base['payload'].get('coverage') == 'complete'
+            lookup = ((target,) if not valid_sidecar and (segments or rar_segments) and base and base['payload'].get('coverage') == 'complete'
                       and _archive_contents_fresh(base, time.time()) else cache_key)
             entry = _ARCHIVE_CONTENTS_CACHE.get(lookup)
             cached_payload = None
@@ -18182,7 +18272,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 except (NntpError, OSError):
                     cacheable = False
                     check()
-            if sidecar_info.get('names'):
+            if sidecar_info.get('names') and not sidecar_info.get('wrappers_only'):
                 info = sidecar_info
             else:
                 try:
@@ -18193,17 +18283,24 @@ class AppHandler(SimpleHTTPRequestHandler):
                 except (NntpError, OSError):
                     cacheable = False
                     check()
-                    if not sidecar_info.get('title'):
+                    if not sidecar_info.get('title') and not sidecar_info.get('names'):
                         raise
                     info = sidecar_info
+                if sidecar_info.get('wrappers_only') and not info.get('names'):
+                    if info.get('encrypted'):
+                        info = {**info, 'names': sidecar_info['names'], 'entries': sidecar_info['entries']}
+                    else:
+                        info = sidecar_info
                 if sidecar_info.get('title'):
                     info = {**info, 'title': sidecar_info['title'], 'title_source': sidecar_info['source']}
             check()
-            names = list(info.get('names') or [])[:100]
-            entries = list(info.get('entries') or [])[:100]
+            limit = None if info.get('source') in {'PAR2 index', 'NZB sidecar'} else 100
+            names = list(info.get('names') or [])[:limit]
+            entries = list(info.get('entries') or [])[:limit]
             payload = {
                 'names': names,
                 'entries': entries,
+                **({'par2': sidecar_info['entries']} if sidecar_info.get('source') == 'PAR2 index' else {}),
                 'source': str(info.get('source') or ''),
                 'title_source': info.get('title_source') or info.get('source') or '',
                 'title': info.get('title') or (_metadata_title_hint(names) if names else ''),
@@ -18241,12 +18338,12 @@ class AppHandler(SimpleHTTPRequestHandler):
         provider = provider_by_id(provider_id)
         if not provider_enabled_for(provider, 'browsing'):
             raise ValueError('The provider must be enabled for browsing')
-        if not _claim_archive_inspection(check):
+        deadline = time.monotonic() + min(10, float(data.get('_test_timeout_seconds') or 10))
+        if not _claim_archive_inspection(check, deadline=deadline):
             return self._json(429, {'error': 'Another archive check is running. Try again shortly.'})
         connection = getattr(self, 'connection', None)
         try:
             results = {value: {'message_id': value, 'checks': []} for value in ids}
-            deadline = time.monotonic() + float(data.get('_test_timeout_seconds') or 10)
             candidates = [provider, *providers_for_purpose('recovery', exclude_id=provider_id)[:4]]
             with (check.watch_disconnect(connection) if connection else nullcontext()):
                 for candidate in candidates:
@@ -18262,7 +18359,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                     with _ARCHIVE_AVAILABILITY_LOCK:
                         for item in pending:
                             cached = _ARCHIVE_AVAILABILITY_CACHE.get((account_key, item['message_id']))
-                            if cached and now - float(cached.get('ts', 0) or 0) <= ARCHIVE_AVAILABILITY_CACHE_TTL_SECONDS:
+                            if cached and now - cached['ts'] <= (ARCHIVE_AVAILABILITY_FOUND_TTL_SECONDS
+                                                                 if cached['status'] == 'found' else ARCHIVE_AVAILABILITY_CACHE_TTL_SECONDS):
                                 _ARCHIVE_AVAILABILITY_CACHE.move_to_end((account_key, item['message_id']))
                                 status = str(cached['status'])
                                 item['checks'].append({'provider_id': candidate_id, 'provider': name, 'status': status, 'cached': True})
@@ -18270,18 +18368,18 @@ class AppHandler(SimpleHTTPRequestHandler):
                                     item['provider'] = name
                             else:
                                 uncached.append(item)
-                    if not uncached or time.monotonic() >= deadline:
+                    remaining = deadline - time.monotonic()
+                    if not uncached or remaining <= 0:
                         continue
-                    client = browse_client(candidate, wait=max(0.1, deadline - now), timeout=2, probe_capabilities=False)
+                    client = browse_client(candidate, wait=remaining, timeout=ARCHIVE_INSPECTION_CONNECT_TIMEOUT,
+                                           probe_capabilities=False)
                     try:
                         with check.track(client), _track_interactive_client(candidate_id, client):
-                            client.connect(cancel_check=check)
-                            for item in uncached:
-                                check()
-                                if time.monotonic() >= deadline:
-                                    break
-                                code, _ = client.command(f"STAT {item['message_id']}")
-                                status = 'found' if code == 223 else 'absent' if code == 430 else 'failed'
+                            client.connect(cancel_check=check, deadline=deadline)
+                            statuses = client.stat_batch([item['message_id'] for item in uncached], deadline=deadline,
+                                                         cancel_check=check, pipelined=candidate.get('pipeline_depth') != 1)
+                            for mid, status in statuses:
+                                item = results[mid]
                                 item['checks'].append({'provider_id': candidate_id, 'provider': name, 'status': status})
                                 if status in {'found', 'absent'}:
                                     with _ARCHIVE_AVAILABILITY_LOCK:

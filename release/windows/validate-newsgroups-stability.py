@@ -2434,6 +2434,124 @@ def a1_header_and_tool_limits():
         check(children and all(proc.returncode and not path.exists() for proc, path in children))
 
 
+def availability_fixture(provider, **record):
+    client = fx.Client(S, provider, **record)
+    token = f'availability.{fx.Client.made}'
+    S.register_browse_session('p', client.group, token)
+
+    def request(ids, **options):
+        code, result = client.post('/api/articles/archive-availability', {
+            'provider_id': 'p', 'group': client.group, 'browse_session': token,
+            'message_ids': ids, **options})
+        check(code == 200, result)
+        return [part['checks'][0] for part in result['parts']]
+    return request
+
+
+@test
+def a5_batched_stat_is_pipelined_and_fast():
+    provider = fx.FakeProvider(delay=0.12, body=lambda mid: mid == archive_id(1) or None)
+    ids = [archive_id(i) for i in range(16)]
+    provider.stat_replies[ids[2]] = b'503 try later\r\n'
+    for depth in (8, 1):
+        S._clear_archive_inspection_caches()
+        request = availability_fixture(provider, pipeline_depth=depth)
+        started = time.monotonic()
+        checks = request(ids)
+        elapsed = time.monotonic() - started
+        check([item['status'] for item in checks] == ['absent', 'found', 'failed'] + ['absent'] * 13, checks)
+        check(elapsed < 0.9 if depth > 1 else elapsed >= 16 * provider.delay, elapsed)
+        print(f'  depth {depth}: {elapsed:.3f}s for 16 IDs')
+    check(len(provider.commands('STAT')) == 32)
+    provider.log.clear()
+    started = time.monotonic()
+    expired = request([archive_id(100)], _test_timeout_seconds=0.18)
+    check(time.monotonic() - started < 0.35 and not provider.commands('STAT'), expired)
+    check(expired[0]['status'] in {'failed', 'unchecked'}, expired)
+
+
+@test
+def a5_found_availability_cached_for_one_day():
+    provider = fx.FakeProvider(body=lambda mid: mid == archive_id(1) or None)
+    request = availability_fixture(provider)
+    ids = [archive_id(1), archive_id(2)]
+    check([p['status'] for p in request(ids)] == ['found', 'absent'])
+    provider.log.clear()
+    check(all(p['cached'] for p in request(ids)) and not provider.log)
+    key = S._provider_account_key(provider.record())
+    def age(mid, seconds):
+        with S._ARCHIVE_AVAILABILITY_LOCK:
+            S._ARCHIVE_AVAILABILITY_CACHE[key, mid]['ts'] = time.monotonic() - seconds
+    age(ids[0], 12 * 3600)
+    age(ids[1], 61)
+    found, absent = request(ids)
+    check(found['cached'] and absent['status'] == 'absent' and not absent.get('cached'))
+    check(provider.commands('STAT') == ['STAT'])
+    age(ids[0], 86401)
+    found, absent = request(ids)
+    check(found['status'] == 'found' and not found.get('cached') and absent['cached'])
+    check(len(provider.commands('STAT')) == 2)
+
+
+def inspect_with_sidecar(filename, data, archive=None, *, total=1, size=None):
+    provider, inspect = archive_fixture()
+    provider.row = lambda n: (fx.header_row(n, f'"{filename}" yEnc (1/{total})', size=len(data) if size is None else size)
+                              if n == 2 else fx.header_row(n, '"set.rar" yEnc (1/2)'))
+    fetched = []
+    def body(target):
+        fetched.append(target)
+        if target == archive_id(2):
+            return fx.yenc(data, filename)
+        if archive:
+            return fx.yenc(archive, 'set.rar', total=2, size=2 * len(archive))
+        return [b'no archive metadata']
+    provider.body = body
+    status, result = inspect(1, sidecar={'article': 2, 'message_id': archive_id(2), 'filename': filename})
+    check(status == 200, result)
+    return result, fetched
+
+
+@test
+def a6_par2_index_lists_whole_set_and_archive_volumes_still_inspect_contents():
+    def index(files):
+        packets = []
+        for name, size in files:
+            raw = name.encode()
+            raw += bytes(-len(raw) % 4)
+            packets.append(b'PAR2\x00PKT' + struct.pack('<Q', 120 + len(raw)) + bytes(32)
+                           + b'PAR 2.0\x00FileDesc' + bytes(48) + struct.pack('<Q', size) + raw)
+        return b''.join(packets)
+    files = [('Movie.mkv', 7000000000), ('Extras.mp4', 42000)]
+    result, fetched = inspect_with_sidecar('set.par2', index(files))
+    check(result['source'] == 'PAR2 index' and result['coverage'] == 'complete', result)
+    check([(e['name'], e['size']) for e in result['entries']] == files and fetched == [archive_id(2)])
+    wrappers = [('My.Release.part01.rar', 99999), ('My.Release.part02.rar', 55555)]
+    archive = rar_sample(4, [7, 11]).ljust(100000, b'x')
+    for contents in (archive, b''):
+        result, fetched = inspect_with_sidecar('set.par2', index(wrappers), contents)
+        check(result['title'] == 'My.Release' and result['title_source'] == 'PAR2 index', result)
+        check(result['names'] == (['file0.bin', 'file1.bin'] if contents else [n for n, _ in wrappers]), result)
+        check(fetched == [archive_id(2), archive_id(1)], fetched)
+
+
+@test
+def a6_nzb_sidecar_lists_files_and_sizes():
+    data = (b'<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="post &quot;Movie.mkv&quot; yEnc">'
+            b'<segments><segment bytes="20">a@x</segment><segment bytes="33">b@x</segment></segments></file>'
+            b'<file subject="Cover.jpg"><segments><segment bytes="7">c@x</segment></segments></file></nzb>')
+    result, fetched = inspect_with_sidecar('set.nzb', data)
+    check(result['source'] == 'NZB sidecar' and result['coverage'] == 'complete', result)
+    check([(e['name'], e['size']) for e in result['entries']] == [('Movie.mkv', 53), ('Cover.jpg', 7)])
+    check(fetched == [archive_id(2)])
+    for unsafe in (b'<!DOCTYPE nzb SYSTEM "file:///example">' + data,
+                   ('<!DOCTYPE nzb [<!ENTITY a "bad">]>' + data.decode()).encode('utf-16'),
+                   data.replace(b'bytes="33"', b'bytes="-2"'), data[:-3]):
+        check(not S._inspect_sidecar_bytes(unsafe, 'set.nzb')['entries'])
+    for options in ({'total': 2}, {'size': 65537}):
+        result, fetched = inspect_with_sidecar('set.nzb', data, **options)
+        check(archive_id(2) not in fetched and not result['entries'])
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

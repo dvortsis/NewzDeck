@@ -409,4 +409,66 @@ async function archiveWarming() {
   assert.strictEqual(time.pending, 0);
 }
 
-archiveWarming().then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
+async function archiveAvailabilityAndNames(){
+  const status={},badge={},section={querySelector:()=>status};
+  const button={isConnected:true,closest:s=>s==='.archive-section'?section:{querySelector:()=>badge}};
+  const ctx={activeBrowseSession:{},state:{providerId:'p'},articleGroup:()=>'alt.test',articleKey:a=>a.article,
+    browsePayload:p=>p,archiveActionAbort:()=>({cleanup(){}}),isArchiveMode:()=>false,loadedArticlePosition:()=>0,
+    normalizeBinarySetBase:s=>s,archiveProjection:null,backgroundScan:{attempted:new WeakMap()},
+    isSpamFiltered:()=>false,isPosterBlocked:()=>false,browseEdits:new Map()};
+  vm.createContext(ctx);
+  vm.runInContext(source('function sampleArchiveAvailabilityIds(', 'function archiveSampleEligible(')
+    +source('function binaryNameResolutionInfo(', 'function binarySetFamily(')
+    +source('function backgroundCandidate(', 'function visibleArchiveCandidate(')
+    +source('function archiveSampleEligible(', 'function archiveTailSegments(')
+    +source('function applyArchiveInspection(', 'async function inspectArchiveContents('),ctx);
+  const member=(filename,article)=>{const a={media:{filename},article,bytes:200,segment_total:1,
+    segments:[{article,message_id:'<'+article+'@test>'}]};return {a,descriptor:ctx.binarySetDescriptor(a)}};
+  const volumes=[member('sample.part01.rar',1),member('sample.part02.rar',2)];
+  volumes[0].a.segments=Array.from({length:500},(_,i)=>({message_id:'<s'+i+'@test>'}));
+  volumes[0].a.segment_total=502;
+  const sample=ctx.sampleArchiveAvailabilityIds(volumes.slice(0,1));
+  assert.strictEqual(sample.sampled,true);
+  assert.strictEqual(sample.totalKnown,500);
+  assert.strictEqual(sample.totalExpected,502);
+  assert.strictEqual(sample.unseenCount,2);
+  const expected=Array.from({length:32},(_,i)=>'<s'+Math.round(i*499/31)+'@test>');
+  assert.deepStrictEqual(Array.from(sample.ids),expected);
+  assert.strictEqual(ctx.sampleArchiveAvailabilityIds([volumes[1],volumes[1]]).ids.length,1);
+  ctx.api=(_,p)=>{
+    assert.deepStrictEqual(Array.from(p.message_ids),expected);
+    return {providers_considered:1,parts:[{message_id:expected[31],checks:[{status:'absent'}]}]};
+  };
+  await ctx.checkArchiveAvailability(volumes.slice(0,1),button);
+  assert.match(status.textContent,/Sampled 32 of 500 known parts \(estimate\)/);
+  assert.strictEqual(badge.textContent,'Missing parts');
+  const related=['sample.sfv','sample.nfo','sample.nzb','sample.vol1+2.par2','sample.par2'].map(member);
+  related[0].a.segments[0].article=99;
+  const group={members:volumes,related};
+  const sampleVolume=ctx.archiveSampleMember([volumes[1]],{sidecar:true}).a;
+  sampleVolume.archive_inspection={source:'RAR header'};
+  ctx.backgroundScan.attempted.set(sampleVolume,'');
+  assert.strictEqual(ctx.backgroundCandidate(sampleVolume,group).sidecarId,related[4].a.segments[0].message_id);
+  for(const filename of ['sample.par2','sample.vol1+2.par2','sample.nzb','sample.nfo','sample.sfv']){
+    assert.strictEqual(ctx.archiveSidecarCandidate(related).filename,filename);
+    related.pop();
+  }
+  ctx.state.articles=volumes.map(m=>m.a);
+  ctx.archiveGroups=()=>[{members:volumes}];
+  const result={title:'Recovered',title_source:'PAR2 index',source:'RAR header',names:['inside.mkv'],
+    par2:[{name:'Recovered.part01.rar',size:33}]};
+  ctx.applyArchiveInspection(volumes[0].a,result);
+  for(const {a} of volumes){
+    assert.strictEqual(a.name_resolution.title_hint,'Recovered');
+    assert.strictEqual(a.name_resolution.title_source,'PAR2 index');
+    assert.deepStrictEqual(a.name_resolution.par2,result.par2);
+    assert.deepStrictEqual(a.name_resolution.archive_names,result.names);
+  }
+  assert.strictEqual(ctx.binaryNameResolutionInfo(volumes.slice(1)).hint,'Recovered');
+  volumes[1].a.name_resolution.title_hint='Explicit release title';
+  volumes[1].a.name_resolution.title_source='NFO sidecar';
+  ctx.applyArchiveInspection(volumes[0].a,result);
+  assert.strictEqual(ctx.binaryNameResolutionInfo(volumes).hint,'Explicit release title');
+}
+
+archiveAvailabilityAndNames().then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
