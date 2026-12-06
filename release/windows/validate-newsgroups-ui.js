@@ -814,6 +814,63 @@ async function resumeSearch(){
   assert(js.includes('else{scheduleBackgroundDetails();scheduleCatalogue();updateBrowseLiveStatus()}'), 'a shown window refreshes the chip');
 }
 
+// F5: favorites are watched in the background, and a warmed favorite opens from the server's page cache.
+async function favoritesWatch(){
+  const calls=[], merged=[], timers=[];
+  const state={providerId:'p',favorites:new Set(['alt.fav','alt.new']),selectedGroup:'alt.open',browseDirection:'newest',
+    groupReadStates:{'p::alt.new':{acknowledged_high:9950}},groupSeenHigh:{'p::alt.fav':10000},trackedGroupStatus:{},
+    browserTabs:[{provider_id:'p',group:'alt.new',view:{article_limit:200}}],settingsData:{article_limit:300}};
+  const els={articleLimit:{value:'300'}};
+  let reply={groups:[{name:'alt.fav',high:10000,warmed:true}],watching:true}, downloading=false;
+  const ctx={state,els,document:{hidden:false},toast:()=>{},
+    seenKey:(g,p=state.providerId)=>`${p}::${g}`,groupStateKey:(g,p=state.providerId)=>`${p}::${g}`,
+    currentGroupPreferences:()=>({}),currentProviderRecentNames:()=>['alt.recent'],activeDownloadTraffic:()=>downloading,
+    trackedStatusFor:g=>state.trackedGroupStatus[`p::${g}`]||null,
+    mergeTrackedGroupStatus:groups=>{merged.push(groups);for(const g of groups)state.trackedGroupStatus[`p::${g.name}`]=g},
+    setTimeout:(fn,ms)=>{timers.push([fn,ms]);return timers.length},clearTimeout:()=>{},
+    api:async(route,body)=>{calls.push([route,JSON.parse(JSON.stringify(body))]);return reply}};
+  vm.createContext(ctx);
+  vm.runInContext(source('// Background watch: the server reads', 'function startTrackedGroupRefresh('),ctx);
+  await ctx.refreshTrackedGroupStatus();
+  assert.deepStrictEqual(calls[0],['/api/groups/watch-favorites',{provider_id:'p',
+    favorites:[{name:'alt.fav',since_article:10000,limit:300,smart_binaries:true},{name:'alt.new',since_article:9950,limit:200,smart_binaries:true}],
+    extra_groups:['alt.recent','alt.open'],active_group:'alt.open'}],'each favorite carries its watermark and page size');
+  assert.strictEqual(state.groupReadStates['p::alt.fav'],undefined,'watching does not invent read state');
+  assert.strictEqual(merged.length,1);
+  assert.strictEqual(timers.length,1,'a started watch is looked at again soon');
+  await timers[0][0]();
+  assert.strictEqual(timers.length,1,'the follow-up does not chain');
+  ctx.document.hidden=true;
+  await ctx.refreshTrackedGroupStatus();
+  assert.strictEqual(calls.at(-1)[0],'/api/groups/status','a hidden page only checks counts');
+  ctx.document.hidden=false;
+  state.favorites=new Set();
+  reply={groups:[]};
+  await ctx.refreshTrackedGroupStatus();
+  assert.deepStrictEqual(calls.at(-1),['/api/groups/status',{provider_id:'p',groups:['alt.recent','alt.open']}],'no favorites checks counts as before');
+  downloading=true;
+  const before=calls.length;
+  await ctx.refreshTrackedGroupStatus();
+  assert.strictEqual(calls.length,before,'nothing is asked while downloading');
+
+  const start=since=>({anchor:0,since,page:1,refresh:true});
+  assert.strictEqual(ctx.warmedFavoriteStart('alt.fav',start(10000)),false,'not warmed for this watermark');
+  state.trackedGroupStatus['p::alt.fav']={name:'alt.fav',warmed:true,warmed_limit:300,warmed_since:10000};
+  assert.strictEqual(ctx.warmedFavoriteStart('alt.fav',start(10000)),true,'a warmed favorite opens from the cache');
+  assert.strictEqual(ctx.warmedFavoriteStart('alt.fav',start(9000)),false,'another watermark is another page');
+  assert.strictEqual(ctx.warmedFavoriteStart('alt.fav',{...start(10000),refresh:false,anchor:4200}),false,'a resumed tab keeps its own mode');
+  assert.strictEqual(ctx.warmedFavoriteStart('alt.fav',{...start(10000),page:3}),false);
+  els.articleLimit.value='500';
+  assert.strictEqual(ctx.warmedFavoriteStart('alt.fav',start(10000)),false,'another page size is another page');
+  els.articleLimit.value='300';state.browseDirection='oldest';
+  assert.strictEqual(ctx.warmedFavoriteStart('alt.fav',start(10000)),false,'oldest-first pages are never warmed');
+  assert.strictEqual(ctx.warmedFavoriteStart('alt.none',start(0)),false);
+  const select=source('async function selectGroup(', '\nfunction mergeArticlePages(');
+  const warmAt=select.indexOf('if(warmedFavoriteStart(group,start))start.refresh=false;');
+  assert(warmAt>select.indexOf('cacheMatches')&&warmAt<select.indexOf('loadArticles({page:start.page,append:false,refresh:start.refresh})'),'only a fresh open of another group uses the warmed page');
+  assert(select.indexOf('await loadArticles({page:1,append:false,refresh:true})')<warmAt,'clicking the open group still refreshes');
+}
+
 async function jumpDate(){
   const pages=[], notices=[], calls=[];
   const state={selectedGroup:'alt.one',providerId:'p',galleryGeneration:1,loadedPages:new Set(),
@@ -855,4 +912,4 @@ async function jumpDate(){
   assert(els.articleJumpDateWrap.classList.hidden);
 }
 
-jumpDate().then(resumeSearch).then(streamNames).then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
+jumpDate().then(favoritesWatch).then(resumeSearch).then(streamNames).then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });

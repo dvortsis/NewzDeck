@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+import atexit
 
 import base64
 import binascii
@@ -586,6 +587,11 @@ class DiagnosticsRegistry:
         self.started = time.time()
         self.events = deque(maxlen=200)
         self.providers: dict[str, dict[str, Any]] = {}
+        self.counters: dict[str, int] = {}
+
+    def count(self, name: str, amount: int = 1) -> None:
+        with self.lock:
+            self.counters[name] = self.counters.get(name, 0) + int(amount)
 
     @staticmethod
     def provider_key(host: str, port: int) -> str:
@@ -622,7 +628,8 @@ class DiagnosticsRegistry:
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
-            return {"started": self.started, "providers": json.loads(json.dumps(self.providers)), "events": list(self.events)}
+            return {"started": self.started, "providers": json.loads(json.dumps(self.providers)), "events": list(self.events),
+                    "counters": dict(self.counters)}
 
 DIAGNOSTICS = DiagnosticsRegistry()
 
@@ -987,6 +994,18 @@ def _browse_page_cursor(page: int, page_count: int, scanned_end: int, direction:
     return {"direction": direction, "scanned_page_end": scanned_end, "next_page": next_page,
             "has_next": bool(next_page), "has_previous": page > 1,
             "next_older_page": next_page, "has_older": bool(next_page), "has_newer": page > 1}
+
+
+def _browse_cache_key(provider_id, group, limit, page, smart_binaries, video_discovery, direction, anchor,
+                      header_budget, auto_pages=1, since_article=0) -> tuple[Any, ...]:
+    """The page-cache key of a browse request. Background warming must build the same one."""
+    key = (provider_id, group, limit, page, smart_binaries, video_discovery, direction, anchor, header_budget)
+    if auto_pages > 1:
+        key += (auto_pages,)
+    if since_article:
+        key += (("since", since_article),)
+    return key
+
 
 def _article_page_cache_article_budget() -> int:
     """Bound recent-page RAM by both page count and approximate article objects."""
@@ -16745,6 +16764,185 @@ def _user_safe_error_message(exc: Exception, *, operation: str = "request") -> s
     return text or "The operation could not be completed."
 
 
+# Background watch for favorites: the first page of a few favorites is read ahead
+# on a spare connection, so opening one is answered from the page cache.
+FAVORITES_WATCH_MAX_HEADERS = 300
+
+
+def _favorites_watch_enabled() -> bool:
+    return os.environ.get("NEWZDECK_FAVORITES_WATCH", "1") != "0"
+
+
+def _downloads_idle() -> bool:
+    permits = getattr(DOWNLOAD_MANAGER, "allows_speculative_connections", None)
+    return bool(permits and permits())
+
+
+def _favorite_page_key(provider_id: str, fav: dict[str, Any]) -> tuple[Any, ...]:
+    """The key of the page the browser asks for when it opens this favorite."""
+    return _browse_cache_key(provider_id, fav["name"], fav["limit"], 1, fav["smart_binaries"], False, "newest", 0, 0,
+                             since_article=fav["since"])
+
+
+def _page_entry_fresh(entry: dict[str, Any] | None, high: int) -> bool:
+    """A cached page that is still served and already has the group's newest post."""
+    if not entry or time.time() - float(entry.get("cached_at", 0) or 0) > ARTICLE_PAGE_CACHE_TTL_SECONDS:
+        return False
+    payload = entry.get("payload") or {}
+    return not payload.get("smart_binary_pending") and int((payload.get("group") or {}).get("high", 0) or 0) == high
+
+
+def _favorite_page_fresh(key: tuple[Any, ...], high: int) -> bool:
+    with ARTICLE_PAGE_CACHE_LOCK:
+        return _page_entry_fresh(ARTICLE_PAGE_CACHE.get(key), high)
+
+
+def _warm_favorite_page(client: NntpClient, provider: dict[str, Any], provider_id: str, fav: dict[str, Any]) -> bool:
+    """Read a favorite's first page as _serve_browse_articles would, in one pass. True when stored."""
+    group, limit, since_article, smart = fav["name"], fav["limit"], fav["since"], fav["smart_binaries"]
+    started = time.perf_counter()
+    info = client.group(group)
+    low, high, count = int(info["low"]), int(info["high"]), int(info.get("count", 0) or 0)
+    key = _favorite_page_key(provider_id, fav)
+    if _favorite_page_fresh(key, high):
+        return False
+    group_low, group_high = low, high
+    new_since = bool(since_article) and low <= since_article < high
+    if new_since:
+        low = since_article + 1
+    if count <= 0 or high < low or high == 0:
+        return False
+    page_count = max(1, (high - low + 1 + limit - 1) // limit)
+    start_num, end_num = _browse_page_bounds(low, high, 1, limit, "newest")
+    overlap = min(200, max(25, limit // 10))
+    fetch_start, fetch_end = max(low, start_num - overlap), min(high, end_num + overlap)
+    raw = client.overview_chunked(fetch_start, fetch_end)
+    overview_calls = len(_overview_chunk_ranges(fetch_start, fetch_end))
+    if smart and raw:
+        # Older parts of posts on the page, but never more than one more page of headers.
+        expanded_start = max(low, fetch_start - min(_smart_binary_expansion_headers(raw), FAVORITES_WATCH_MAX_HEADERS))
+        if expanded_start < fetch_start:
+            raw.extend(client.overview_chunked(expanded_start, fetch_start - 1))
+            overview_calls += len(_overview_chunk_ranges(expanded_start, fetch_start - 1))
+            fetch_start = expanded_start
+    _apply_cached_name_resolutions(provider_id, group, raw)
+    articles = []
+    for item in group_articles(raw):
+        nums = [int(seg.get("article", 0) or 0) for seg in (item.get("segments") or [])]
+        if start_num <= (max(nums) if nums else int(item.get("article", 0) or 0)) <= end_num:
+            articles.append(item)
+    paging = {"page": 1, "page_count": page_count, "page_size": limit, "start": start_num, "end": end_num,
+              "low": low, "high": high, **_browse_page_cursor(1, page_count, 1, "newest"),
+              "smart_binary_scan": smart, "video_discovery_scan": False, "auto_pages": 1}
+    if (low, high) != (group_low, group_high):
+        paging.update(group_low=group_low, group_high=group_high)
+    if since_article:
+        paging.update(since_article=since_article if new_since else 0, new_since_active=new_since,
+                      new_since_count=high - since_article if new_since else 0)
+    payload = {"group": info, "articles": articles, "paging": paging,
+               "elapsed_ms": round((time.perf_counter() - started) * 1000), "cache_source": "provider",
+               "cache_age_seconds": 0, "smart_binary_headers": fetch_end - fetch_start + 1 if smart else 0,
+               "smart_binary_pending": False, "video_discovery_pending": False, "video_discovery_job": "",
+               "progressive_first_paint": False, "overview_calls": overview_calls, "raw_header_count": len(raw),
+               "header_positions": fetch_end - fetch_start + 1, "smart_browse_job": ""}
+    with ARTICLE_PAGE_CACHE_LOCK:
+        if _page_entry_fresh(ARTICLE_PAGE_CACHE.get(key), high):
+            return False  # the user loaded it meanwhile
+        ARTICLE_PAGE_CACHE[key] = {"cached_at": time.time(), "payload": payload}
+        _trim_article_page_cache_locked()
+    _submit_group_header_index(provider, group, articles, range_start=start_num, range_end=end_num,
+                               group_low=group_low, group_high=group_high, background=True)
+    return True
+
+
+class FavoritesWatchManager:
+    """Warms favorites one run at a time, on the lowest-priority connection.
+
+    It never waits for a connection, and it stops when downloads start, a click
+    wants the connection, or the program ends."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.idle = threading.Event()
+        self.idle.set()
+        self.thread: threading.Thread | None = None
+        self.client: NntpClient | None = None
+
+    def schedule(self, provider: dict[str, Any], provider_id: str, favorites: list[dict[str, Any]]) -> bool:
+        """Start a run. A run already going covers this one. False when nothing will run."""
+        with self.lock:
+            if self.stop_event.is_set():
+                return False
+            if self.thread is not None and self.thread.is_alive():
+                return True
+            self.idle.clear()
+            self.thread = threading.Thread(target=self._run, args=(provider, provider_id, list(favorites)),
+                                           name="favorites-watch", daemon=True)
+            self.thread.start()
+        return True
+
+    def wait_idle(self, timeout: float = 10.0) -> bool:
+        return self.idle.wait(timeout)
+
+    def _must_yield(self, slot: ConnectionSlot) -> bool:
+        return self.stop_event.is_set() or slot.wanted() or not _downloads_idle()
+
+    def _check_stop(self) -> None:
+        if self.stop_event.is_set():
+            raise BrowseSessionCancelled("Favorites watch stopped")
+
+    def _run(self, provider: dict[str, Any], provider_id: str, favorites: list[dict[str, Any]]) -> None:
+        slot = CONNECTION_BUDGET.slot(provider, SLOT_SEARCH, wait=0)
+        client = None
+        try:
+            # Only a free place: never close a warm connection that a click could use.
+            full = CONNECTION_BUDGET_ENABLED and CONNECTION_BUDGET.in_use(provider) >= _ACCOUNT_CAPACITY._ceiling(provider)
+            if self._must_yield(slot) or full or not CONNECTION_BUDGET.try_take(slot):
+                DIAGNOSTICS.count("favorites_watch_skipped_busy")
+                return
+            client = browse_client(provider, slot=slot, timeout=15.0, probe_capabilities=False)
+            with self.lock:
+                self.client = client
+            client.connect(cancel_check=self._check_stop)
+            for fav in favorites:
+                if self._must_yield(slot):
+                    DIAGNOSTICS.count("favorites_watch_skipped_busy")
+                    break
+                if _warm_favorite_page(client, provider, provider_id, fav):
+                    DIAGNOSTICS.count("favorites_watch_warmed")
+        except Exception as exc:
+            if not self.stop_event.is_set():
+                DIAGNOSTICS.count("favorites_watch_failed")
+                DIAGNOSTICS.event("warning", "browse", f"Favorites watch stopped early: {exc}", provider_id=provider_id)
+        finally:
+            with self.lock:
+                self.client = None
+            if client is not None:
+                try:
+                    client.close(graceful=not self.stop_event.is_set())
+                except Exception:
+                    pass
+            slot.release()
+            self.idle.set()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self.stop_event.set()
+        with self.lock:
+            client, thread = self.client, self.thread
+        if client is not None:
+            try:
+                client.abort()
+            except Exception:
+                pass
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+
+
+FAVORITES_WATCH = FavoritesWatchManager()
+atexit.register(FAVORITES_WATCH.stop)
+
+
 _PROVIDER_ERROR_TEXT = {
     "connection": "Your news provider closed the connection. Try again in a moment.",
     "timeout": "Your news provider did not answer in time. Try again in a moment.",
@@ -17909,6 +18107,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self.groups_api(data)
             if parsed.path == "/api/groups/status":
                 return self.groups_status_api(data)
+            if parsed.path == "/api/groups/watch-favorites":
+                return self.watch_favorites_api(data)
             if parsed.path == "/api/browse/session":
                 return self._json(200, register_browse_session(str(data.get("provider_id", "")), str(data.get("group", "")), str(data.get("browse_session", "")), stop=data.get("stop") is True))
             if parsed.path == "/api/browse/performance":
@@ -18415,22 +18615,71 @@ class AppHandler(SimpleHTTPRequestHandler):
             "cache_age_seconds": max(0, int(time.time() - float(cached.get("loaded_at", time.time()) or time.time()))),
         })
 
-    def groups_status_api(self, data: dict[str, Any]):
-        provider_id = str(data.get("provider_id", ""))
-        provider = provider_by_id(provider_id)
-        raw_names = data.get("groups") if isinstance(data.get("groups"), list) else []
+    @staticmethod
+    def _status_group_names(raw_names) -> list[str]:
         names = []
         seen = set()
-        for value in raw_names:
+        for value in raw_names if isinstance(raw_names, list) else []:
             name = str(value or "").strip()[:300]
             # Names share one request, so a space or line break would misalign the replies.
             if name and name not in seen and not re.search(r"[\s\x00-\x1f]", name):
                 seen.add(name); names.append(name)
             if len(names) >= 50:
                 break
+        return names
+
+    def groups_status_api(self, data: dict[str, Any]):
+        provider_id = str(data.get("provider_id", ""))
+        provider = provider_by_id(provider_id)
+        names = self._status_group_names(data.get("groups"))
+        started = time.perf_counter()
+        groups = self._group_status(provider, provider_id, names)
+        return self._json(200, {"groups": groups, "elapsed_ms": round((time.perf_counter() - started) * 1000)})
+
+    def watch_favorites_api(self, data: dict[str, Any]):
+        """Group status as groups_status_api, then a few favorites warmed in the background."""
+        provider_id = str(data.get("provider_id", ""))
+        provider = provider_by_id(provider_id)
+        favorites: dict[str, dict[str, Any]] = {}
+        for item in data.get("favorites") if isinstance(data.get("favorites"), list) else []:
+            if not isinstance(item, dict):
+                continue
+            name = (self._status_group_names([item.get("name")]) or [""])[0]
+            if name and name not in favorites:
+                favorites[name] = {"name": name, "since": max(0, int(item.get("since_article") or 0)),
+                                   "limit": max(25, min(2000, int(item.get("limit") or DEFAULT_ARTICLE_LIMIT))),
+                                   "smart_binaries": bool(item.get("smart_binaries", True))}
+        extra = data.get("extra_groups") if isinstance(data.get("extra_groups"), list) else []
+        names = self._status_group_names([*favorites, *extra])
+        started = time.perf_counter()
+        groups = self._group_status(provider, provider_id, names)
+        active = str(data.get("active_group") or "").strip()
+        max_warm = max(1, min(5, int(data.get("max_warm") or 3)))
+        warmed, candidates = [], []
+        for status in groups:
+            fav = favorites.get(status["name"])
+            if fav is None:
+                continue
+            if _favorite_page_fresh(_favorite_page_key(provider_id, fav), status["high"]):
+                status.update(warmed=True, warmed_high=status["high"], warmed_limit=fav["limit"], warmed_since=fav["since"])
+                warmed.append(status["name"])
+            elif status["name"] != active and status["articles"] > 0 and fav["limit"] <= FAVORITES_WATCH_MAX_HEADERS:
+                has_new = 0 < fav["since"] and status["low"] <= fav["since"] < status["high"]
+                candidates.append((not has_new, fav))
+        candidates.sort(key=lambda pair: pair[0])
+        watching = False
+        if candidates and _favorites_watch_enabled():
+            if _downloads_idle():
+                watching = FAVORITES_WATCH.schedule(provider, provider_id, [fav for _, fav in candidates[:max_warm]])
+            else:
+                DIAGNOSTICS.count("favorites_watch_skipped_busy")
+        return self._json(200, {"groups": groups, "watching": watching, "warmed": warmed,
+                                "elapsed_ms": round((time.perf_counter() - started) * 1000)})
+
+    def _group_status(self, provider: dict[str, Any], provider_id: str, names: list[str]) -> list[dict[str, Any]]:
         if not names:
-            return self._json(200, {"groups": [], "elapsed_ms": 0})
-        started = time.perf_counter(); found: dict[str, dict[str, Any]] = {}; missing: set[str] = set()
+            return []
+        found: dict[str, dict[str, Any]] = {}; missing: set[str] = set()
         for attempt in range(2):
             remaining = [name for name in names if name not in found and name not in missing]
             try:
@@ -18447,8 +18696,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                     if not found:
                         raise
                     DIAGNOSTICS.event("warning", "browse", f"Background group status stopped early: {exc}", provider_id=provider_id)
-        groups = [found[name] for name in names if name in found]
-        return self._json(200, {"groups": groups, "elapsed_ms": round((time.perf_counter() - started) * 1000)})
+        return [found[name] for name in names if name in found]
 
     def articles_api(self, data: dict[str, Any], *, jump_date=False):
         cancel_check = BrowseCancellation(str(data.get("provider_id", "")), str(data.get("group", "")).strip(),
@@ -18534,11 +18782,8 @@ class AppHandler(SimpleHTTPRequestHandler):
         auto_pages = 1
         if BROWSE_AUTO_PAGES and not progressive and not video_discovery and not header_budget:
             auto_pages = max(1, min(int(data.get("auto_pages") or 1), BROWSE_AUTO_MAX_HEADERS // limit))
-        cache_key = (provider_id, group, limit, requested_page, smart_binaries, video_discovery, direction, anchor, header_budget)
-        if auto_pages > 1:
-            cache_key += (auto_pages,)
-        if since_article:
-            cache_key += (("since", since_article),)
+        cache_key = _browse_cache_key(provider_id, group, limit, requested_page, smart_binaries, video_discovery,
+                                      direction, anchor, header_budget, auto_pages, since_article)
         owned_key = (*cache_key, cancel_check.token) if cancel_check.token else cache_key
         started = time.perf_counter()
 
@@ -20580,6 +20825,7 @@ def main():
     except KeyboardInterrupt:
         safe_print("\nStopping...")
     finally:
+        FAVORITES_WATCH.stop()
         DOWNLOAD_MANAGER.stop()
         httpd.server_close()
         if DATA_DIR.is_dir():

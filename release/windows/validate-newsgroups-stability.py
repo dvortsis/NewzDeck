@@ -3323,6 +3323,129 @@ def f5_resume_anchor_persists_in_browser_tabs_and_loads_directly():
     check(max(a['article'] for a in data['articles']) == 4200 and len(data['articles']) == 300, paging)
 
 
+@contextlib.contextmanager
+def f5_downloads(idle):
+    """The test server otherwise counts as downloading."""
+    with patch.object(S.DOWNLOAD_MANAGER, 'allows_speculative_connections', lambda: idle):
+        yield
+
+
+def f5_watch(client, favorites, **extra):
+    favorites = [{'name': name, 'since_article': since, 'limit': 300, 'smart_binaries': True} for name, since in favorites]
+    return client.post('/api/groups/watch-favorites', {'provider_id': 'p', 'favorites': favorites, **extra})
+
+
+def f5_open(client, group, since, **extra):
+    """The first page exactly as selectGroup asks for it."""
+    token = f'favwatch{abs(hash(group)) % 10 ** 8:08d}.1'
+    S.register_browse_session('p', group, token)
+    return client.post('/api/articles', {'provider_id': 'p', 'group': group, 'limit': 300, 'page': 1, 'direction': 'newest',
+                                         'anchor': 0, 'header_budget': 0, 'media_only': False, 'content_filter': 'all',
+                                         'smart_binaries': True, 'progressive': True, 'refresh': False,
+                                         'since_article': since, 'browse_session': token, **extra})
+
+
+@test
+def f5_favorites_watch_warms_new_posts_into_cache_for_instant_open():
+    seen = []
+    provider = f5_recording_provider(seen)
+    client = fx.Client(S, provider)
+    quiet = client.group + '.quiet'  # visited before, nothing new since
+    acct = S._provider_account_key(provider.record())
+    S.HEADER_INDEX.set_group_enabled(acct, client.group, True)
+    favorites = [(quiet, 10_000), (client.group, 9950)]
+    with f5_downloads(True), patch.object(S, '_header_index_settings_values', return_value=(True, 32)):
+        warmed_before = S.DIAGNOSTICS.snapshot()['counters'].get('favorites_watch_warmed', 0)
+        status, reply = f5_watch(client, favorites, extra_groups=['alt.recent'], active_group='alt.recent')
+        check(status == 200 and reply['watching'] and reply['warmed'] == [], reply)
+        check([g['name'] for g in reply['groups']] == [quiet, client.group, 'alt.recent'], reply)
+        check(S.FAVORITES_WATCH.wait_idle(20), 'the watch never finished')
+        check(S.DIAGNOSTICS.snapshot()['counters']['favorites_watch_warmed'] - warmed_before == 2, S.DIAGNOSTICS.snapshot()['counters'])
+        coverage = S.HEADER_INDEX_WRITER.settled().status(acct, client.group)['group']
+        check((coverage['group_low'], coverage['group_high'], coverage['ranges']) == (1, 10_000, [[9951, 10_000]]), coverage)
+        check(not S.HEADER_INDEX_WRITER.settled().has_group_data(acct, quiet), 'a favorite that is not opted in was indexed')
+        time.sleep(0.2)  # the watch's goodbye reaches the provider
+        before = list(provider.log)
+        opened = {}
+        for name, since in favorites:
+            status, data = f5_open(client, name, since)
+            check(status == 200 and data['cache_source'] == 'header cache', (name, data.get('cache_source'), data.get('error')))
+            opened[name] = data
+        check(provider.log == before, f'opening a warmed favorite asked the provider: {provider.log[len(before):]}')
+        check(opened[client.group]['paging']['new_since_active'] and opened[client.group]['paging']['new_since_count'] == 50)
+        check(opened[quiet]['paging']['new_since_active'] is False and opened[quiet]['paging']['start'] == 9701)
+        # The warmed page is the page a normal load builds.
+        for name, since in favorites:
+            status, fresh = f5_open(client, name, since, refresh=True, progressive=False)
+            check(status == 200 and fresh['cache_source'] == 'provider', fresh.get('error'))
+            check(fresh['paging'] == opened[name]['paging'], (fresh['paging'], opened[name]['paging']))
+            check(anchors(fresh['articles']) == anchors(opened[name]['articles']), name)
+        status, reply = f5_watch(client, favorites)
+        check(status == 200 and reply['warmed'] == [quiet, client.group] and not reply['watching'], reply)
+        check(all(g['warmed'] and g['warmed_limit'] == 300 for g in reply['groups']), reply['groups'])
+        check(reply['groups'][1]['warmed_since'] == 9950 and reply['groups'][1]['warmed_high'] == 10_000)
+
+
+@test
+def f5_favorites_watch_yields_when_downloading_or_busy_or_disabled():
+    provider = fx.FakeProvider(high=10_000)
+    client = fx.Client(S, provider)
+    record = S.get_providers()[0]
+    other = client.group + '.other'
+    counters = lambda: S.DIAGNOSTICS.snapshot()['counters']
+    overviews = lambda: len(provider.commands('OVER', 'XOVER', 'XZVER'))
+    fav = {'name': other, 'since': 9950, 'limit': 300, 'smart_binaries': True}
+
+    with f5_downloads(True), patch.dict(os.environ, {'NEWZDECK_FAVORITES_WATCH': '0'}):
+        status, reply = f5_watch(client, [(other, 9950)])
+    check(status == 200 and not reply['watching'] and reply['groups'][0]['high'] == 10_000, reply)
+    check(S.FAVORITES_WATCH.wait_idle(5) and overviews() == 0, 'the off switch still warmed')
+
+    busy = counters().get('favorites_watch_skipped_busy', 0)
+    with f5_downloads(False):
+        status, reply = f5_watch(client, [(other, 9950)])
+        check(status == 200 and not reply['watching'], reply)
+        # Downloads that start after the reply stop the run before it connects.
+        check(S.FAVORITES_WATCH.schedule(record, 'p', [fav]) and S.FAVORITES_WATCH.wait_idle(5))
+    check(overviews() == 0 and counters()['favorites_watch_skipped_busy'] - busy == 2, counters())
+
+    with f5_downloads(True), connection_limit(2):
+        held = S.CONNECTION_BUDGET.slot(record, S.SLOT_CLICK, wait=0)
+        check(S.CONNECTION_BUDGET.try_take(held))
+        try:
+            started = time.perf_counter()
+            status, reply = f5_watch(client, [(other, 9950)])
+            check(status == 200 and S.FAVORITES_WATCH.wait_idle(5), reply)
+            check(time.perf_counter() - started < 3 and overviews() == 0, 'a full account was used or waited for')
+            check(S.CONNECTION_BUDGET.in_use(record) == 2 and not S.CONNECTION_BUDGET._waiting, S.CONNECTION_BUDGET.in_use(record))
+        finally:
+            held.release()
+
+    gate = threading.Event()
+    real = S._warm_favorite_page
+    warmed = []
+
+    def slow(connection, provider_record, provider_id, item):
+        gate.wait(10)
+        warmed.append(item['name'])
+        return real(connection, provider_record, provider_id, item)
+    in_use = S.CONNECTION_BUDGET.in_use(record)
+    with f5_downloads(True), patch.object(S, '_warm_favorite_page', slow):
+        started = time.perf_counter()
+        status, reply = f5_watch(client, [(client.group, 9950), (other, 9950)], active_group=client.group)
+        check(status == 200 and reply['watching'] and time.perf_counter() - started < 2, 'the reply waited for the warming')
+        thread = S.FAVORITES_WATCH.thread
+        status, again = f5_watch(client, [(other, 9950)])
+        check(again['watching'] and S.FAVORITES_WATCH.thread is thread, 'a second run started')
+        check(not S.FAVORITES_WATCH.wait_idle(0.1))
+        gate.set()
+        check(S.FAVORITES_WATCH.wait_idle(10))
+    check(warmed == [other], warmed)
+    page = lambda name: S._favorite_page_key('p', {**fav, 'name': name})
+    check(S._favorite_page_fresh(page(other), 10_000) and not S._favorite_page_fresh(page(client.group), 10_000))
+    check(S.CONNECTION_BUDGET.in_use(record) == in_use and not S.CONNECTION_BUDGET._waiting, 'the watch kept its connection')
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0
