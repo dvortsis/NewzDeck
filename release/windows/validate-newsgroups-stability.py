@@ -2055,6 +2055,175 @@ def a4_slow_connect_preserves_read_budget():
     check(not inspect(4)[1]['cached'], 'read timeout was cached')
 
 
+def rar_vint(value):
+    out = bytearray()
+    while value >= 128:
+        out.append(value & 127 | 128)
+        value >>= 7
+    return bytes(out) + bytes([value])
+
+
+def rar_sample(version, sizes, *, file_flags=0, later=False, declared=None):
+    def rar5(header):
+        return bytes(4) + rar_vint(len(header)) + header
+
+    if version == 4:
+        archive = bytearray(b'Rar!\x1a\x07\x00' + struct.pack('<HBHH6x', 0, 0x73, int(later), 13))
+    else:
+        archive = bytearray(b'Rar!\x1a\x07\x01\x00' + rar5(b'\x01\x00' + (b'\x03\x01' if later else b'\x00')))
+    for i, size in enumerate(sizes):
+        name = f'file{i}.bin'.encode()
+        packed = size if declared is None else declared
+        if version == 4:
+            archive += struct.pack('<HBHHII11xH4x', 0, 0x74, 0x8000 | file_flags, 32 + len(name),
+                                   packed, size, len(name)) + name
+        else:
+            archive += rar5(bytes([2, 2 | file_flags]) + rar_vint(packed) + b'\x00' + rar_vint(size)
+                            + bytes(3) + rar_vint(len(name)) + name)
+        archive += b'x' * size
+    archive += struct.pack('<HBHH', 0, 0x7B, 0, 7) if version == 4 else rar5(b'\x05\x00\x00')
+    return archive
+
+
+def rar_fixture(data, *, part_size=100000, later_part_size=None, name='sample.rar'):
+    provider, inspect = archive_fixture()
+    cuts = [0, *range(part_size, len(data), later_part_size or part_size), len(data)]
+    total = len(cuts) - 1
+    fetched = []
+
+    def body(target):
+        n = int(target[1:25], 16)
+        fetched.append(n)
+        begin, end = cuts[n-1:n+1]
+        lines = fx.yenc(data[begin:end], name, n, total, begin + 1, len(data))
+        if total == 1:
+            lines[:2] = [f'=ybegin line=128 size={len(data)} name={name}'.encode()]
+        return fx.wire(lines)
+
+    provider.row = lambda n: fx.header_row(n, f'"{name}" yEnc ({n}/{total})', size=cuts[n]-cuts[n-1])
+    provider.body = body
+    hints = [dict(article=n, message_id=archive_id(n), part=n) for n in range(2, total + 1)]
+    return inspect, hints, fetched
+
+
+def check_rar_hops(version):
+    sizes = [290000, 290001, 290002, 290003]
+    inspect, hints, fetched = rar_fixture(rar_sample(version, sizes))
+    check(inspect(1)[1]['coverage'] == 'partial')
+    fetched.clear()
+    result = inspect(1, rar_segments=hints)[1]
+    check(result['coverage'] == 'complete', result)
+    check([(e['name'], e['size']) for e in result['entries']] ==
+          [(f'file{i}.bin', size) for i, size in enumerate(sizes)], result)
+    check(fetched == [1, 3, 6, 9, 12], fetched)
+    check(inspect(1, rar_segments=hints[::-1])[1]['cached'])
+
+
+@test
+def a2_rar4_header_hopping():
+    check_rar_hops(4)
+
+
+@test
+def a2_rar5_header_hopping():
+    check_rar_hops(5)
+
+
+@test
+def a2_rar_hop_limit_and_size_guards():
+    inspect, hints, fetched = rar_fixture(rar_sample(4, [200000] * 14))
+    result = inspect(1, rar_segments=hints)[1]
+    check(result['coverage'] == 'partial' and len(result['entries']) == 11, result)
+    check(fetched == list(range(1, 22, 2)), fetched)
+    for version in (4, 5):
+        for declared in (0, 0xffffffff):
+            inspect, hints, fetched = rar_fixture(rar_sample(version, [200000], declared=declared))
+            check(inspect(1, rar_segments=hints)[1]['coverage'] == 'partial' and fetched == [1], fetched)
+
+
+@test
+def a2_rar_adjacent_part_and_wire_budget():
+    # Part 3 is estimated, but slightly longer parts put the next header at the end of part 2.
+    data = rar_sample(4, [200100, 100, 220000])
+    inspect, hints, fetched = rar_fixture(data, later_part_size=105000)
+    result = inspect(1, rar_segments=hints)[1]
+    check(result['coverage'] == 'complete' and len(result['entries']) == 3, result)
+    check(fetched == [1, 3, 2, 5], fetched)
+    inspect, hints, fetched = rar_fixture(data)
+    with patch.object(S, 'ARCHIVE_RAR_HOP_WIRE_LIMIT', 8192):
+        result = inspect(1, rar_segments=hints)[1]
+    check(result['coverage'] == 'partial' and fetched == [1, 3], fetched)
+
+
+@test
+def a2_header_crosses_article_boundary():
+    for version in (4, 5):
+        template = rar_sample(version, [0, 0])
+        second = template.index(b'file1.bin') - (32 if version == 4 else 14)
+        # Put the first few bytes of the next fixed header at the end of part 2.
+        inspect, hints, fetched = rar_fixture(rar_sample(version, [200000 - second - 5, 200000]))
+        result = inspect(1, rar_segments=hints)[1]
+        check(result['coverage'] == 'complete' and result['names'] == ['file0.bin', 'file1.bin'], result)
+
+
+@test
+def a2_rar_segment_validation_and_cached_complete():
+    provider, inspect = archive_fixture()
+    check(inspect(1)[1]['coverage'] == 'complete')
+    provider.log.clear()
+    hint = dict(article=2, part=2, message_id=archive_id(2))
+    check(inspect(1, rar_segments=[hint])[1]['cached'] and not provider.log)
+    for invalid in (None, [hint] * 5001, [{**hint, 'article': True}], [{**hint, 'part': 1}],
+                    [{**hint, 'message_id': 'bad id'}]):
+        check(inspect(1, rar_segments=invalid)[0] == 400, invalid)
+    check(S._archive_rar_segments({'rar_segments': [hint, {**hint, 'article': 3}]}) ==
+          {2: (2, archive_id(2))})
+
+
+@test
+def a3_single_article_archive_over_80kb_is_sampled():
+    for size in (120000, 40000):
+        inspect, _, fetched = rar_fixture(rar_sample(4, [size]), part_size=200000)
+        result = inspect(1)[1]
+        if size > 81920:
+            check(result['names'] == ['file0.bin'] and result['coverage'] == 'partial' and fetched == [1], result)
+        else:
+            check(result['coverage'] == 'unavailable' and not fetched, result)
+
+
+@test
+def a3_later_rar_volume_reports_filename_as_partial():
+    for version in (4, 5):
+        for later, flags in ((True, 0), (False, 1 if version == 4 else 8), (False, 2 if version == 4 else 16)):
+            data = rar_sample(version, [10], later=later, file_flags=flags)
+            inspect, _, _ = rar_fixture(data.ljust(120000, b'x'), part_size=200000, name='sample.part02.rar')
+            result = inspect(1)[1]
+            check(result['coverage'] == 'partial' and result['names'] == ['file0.bin'], result)
+
+
+@test
+def a3_archive_xover_fallback_remembered():
+    S._OVER_UNSUPPORTED.clear()
+    provider = fx.FakeProvider()
+    with S.browse_client(provider.record(username='archive-bye'), probe_capabilities=False) as client:
+        client.group('alt.arc')
+        provider.goodbye = True
+        try:
+            client.archive_header_sample(1, archive_id(1), lambda: None)
+        except S.NntpConnectionLost:
+            pass
+        else:
+            check(False, 'Archive overview ignored a goodbye')
+    check(not S._OVER_UNSUPPORTED and 'XOVER' not in provider.log)
+    for refusal in (b'500 Unsupported', b'501 Syntax error', b'400 Unrecognized command'):
+        S._OVER_UNSUPPORTED.clear()
+        provider, inspect = archive_fixture(over=False)
+        provider.unknown_reply = refusal + b'\r\n'
+        for n in (1, 4):
+            check(inspect(n)[1]['names'] == ['Poster.pdf'])
+        check(provider.log.count('OVER') == 1 and provider.log.count('XOVER') == 2, provider.log)
+
+
 def tail_fixture(data, filename, *, last_size=4096, final_volume=None):
     provider, inspect = archive_fixture()
     cuts = [0, 100000, 135000, len(data) - last_size, len(data)]
@@ -2155,7 +2324,7 @@ def a1_unverified_tail_and_shared_wire_limit():
     budgets = []
     def limited(client, *args, **kwargs):
         answer = original(client, *args, **kwargs, wire_limit=1000)
-        budgets.append(client._tail_wire_remaining)
+        budgets.append(client._archive_wire_remaining)
         return answer
     with patch.object(S.NntpClient, 'archive_tail_segment', limited):
         result = inspect(1, tail_segments=hints)[1]

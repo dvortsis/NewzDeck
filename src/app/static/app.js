@@ -2101,11 +2101,15 @@ function backgroundCandidate(a,member=null,group=null){
     const key=previewKey(a);
     if(!state.imageThumbCache.has(key)&&!state.imageThumbPromises.has(key))return {a,kind:'thumbnail',key};
   }
-  if(!a.archive_inspection&&Number(a.segment_total)>1){
+  if(!a.archive_inspection){
     const descriptor=member?.descriptor||binarySetDescriptor(a);
-    if(descriptor&&['RAR','ZIP','7Z'].includes(descriptor.family)&&
-      (descriptor.order===1||descriptor.pattern==='zip_main')&&a.segments?.some(s=>Number(s.part)===1&&s.article&&s.message_id)){
-      return {a,kind:'archive',group};
+    if(descriptor&&['RAR','ZIP','7Z'].includes(descriptor.family)&&archiveSampleEligible(a)){
+      if(descriptor.order===1||descriptor.pattern==='zip_main'||member)return {a,kind:'archive',group};
+      if(descriptor.family==='RAR'){
+        archiveGroups(state.articles);
+        const fallback=archiveProjection.laterRarSamples.get(a);
+        if(fallback)return {a,kind:'archive',group:fallback};
+      }
     }
   }
   if(!a.archive_inspection&&group&&archiveSidecarCandidate(group.related))return {a,kind:'archive',group};
@@ -4042,7 +4046,13 @@ function archiveGroups(articles){
     }
   }
   groups.sort((a,b)=>a.index-b.index);
-  archiveProjection={source:articles,length:articles.length,groups};
+  const laterRarSamples=new WeakMap();
+  for(const group of groups){
+    if(group.family!=='RAR')continue;
+    const sample=archiveSampleMember(group.members);
+    if(sample&&sample.descriptor.order>1)laterRarSamples.set(sample.a,group);
+  }
+  archiveProjection={source:articles,length:articles.length,groups,laterRarSamples};
   return groups;
 }
 function archiveMissingVolumeSummary(volumes,patterns){
@@ -4365,11 +4375,20 @@ async function checkArchiveAvailability(members,button){
     }
   }finally{action.cleanup();if(button.isConnected)button.disabled=false}
 }
+function archiveSampleEligible(a){
+  const total=Number(a.segment_total||1);
+  if(total===1)return Number(a.bytes||0)>80*1024&&a.segments?.[0]?.article&&a.segments[0].message_id;
+  return total>1&&a.segments?.some(s=>Number(s.part)===1&&s.article&&s.message_id);
+}
 function archiveSampleMember(members,{sidecar=false}={}){
-  const multipart=members.find(({a,descriptor})=>Number(a.segment_total)>1&&
-    a.segments?.some(s=>Number(s.part)===1&&s.article&&s.message_id)&&
-    (descriptor.order===1||descriptor.pattern==='zip_main'));
-  return multipart||(sidecar?members.find(({a})=>a.segments?.some(s=>s.article&&s.message_id)):undefined);
+  let later;
+  for(const member of members){
+    const {a,descriptor}=member;
+    if(!archiveSampleEligible(a))continue;
+    if(descriptor.order===1||descriptor.pattern==='zip_main')return member;
+    if(descriptor.family==='RAR'&&(!later||descriptor.order<later.descriptor.order))later=member;
+  }
+  return later||(sidecar?members.find(({a})=>a.segments?.some(s=>s.article&&s.message_id)):undefined);
 }
 function archiveSidecarCandidate(related=[]){
   const priority=name=>/\.par2$/i.test(name)?0:/\.nfo$/i.test(name)?1:2;
@@ -4401,12 +4420,16 @@ function archiveTailSegments(a,group){
 }
 function fetchArchiveContents(a,group,options,{background=false}={}){
   const sidecar=archiveSidecarCandidate(group?.related);
-  const first=a.segments.find(s=>Number(s.part)===1)||(sidecar?a.segments[0]:null);
+  const first=a.segments.find(s=>Number(s.part)===1)||(sidecar||Number(a.segment_total||1)===1?a.segments[0]:null);
   if(!first?.article||!first?.message_id)return null;
+  const rar=binarySetDescriptor(a)?.family==='RAR'&&a.segments.length>=2?a.segments
+    .map(s=>({article:Number(s.article),message_id:s.message_id,part:Number(s.part)}))
+    .filter(s=>Number.isSafeInteger(s.article)&&s.article>0&&Number.isSafeInteger(s.part)&&s.part>=2&&
+      typeof s.message_id==='string'&&s.message_id.trim()).sort((l,r)=>l.part-r.part).slice(0,5000):[];
   const tail=archiveTailSegments(a,group);
   return api('/api/articles/archive-contents',browsePayload({provider_id:state.providerId,
     group:articleGroup(a),message_id:first.message_id,article:first.article,segment_total:Number(a.segment_total||1),
-    background,...(sidecar?{sidecar}:{}),...(tail.length?{tail_segments:tail}:{}),
+    background,...(sidecar?{sidecar}:{}),...(tail.length?{tail_segments:tail}:{}),...(rar.length?{rar_segments:rar}:{}),
   }),options);
 }
 function applyArchiveInspection(a,result){

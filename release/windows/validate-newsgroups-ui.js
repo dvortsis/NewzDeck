@@ -327,7 +327,7 @@ async function videoFrames() {
     browsePayload: p => p, api: (_, p) => JSON.parse(JSON.stringify(p))};
   vm.createContext(ctx);
   vm.runInContext(source('function binarySetDescriptor(', 'function binarySetFamily(') +
-    source('function archiveSidecarCandidate(', 'function applyArchiveInspection('), ctx);
+    source('function archiveSampleEligible(', 'function applyArchiveInspection('), ctx);
   function volume(filename, total, base) {
     return {media:{filename}, segment_total:total, segments:Array.from({length:total}, (_, i) => ({
       part:i+1, article:base+i+1, message_id:'<'+(base+i+1)+'@test>'}))};
@@ -342,6 +342,22 @@ async function videoFrames() {
     assert.strictEqual(hints(a), undefined);
     assert.strictEqual(hints(volume(name, 1, 0)), undefined);
   }
+  const member = a => ({a, descriptor:ctx.binarySetDescriptor(a)});
+  const single = volume('sample.rar',1,0);
+  single.bytes = 80*1024;
+  assert.strictEqual(ctx.archiveSampleMember([member(single)]), undefined);
+  single.bytes++;
+  delete single.segments[0].part;
+  assert.strictEqual(ctx.archiveSampleMember([member(single)]).a, single);
+  assert.strictEqual(ctx.fetchArchiveContents(single,null,{}).article, 1);
+  const rar = [1,2,3].map(n => member(volume('sample.part0'+n+'.rar',3,10*n)));
+  assert.strictEqual(ctx.archiveSampleMember(rar.slice().reverse()), rar[0]);
+  assert.strictEqual(ctx.archiveSampleMember([rar[2],rar[1]]), rar[1]);
+  rar[0].a.segments.shift();
+  assert.strictEqual(ctx.archiveSampleMember([rar[0],rar[2],rar[1]]), rar[1]);
+  const expected = rar[1].a.segments.slice(1);
+  rar[1].a.segments.reverse().push({part:4,article:0,message_id:'bad'});
+  assert.deepStrictEqual(ctx.fetchArchiveContents(rar[1].a,null,{}).rar_segments, expected);
   const first = volume('sample.7z.001', 3, 0), second = volume('sample.7z.002', 2, 3);
   for (const total of [1, 2, 3]) {
     const last = volume('sample.7z.003', total, 5);
@@ -370,7 +386,7 @@ async function archiveWarming() {
     activeBrowseSession: {controller: new AbortController()}, browseForegroundLoading: false, catalogueTimer: null,
     activeDownloadTraffic: () => false, photoGalleryNeedsProviderPassword: () => false,
     isArchiveMode: () => true, isSpamFiltered: () => false, isPosterBlocked: () => false,
-    binarySetDescriptor: () => ({family: 'ZIP', order: 1}), archiveSampleMember: members => members[0],
+    binarySetDescriptor: () => ({family: 'ZIP', order: 1}),
     archiveSidecarCandidate: () => null, cancelBrowseSession() {}, pauseAutomaticBrowse() {}, setArticleLoading() {},
     fetchArchiveContents(a, group, {signal}) {
       calls.push({id: a.id, signal});
@@ -379,8 +395,9 @@ async function archiveWarming() {
   };
   vm.createContext(ctx);
   vm.runInContext(source('const backgroundArchiveRows=', 'let catalogueTimer=')
-    + source('function updateBrowseStop()', 'function updateArticlePaging()'), ctx);
-  vm.runInContext('for(const row of rows)backgroundArchiveRows.set(row,{members:[{a:row.a}],group:{related:[]}})', ctx);
+    + source('function updateBrowseStop()', 'function updateArticlePaging()')
+    + source('function archiveSampleEligible(', 'function archiveSidecarCandidate('), ctx);
+  vm.runInContext('for(const row of rows)backgroundArchiveRows.set(row,{members:[{a:row.a,descriptor:binarySetDescriptor(row.a)}],group:{related:[]}})', ctx);
   const batch = ctx.warmBackgroundDetails();
   await ctx.warmBackgroundDetails();
   assert.deepStrictEqual(calls.map(c => c.id), [4, 2, 3]);

@@ -308,6 +308,8 @@ def _release_archive_inspection(*, background=False):
             _archive_background_active -= 1
         _ARCHIVE_INSPECTION_GATE.notify_all()
 
+ARCHIVE_RAR_MAX_HOPS = 10
+ARCHIVE_RAR_HOP_WIRE_LIMIT = 4 * 1024 * 1024
 ARCHIVE_HEADER_WIRE_LIMIT = 64 * 1024
 ARCHIVE_CONTENTS_POSITIVE_TTL_SECONDS = 90 * 24 * 3600
 ARCHIVE_CONTENTS_NEGATIVE_TTL_SECONDS = 24 * 3600
@@ -2845,39 +2847,52 @@ class NntpClient:
             if not sent:
                 self._send(command)
                 sent = True
-            tail_budget = getattr(self, '_tail_wire_remaining', None)
-            if tail_budget is not None:
-                remaining = min(remaining, tail_budget)
+            archive_budget = getattr(self, '_archive_wire_remaining', None)
+            if archive_budget is not None:
+                remaining = min(remaining, archive_budget)
                 if remaining <= 0:
                     return
             chunk = self.file.read1(min(remaining, 4096))
-            if tail_budget is not None:
-                self._tail_wire_remaining -= len(chunk)
+            if archive_budget is not None:
+                self._archive_wire_remaining -= len(chunk)
             if not chunk:
                 raise NntpConnectionLost('Connection closed during archive inspection')
             remaining -= len(chunk)
             pending.extend(chunk)
             lines = pending.split(b'\n')
             pending = lines.pop()
-            if tail_budget is not None and len(pending) > 16384:
+            if archive_budget is not None and len(pending) > 16384:
                 return
             for raw in lines:
                 yield raw.rstrip(b'\r')
 
     def _archive_overview_lines(self, low: int, high: int, wire_limit: int, deadline: float, cancel_check):
         """Like _archive_probe_lines, using the older XOVER when the provider lacks OVER."""
-        if time.monotonic() - _OVER_UNSUPPORTED.get((self.host, self.port), -1e9) >= 3600:
+        server = (self.host, self.port)
+        refused = False
+        if time.monotonic() - _OVER_UNSUPPORTED.get(server, -1e9) >= 3600:
             lines = self._archive_probe_lines(f'OVER {low}-{high}', wire_limit, deadline, cancel_check)
             first = next(lines, b'')
-            if first[:3] in (b'', b'224', b'420', b'423'):
+            if first[:3] in (b'', b'224', b'225', b'420', b'423'):
                 yield first
                 yield from lines
                 return
-        yield from self._archive_probe_lines(f'XOVER {low}-{high}', wire_limit, deadline, cancel_check)
+            if first.startswith(b'205') or (first.startswith(b'400') and
+                    re.search(rb'idle|time.?out|closing|goodbye', first, re.I)):
+                raise NntpConnectionLost(first.decode('latin-1'))
+            refused = True
+        lines = self._archive_probe_lines(f'XOVER {low}-{high}', wire_limit, deadline, cancel_check)
+        first = next(lines, b'')
+        if first[:3] in (b'205', b'400'):
+            raise NntpConnectionLost(first.decode('latin-1'))
+        if refused and first[:3] in (b'224', b'225', b'420', b'423'):
+            _OVER_UNSUPPORTED[server] = time.monotonic()
+        yield first
+        yield from lines
 
     def _verified_archive_overview(self, article, message_id, deadline, cancel_check):
         overview = self._archive_overview_lines(article, article, 8 * 1024, deadline, cancel_check)
-        if not next(overview, b'').startswith(b'224 '):
+        if not next(overview, b'').startswith((b'224 ', b'225 ')):
             return None
         record = parse_overview([next(overview, b'')])
         if next(overview, b'') != b'.' or len(record) != 1:
@@ -2895,7 +2910,9 @@ class NntpClient:
             return None
         self._archive_sample_filename = (row.get('media') or {}).get('filename', '')
         part = row.get('multipart') or {}
-        if int(part.get('total') or 0) < 2 or part.get('part') != 1 or row['bytes'] <= ARCHIVE_HEADER_WIRE_LIMIT + 16 * 1024:
+        self._archive_sample_meta = {}
+        single = part.get('total', 1) == 1
+        if part.get('part', 1) != 1 or row['bytes'] <= ARCHIVE_HEADER_WIRE_LIMIT + 16 * 1024:
             return b''
         response = self._archive_probe_lines(f'BODY {message_id}', ARCHIVE_HEADER_WIRE_LIMIT, deadline, cancel_check)
         if not next(response, b'').startswith(b'222 '):
@@ -2910,23 +2927,72 @@ class NntpClient:
             control = _control_view(line)
             if control.lower().startswith(b'=ybegin'):
                 _parse_yenc_begin(control, meta)
-                if meta.get('part') != 1 or int(meta.get('size') or 0) <= ARCHIVE_HEADER_WIRE_LIMIT:
+                if (meta.get('part', 1 if single else None) != 1 or
+                        (single and meta.get('total', 1) != 1) or meta.get('size', 0) <= ARCHIVE_HEADER_WIRE_LIMIT):
                     return b''
+                if single:
+                    meta.update(begin=1, end=meta['size'])
             elif control.lower().startswith(b'=ypart'):
                 _parse_yenc_part(control, meta)
-                if not (meta.get('begin') == 1 and ARCHIVE_HEADER_WIRE_LIMIT < int(meta.get('end') or 0) < int(meta.get('size') or 0)):
+                end, size = meta.get('end', 0), meta.get('size', 0)
+                if (meta.get('begin') != 1 or not ARCHIVE_HEADER_WIRE_LIMIT < end <= size
+                        or (end == size) != single):
                     return b''
             elif control.lower().startswith(b'=yend'):
                 return b''
             elif meta.get('begin') == 1 and meta.get('end'):
                 decoded.extend(_decode_yenc_data_line(line))
+        self._archive_sample_meta = meta
         return bytes(decoded)
+
+    def archive_offset_sample(self, article, message_id, target_offset, *, expected_part=None,
+                              window_bytes=16384, wire_limit=ARCHIVE_RAR_HOP_WIRE_LIMIT,
+                              read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT, cancel_check,
+                              expected_size=None):
+        """Read a window at an absolute volume offset on a disposable connection."""
+        deadline = time.monotonic() + read_timeout
+        self._archive_wire_remaining = min(wire_limit, ARCHIVE_RAR_HOP_WIRE_LIMIT)
+        row = self._verified_archive_overview(article, message_id, deadline, cancel_check)
+        if row is None or (expected_part and (row.get('multipart') or {}).get('part') != expected_part):
+            return None, None, None
+        response = self._archive_probe_lines(f'BODY {message_id}', wire_limit, deadline, cancel_check)
+        if not next(response, b'').startswith(b'222 '):
+            return None, None, None
+        meta = {}
+        start = end = cursor = None
+        window = bytearray()
+        for line in response:
+            if line.startswith(b'=ybegin ') and not meta:
+                _parse_yenc_begin(line, meta)
+                if (expected_part and meta.get('part') != expected_part
+                        or expected_size is not None and meta.get('size') != expected_size):
+                    break
+            elif line.startswith(b'=ypart ') and 'size' in meta and start is None:
+                _parse_yenc_part(line, meta)
+                start, end = meta.get('begin', 0) - 1, meta.get('end', 0)
+                if not 0 <= start < end <= meta['size']:
+                    break
+                if not start <= target_offset < end:
+                    return None, start, end
+                cursor = start
+                stop = min(end, target_offset + window_bytes)
+            elif line == b'.' or line.startswith(b'=yend '):
+                break
+            elif start is not None:
+                chunk = _decode_yenc_data_line(line[1:] if line.startswith(b'..') else line)
+                if cursor + len(chunk) > end:
+                    break
+                window.extend(chunk[max(0, target_offset - cursor):stop - cursor])
+                cursor += len(chunk)
+                if cursor >= stop:
+                    return bytes(window), start, end
+        return None, None, None
 
     def archive_tail_segment(self, article, message_id, *, expected_part, expected_total,
                              allow_single_volume=False, wire_limit=ARCHIVE_TAIL_WIRE_LIMIT,
                              read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT, cancel_check):
         deadline = time.monotonic() + read_timeout
-        self._tail_wire_remaining = min(getattr(self, '_tail_wire_remaining', wire_limit), wire_limit, ARCHIVE_TAIL_WIRE_LIMIT)
+        self._archive_wire_remaining = min(getattr(self, '_archive_wire_remaining', wire_limit), wire_limit, ARCHIVE_TAIL_WIRE_LIMIT)
         row = self._verified_archive_overview(article, message_id, deadline, cancel_check)
         if row is None:
             return None
@@ -4688,85 +4754,58 @@ def _read_rar_vint(data: bytes, pos: int, limit: int) -> tuple[int, int] | None:
     return None
 
 
-def _inspect_rar4_prefix(data: bytes) -> dict[str, Any]:
-    signature = b"Rar!\x1a\x07\x00"
-    start = data.find(signature)
-    if start < 0:
-        return {"names": [], "entries": [], "source": "", "coverage": "unavailable", "encrypted": False, "reason": ""}
-    pos = start + len(signature)
-    entries: list[dict[str, Any]] = []
-    seen_paths: set[str] = set()
-    reached_end = False
-    while pos + 7 <= len(data) and len(entries) < 100:
-        try:
-            head_type = data[pos + 2]
-            flags = struct.unpack_from("<H", data, pos + 3)[0]
-            head_size = struct.unpack_from("<H", data, pos + 5)[0]
-        except struct.error:
-            break
-        if head_size < 7 or pos + head_size > len(data):
-            break
-        if head_type == 0x73 and (flags & 0x0080):
-            return {
-                "names": [],
-                "entries": [],
-                "source": "RAR header",
-                "coverage": "password_required",
-                "encrypted": True,
-                "reason": "RAR headers are encrypted. Enter the archive password when extracting.",
-            }
-        if head_type == 0x7B:
-            reached_end = True
-            break
-        add_size = 0
-        if (flags & 0x8000 or head_type == 0x74) and pos + 11 <= len(data):
-            try:
-                add_size = int(struct.unpack_from("<I", data, pos + 7)[0])
-            except struct.error:
-                add_size = 0
-        if head_type == 0x74 and pos + 32 <= len(data):
-            try:
-                unp_size = int(struct.unpack_from("<I", data, pos + 11)[0])
-                ftime = int(struct.unpack_from("<I", data, pos + 20)[0])
-                name_size = int(struct.unpack_from("<H", data, pos + 26)[0])
-            except struct.error:
-                unp_size = 0
-                ftime = 0
-                name_size = 0
-            extra_offset = 0
-            if flags & 0x0100 and pos + 40 <= len(data):
-                extra_offset = 8
-                try:
-                    high_pack = int(struct.unpack_from("<I", data, pos + 32)[0])
-                    high_unp = int(struct.unpack_from("<I", data, pos + 36)[0])
-                    add_size |= high_pack << 32
-                    unp_size |= high_unp << 32
-                except struct.error:
-                    pass
-            is_dir = (flags & 0x00E0) == 0x00E0
-            name_pos = pos + 32 + extra_offset
-            name_end = min(pos + head_size, name_pos + max(0, name_size))
-            if not is_dir and name_size and name_pos < name_end <= len(data):
-                path = _normalize_archive_entry_path(data[name_pos:name_end])
-                if path and path not in seen_paths:
-                    seen_paths.add(path)
-                    mtime = _dos_datetime_iso(ftime & 0xFFFF, (ftime >> 16) & 0xFFFF)
-                    entries.append(_archive_entry_record(path, unp_size, mtime, bool(flags & 0x0004)))
-        step = head_size + max(0, add_size)
-        if step <= 0:
-            break
-        pos += step
-    names = list(dict.fromkeys(entry["name"] for entry in entries if entry.get("name")))
-    encrypted = any(entry.get("encrypted") for entry in entries)
-    coverage = "complete" if (reached_end and entries) else ("partial" if entries else "unavailable")
-    return {
-        "names": names,
-        "entries": entries,
-        "source": "RAR header",
-        "coverage": coverage,
-        "encrypted": encrypted,
-        "reason": "" if entries else "No file list was found within the header sample.",
-    }
+class _RarListing:
+    def __init__(self):
+        self.entries = []
+        self.seen_paths = set()
+        self.reached_end = False
+        self.encrypted_headers = False
+        self.is_continuation_volume = False
+        self.splits_after = False
+
+    def add(self, path, size, mtime, encrypted):
+        if path and path not in self.seen_paths:
+            self.seen_paths.add(path)
+            self.entries.append(_archive_entry_record(path, size, mtime, encrypted))
+
+
+def _rar4_block(data, pos, listing):
+    kind, flags, size = struct.unpack_from('<BHH', data, pos + 2)
+    end = pos + size
+    if size < 7 or not 0x72 <= kind <= 0x7B:
+        return None
+    if end > len(data):
+        raise EOFError
+    packed = 0
+    if kind == 0x74 or flags & 0x8000:
+        if size < 11:
+            return None
+        packed, = struct.unpack_from('<I', data, pos + 7)
+    if kind == 0x73:
+        listing.encrypted_headers = bool(flags & 0x0080)
+        listing.is_continuation_volume |= bool(flags & 1 and not flags & 0x0100)
+    elif kind == 0x7B:
+        listing.reached_end = True
+        listing.splits_after |= bool(flags & 1)
+    elif kind == 0x74:
+        fixed = 40 if flags & 0x0100 else 32
+        if size < fixed:
+            return None
+        unpacked, = struct.unpack_from('<I', data, pos + 11)
+        if fixed == 40:
+            high_pack, high_unp = struct.unpack_from('<II', data, pos + 32)
+            packed |= high_pack << 32
+            unpacked |= high_unp << 32
+        ftime, = struct.unpack_from('<I', data, pos + 20)
+        name_size, = struct.unpack_from('<H', data, pos + 26)
+        if fixed + name_size > size:
+            return None
+        listing.is_continuation_volume |= bool(flags & 1)
+        listing.splits_after |= bool(flags & 2)
+        if flags & 0x00E0 != 0x00E0:
+            path = _normalize_archive_entry_path(data[pos + fixed:pos + fixed + name_size])
+            listing.add(path, unpacked, _dos_datetime_iso(ftime & 0xFFFF, ftime >> 16), bool(flags & 4))
+    return end + packed
 
 
 def _rar5_extra_is_encrypted(extra: bytes) -> bool:
@@ -4790,128 +4829,136 @@ def _rar5_extra_is_encrypted(extra: bytes) -> bool:
     return False
 
 
-def _inspect_rar5_prefix(data: bytes) -> dict[str, Any]:
-    signature = b"Rar!\x1a\x07\x01\x00"
+def _rar5_block(data, pos, listing):
+    pos += 4  # header CRC32
+    limit = len(data)
+
+    def vint():
+        nonlocal pos
+        item = _read_rar_vint(data, pos, limit)
+        if item is None or item[0] >= 2**64:
+            raise ValueError('Invalid RAR5 integer')
+        value, pos = item
+        return value
+
+    if limit - pos < 10 and not any(b < 128 for b in data[pos:]):
+        raise EOFError
+    size = vint()
+    end = pos + size
+    if end > limit:
+        raise EOFError
+    limit = end
+    kind, flags = vint(), vint()
+    extra = vint() if flags & 1 else 0
+    packed = vint() if flags & 2 else 0
+    limit -= extra
+    if pos > limit:
+        return None
+    if kind == 1:
+        volume_flags = vint()
+        if volume_flags & 2:
+            listing.is_continuation_volume |= bool(vint() and volume_flags & 1)
+    elif kind == 4:
+        listing.encrypted_headers = True
+    elif kind == 5:
+        listing.splits_after |= bool(vint() & 1)
+        listing.reached_end = True
+    elif kind == 2:
+        listing.is_continuation_volume |= bool(flags & 8)
+        listing.splits_after |= bool(flags & 16)
+        file_flags, unpacked, _attributes = vint(), vint(), vint()
+        mtime = ''
+        if file_flags & 2:
+            if pos + 4 > limit:
+                return None
+            timestamp, = struct.unpack_from('<I', data, pos)
+            pos += 4
+            try:
+                mtime = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M')
+            except (OSError, OverflowError, ValueError):
+                pass
+        if file_flags & 4:
+            pos += 4
+        _compression, _host, name_size = vint(), vint(), vint()
+        if pos + name_size > limit:
+            return None
+        if not file_flags & 1 and 0 < name_size <= 4096:
+            path = _normalize_archive_entry_path(data[pos:pos + name_size], 'utf-8')
+            listing.add(path, None if file_flags & 8 else unpacked, mtime,
+                        bool(extra and _rar5_extra_is_encrypted(data[limit:end])))
+    return end + packed
+
+
+def _walk_rar_headers(data, signature, source, parse_block, fetch_window):
     start = data.find(signature)
     if start < 0:
         return {"names": [], "entries": [], "source": "", "coverage": "unavailable", "encrypted": False, "reason": ""}
+    listing = _RarListing()
+    base = 0
     pos = start + len(signature)
-    entries: list[dict[str, Any]] = []
-    seen_paths: set[str] = set()
-    reached_end = False
-    while pos + 6 <= len(data) and len(entries) < 100:
-        block_start = pos
-        pos += 4  # header CRC32
-        hv = _read_rar_vint(data, pos, len(data))
-        if not hv:
-            break
-        header_size, pos = hv
-        header_start = pos
-        header_end = header_start + int(header_size)
-        if header_size <= 0 or header_end > len(data):
-            break
-        tv = _read_rar_vint(data, pos, header_end)
-        if not tv:
-            break
-        header_type, pos = tv
-        fv = _read_rar_vint(data, pos, header_end)
-        if not fv:
-            break
-        header_flags, pos = fv
-        extra_size = 0
-        data_size = 0
-        if header_flags & 0x0001:
-            ev = _read_rar_vint(data, pos, header_end)
-            if not ev:
+    while len(listing.entries) < 100:
+        try:
+            next_pos = parse_block(data, pos, listing)
+        except (EOFError, struct.error):
+            # A following block can straddle two articles or the end of a read window.
+            tail = data[pos:]
+            more = fetch_window(base + len(data)) if fetch_window and len(tail) < 16384 else None
+            if not more:
                 break
-            extra_size, pos = ev
-        if header_flags & 0x0002:
-            dv = _read_rar_vint(data, pos, header_end)
-            if not dv:
-                break
-            data_size, pos = dv
-        if header_type == 4:
-            return {
-                "names": [],
-                "entries": [],
-                "source": "RAR5 header",
-                "coverage": "password_required",
-                "encrypted": True,
-                "reason": "RAR5 archive headers are encrypted. Enter the archive password when extracting.",
-            }
-        if header_type == 5:
-            reached_end = True
+            base, pos, data = base + pos, 0, tail + more[:16384 - len(tail)]
+            continue
+        except ValueError:
             break
-        if header_type == 2:
-            file_flags = 0
-            unpacked_size = 0
-            ok = True
-            for idx in range(3):
-                vv = _read_rar_vint(data, pos, header_end)
-                if not vv:
-                    ok = False
-                    break
-                value, pos = vv
-                if idx == 0:
-                    file_flags = value
-                elif idx == 1:
-                    unpacked_size = value
-            if not ok:
-                break
-            mtime = ""
-            if file_flags & 0x0002:
-                if pos + 4 > header_end:
-                    break
-                mtime_ts = int(struct.unpack_from("<I", data, pos)[0])
-                pos += 4
-                try:
-                    mtime = datetime.fromtimestamp(mtime_ts).strftime("%Y-%m-%d %H:%M")
-                except (OSError, OverflowError, ValueError):
-                    mtime = ""
-            if file_flags & 0x0004:
-                pos += 4
-            cv = _read_rar_vint(data, pos, header_end)
-            if not cv:
-                break
-            _, pos = cv
-            ov = _read_rar_vint(data, pos, header_end)
-            if not ov:
-                break
-            _, pos = ov
-            nv = _read_rar_vint(data, pos, header_end)
-            if not nv:
-                break
-            name_size, pos = nv
-            is_dir = bool(file_flags & 0x0001)
-            if not is_dir and 0 < name_size <= 4096 and pos + name_size <= header_end:
-                path = _normalize_archive_entry_path(data[pos:pos + name_size], "utf-8")
-                if path and path not in seen_paths:
-                    seen_paths.add(path)
-                    extra_start = header_end - int(extra_size)
-                    file_encrypted = bool(extra_size and extra_start >= pos + name_size and _rar5_extra_is_encrypted(data[extra_start:header_end]))
-                    size_val = None if (file_flags & 0x0008) else int(unpacked_size)
-                    entries.append(_archive_entry_record(path, size_val, mtime, file_encrypted))
-        next_pos = header_end + max(0, int(data_size))
-        if next_pos <= block_start or next_pos > len(data):
+        if listing.encrypted_headers:
+            return {"names": [], "entries": [], "source": source, "coverage": "password_required",
+                    "encrypted": True, "reason": "RAR headers are encrypted. Enter the archive password when extracting."}
+        if listing.reached_end or next_pos is None or next_pos <= pos or len(listing.entries) >= 100:
             break
-        pos = next_pos
-    names = list(dict.fromkeys(entry["name"] for entry in entries if entry.get("name")))
-    encrypted = any(entry.get("encrypted") for entry in entries)
-    coverage = "complete" if (reached_end and entries) else ("partial" if entries else "unavailable")
-    return {
-        "names": names,
-        "entries": entries,
-        "source": "RAR5 header",
-        "coverage": coverage,
-        "encrypted": encrypted,
-        "reason": "" if entries else "No file list was found within the header sample.",
-    }
+        if next_pos < len(data):
+            pos = next_pos
+            continue
+        next_offset = base + next_pos
+        data = fetch_window(next_offset) if fetch_window else None
+        if not data:
+            break
+        base, pos = next_offset, 0
+    entries = listing.entries
+    complete = listing.reached_end and not (listing.is_continuation_volume or listing.splits_after)
+    return {"names": list(dict.fromkeys(e["name"] for e in entries)), "entries": entries, "source": source,
+            "coverage": ("complete" if complete else "partial") if entries else "unavailable",
+            "encrypted": any(e["encrypted"] for e in entries),
+            "reason": "" if entries else "No file list was found within the header sample."}
+
+
+def _inspect_rar4_prefix(data: bytes, fetch_window=None) -> dict[str, Any]:
+    return _walk_rar_headers(data, b"Rar!\x1a\x07\x00", "RAR header", _rar4_block, fetch_window)
+
+
+def _inspect_rar5_prefix(data: bytes, fetch_window=None) -> dict[str, Any]:
+    return _walk_rar_headers(data, b"Rar!\x1a\x07\x01\x00", "RAR5 header", _rar5_block, fetch_window)
 
 
 def _archive_directory(entries, source):
     return {"names": list(dict.fromkeys(e["name"] for e in entries)), "entries": entries,
             "source": source, "coverage": "complete", "encrypted": any(e["encrypted"] for e in entries),
             "reason": ""}
+
+
+def _archive_rar_segments(data):
+    hints = data.get('rar_segments', [])
+    if not isinstance(hints, list) or len(hints) > 5000:
+        raise ValueError('Expected at most 5000 RAR segments')
+    segments = {}
+    for hint in hints:
+        if not isinstance(hint, dict):
+            raise ValueError('Invalid RAR segment')
+        article, part, mid = (hint.get(key) for key in ('article', 'part', 'message_id'))
+        mid = normalize_nzb_message_id(mid) if isinstance(mid, str) else ''
+        if (type(article) is not int or not 0 < article < 2**63 or type(part) is not int
+                or not 2 <= part < 2**63 or not re.fullmatch(r'<[!-;=?-~]{1,250}>', mid)):
+            raise ValueError('Invalid RAR segment')
+        segments.setdefault(part, (article, mid))
+    return segments
 
 
 def _archive_tail_hints(data, target):
@@ -5299,13 +5346,13 @@ def _inspect_7z_prefix(data: bytes) -> dict[str, Any]:
     return {"names": [], "entries": [], "source": "7-Zip header", "coverage": "unavailable", "encrypted": False, "reason": reason}
 
 
-def _inspect_archive_prefix(data: bytes) -> dict[str, Any]:
+def _inspect_archive_prefix(data: bytes, fetch_rar_window=None) -> dict[str, Any]:
     if not data:
         return {"names": [], "entries": [], "source": "", "coverage": "unavailable", "encrypted": False, "reason": "No file list was found within the header sample."}
     if b"Rar!\x1a\x07\x01\x00" in data[:64]:
-        return _inspect_rar5_prefix(data)
+        return _inspect_rar5_prefix(data, fetch_rar_window)
     if b"Rar!\x1a\x07\x00" in data[:64]:
-        return _inspect_rar4_prefix(data)
+        return _inspect_rar4_prefix(data, fetch_rar_window)
     if data[:64].find(b"PK\x03\x04") == 0 or data[:4] in {b"PK\x05\x06", b"PK\x07\x08"}:
         return _inspect_zip_prefix(data)
     if b"7z\xbc\xaf'\x1c" in data[:64]:
@@ -17998,7 +18045,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         article = data.get('article')
         if not re.fullmatch(r'<[!-;=?-~]{1,250}>', target) or type(article) is not int or not 0 < article < 2**63:
             return self._json(200, {'names': [], 'entries': [], 'coverage': 'unavailable', 'encrypted': False,
-                                    'reason': 'A bounded multipart header sample is unavailable.'})
+                                    'reason': 'A bounded archive header sample is unavailable.'})
         check = browse_session_cancel_check(provider_id, group, str(data.get('browse_session') or ''))
         if check is None:
             raise ValueError('Open a newsgroup before inspecting the archive')
@@ -18014,13 +18061,17 @@ class AppHandler(SimpleHTTPRequestHandler):
             and Path(sidecar_filename).suffix.casefold() in {'.par2', '.sfv', '.nfo', '.txt'}
         )
         cache_key = (target, sidecar_target, sidecar_filename.casefold()) if valid_sidecar else (target,)
+        rar_segments = _archive_rar_segments(data)
+        if rar_segments:
+            fingerprint = hashlib.sha256(json.dumps(sorted(rar_segments.items())).encode()).hexdigest()[:24]
+            cache_key += ('rar', fingerprint)
         segments = _archive_tail_hints(data, target)
         if segments:
             cache_key += ('tail', *(s[1] for s in segments))
         with _ARCHIVE_CONTENTS_LOCK:
             _load_archive_contents_locked()
             base = _ARCHIVE_CONTENTS_CACHE.get((target,))
-            lookup = ((target,) if segments and base and base['payload'].get('coverage') == 'complete'
+            lookup = ((target,) if (segments or rar_segments) and base and base['payload'].get('coverage') == 'complete'
                       and _archive_contents_fresh(base, time.time()) else cache_key)
             entry = _ARCHIVE_CONTENTS_CACHE.get(lookup)
             cached_payload = None
@@ -18066,7 +18117,44 @@ class AppHandler(SimpleHTTPRequestHandler):
                         return _inspect_sidecar_bytes(raw or b'', sidecar_filename)
                     raw = client.archive_header_sample(article, target, check, read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT)
                 cacheable = cacheable and raw is not None
-                info = _inspect_archive_prefix(raw or b'')
+                meta = getattr(client, '_archive_sample_meta', {})
+                part_size, volume_size = meta.get('end', 0), meta.get('size', 0)
+                deadline = time.monotonic() + ARCHIVE_INSPECTION_READ_TIMEOUT
+                wire_left = ARCHIVE_RAR_HOP_WIRE_LIMIT
+                hops = 0
+
+                def fetch_window(offset):
+                    nonlocal cacheable, wire_left, hops
+                    if not (0 < offset < volume_size and part_size > 0):
+                        return None
+                    part = offset // part_size + 1
+                    for attempt in range(2):
+                        if part not in rar_segments or hops >= ARCHIVE_RAR_MAX_HOPS or wire_left <= 0:
+                            return None
+                        if time.monotonic() >= deadline:
+                            cacheable = False
+                            return None
+                        hops += 1
+                        try:
+                            with inspection_client() as hop:
+                                chunk, start, _end = hop.archive_offset_sample(
+                                    *rar_segments[part], offset, expected_part=part, expected_size=volume_size,
+                                    wire_limit=wire_left, read_timeout=deadline - time.monotonic(), cancel_check=check)
+                                wire_left = hop._archive_wire_remaining
+                        except ConnectionSlotBusy:
+                            raise
+                        except (NntpError, OSError, ValueError):
+                            check()
+                            cacheable = False
+                            return None
+                        if chunk is not None:
+                            return chunk
+                        if start is None or attempt:
+                            cacheable = False
+                            return None
+                        part += -1 if offset < start else 1
+
+                info = _inspect_archive_prefix(raw or b'', fetch_window if rar_segments else None)
                 # A split ZIP's final .zip volume can begin in the middle of a file.
                 if (segments and raw and not info['source']
                         and getattr(client, '_archive_sample_filename', '').lower().endswith('.zip')):
