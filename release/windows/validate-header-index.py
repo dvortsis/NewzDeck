@@ -229,6 +229,9 @@ def main():
                 assert offline_page.get("offline_index") is True, offline_page
                 assert len(offline_page["articles"]) == 1 and offline_page["articles"][0]["cached_thumbnail_url"], offline_page
 
+                online_only = post_json(port, "/api/articles", {**scope, "require_online": True}, status=503)
+                assert online_only.get("retryable") and not online_only.get("offline_index"), online_only
+
                 # Non-indexed group still errors cleanly when offline (does not fabricate results)
                 unindexed_scope = {"provider_id": "p-idx", "group": "alt.idx.notindexed", "browse_session": "offline-idx.2"}
                 post_json(port, "/api/browse/session", unindexed_scope)

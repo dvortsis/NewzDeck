@@ -80,7 +80,7 @@ pool=Pool();cache={};lock=threading.RLock()
 ctx.update({'BROWSE_HEADER_POOL':pool,'ARTICLE_PAGE_CACHE':cache,'ARTICLE_PAGE_CACHE_LOCK':lock,'_trim_article_page_cache_locked':lambda:None,
  '_BROWSE_SESSION_LOCK':threading.RLock(),
  'SLOT_WORK':1,'VIDEO_DISCOVERY_TARGET':18,'VIDEO_DISCOVERY_MAX_HEADER_POSITIONS':3600,'VIDEO_DISCOVERY_MAX_PAGES':8,
- '_apply_cached_name_resolutions':lambda *a:None,
+ '_apply_cached_name_resolutions':lambda *a:None, '_submit_group_header_index':lambda *a,**kw:None,
  '_browse_perf_add':lambda *a:None,'_browse_perf_counter':lambda *a:None,
  '_overview_chunk_ranges':lambda lo,hi:[(lo,hi)],'DIAGNOSTICS':Diagnostics(),'time':time})
 key=('provider','test.group',100,1,False,True)

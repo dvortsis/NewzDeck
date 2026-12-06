@@ -84,6 +84,7 @@ def group_articles(a):return sorted(a,key=lambda x:x['article'],reverse=True)
 def normalize_subject(s):return s
 
 scope=globals().copy()
+scope['_group_header_index_limit'] = lambda provider, group: 0
 class Budget:
     """Always has room. validate-newsgroups-stability.py checks the real limit."""
     def slot(self, *args, **options): return self
@@ -159,4 +160,4 @@ print('PASS: cancellation promptly aborts only search sockets')
 class_body=ast.get_source_segment(source,cls)
 assert 'sqlite' not in class_body and 'json_write' not in class_body and 'SAVED_SEARCHES_FILE' not in class_body
 assert '_GROUP_SEARCH_LANES' in source
-print('PASS: search manager is in-memory only; no header index or search-history writes')
+print('PASS: search jobs stay in memory and perform no direct database or search-history writes')

@@ -518,19 +518,22 @@ class HeaderIndexWriter:
     def __init__(self, index) -> None:
         self.index = index
         self.cond = threading.Condition()
-        self.pending: list[tuple[tuple, dict[str, Any]]] = []
+        self.pending: list[tuple[tuple, dict[str, Any], bool]] = []
         self.busy = False
         self.dropped = 0
         self.thread: threading.Thread | None = None
 
-    def submit(self, account: Any, group: str, articles: list[dict[str, Any]], **options) -> None:
+    def submit(self, account: Any, group: str, articles: list[dict[str, Any]], *, background: bool = False, **options) -> None:
         with self.cond:
             if len(self.pending) >= self.MAX_PENDING:
-                self.pending.pop(0)
                 self.dropped += 1
                 if self.dropped in (1, 10, 100) or self.dropped % 1000 == 0:
                     DIAGNOSTICS.event("warning", "browse", f"Local header index is behind; {self.dropped} pages were not saved", group=group)
-            self.pending.append(((account, group, articles), options))
+                oldest_background = next((i for i, entry in enumerate(self.pending) if entry[2]), None)
+                if oldest_background is None and background:
+                    return
+                self.pending.pop(oldest_background or 0)
+            self.pending.append(((account, group, articles), options, background))
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._run, daemon=True, name="newzdeck-header-index")
                 self.thread.start()
@@ -544,7 +547,7 @@ class HeaderIndexWriter:
                 if not self.pending and not self.cond.wait_for(lambda: self.pending, timeout=30):
                     self.thread = None
                     return
-                args, options = self.pending.pop(0)
+                args, options, _ = self.pending.pop(0)
                 self.busy = True
             try:
                 self.index.ingest_articles(*args, **options)
@@ -2192,6 +2195,31 @@ def _provider_account_key(provider: dict[str, Any]) -> tuple[str, int, bool, str
         str(provider.get("username", "")).strip().casefold(),
     )
 
+def _header_index_settings_values() -> tuple[bool, int]:
+    s = current_settings()
+    enabled = bool(s.get("header_index_enabled", False))
+    try:
+        limit_mb = max(32, min(4096, int(s.get("header_index_limit_mb", 256) or 256)))
+    except (TypeError, ValueError):
+        limit_mb = 256
+    return enabled, limit_mb
+
+def _group_header_index_limit(provider, group):
+    enabled, limit_mb = _header_index_settings_values()
+    if enabled and HEADER_INDEX.is_group_enabled(_provider_account_key(provider), group):
+        return limit_mb
+    return 0
+
+
+def _submit_group_header_index(provider, group, articles, *, range_start=0, range_end=0,
+                               group_low=0, group_high=0, background=False):
+    limit_mb = _group_header_index_limit(provider, group)
+    if limit_mb:
+        HEADER_INDEX_WRITER.submit(_provider_account_key(provider), group, articles, range_start=range_start,
+                                   range_end=range_end, group_low=group_low, group_high=group_high,
+                                   limit_mb=limit_mb, background=background)
+
+
 def _effective_preview_provider(origin_id: str) -> dict[str, Any] | None:
     try:
         return resolve_provider_for_purpose(origin_id, "previews")
@@ -2315,6 +2343,19 @@ def classify_nntp_failure(exc: Exception) -> dict[str, Any]:
     if isinstance(exc, OSError):
         return {"code":"io","label":"Network or file I/O error","retryable":True,"suggestion":"A network or local I/O operation failed. Retry is safe because completed blocks are preserved.","raw":text,"status":status}
     return {"code":"segment_failed","label":"Article block failed","retryable":True,"suggestion":"Retry the missing block. NewzDeck will reuse blocks that were already downloaded successfully.","raw":text,"status":status}
+
+def _is_offline_index_network_error(exc: Exception) -> bool:
+    if isinstance(exc, (BrowseSessionCancelled, ssl.SSLCertVerificationError)):
+        return False
+    if isinstance(exc, (NntpConnectionLost, OSError)):
+        return True
+    if not isinstance(exc, NntpError):
+        return False
+    info = classify_nntp_failure(exc)
+    if info.get("status") == 411 or "no such group" in str(exc).casefold():
+        return False
+    return info["code"] in {"network", "dns", "timeout", "tls", "provider_unavailable", "connection_limit"}
+
 
 def _parse_clock_minutes(value: str, fallback: str = "00:00") -> int:
     text = str(value or fallback).strip()
@@ -9300,6 +9341,12 @@ class GroupSearchManager:
                     if raw is None:
                         raise NntpError(f"Search failed while scanning headers {start}-{end}: {last_error}")
                     found = [article for article in raw if self._match(article, query, filters)]
+                    if index_limit:
+                        # Quick filters run inside the OVER parser, before raw is returned.
+                        full_block = len(found) == len(raw) and (not any(quick_filter.values()) or len(raw) == end - start + 1)
+                        HEADER_INDEX_WRITER.submit(_provider_account_key(provider), group, group_articles(found),
+                                                   range_start=start if full_block else 0, range_end=end if full_block else 0,
+                                                   group_low=low, group_high=high, limit_mb=index_limit, background=True)
                     with self.lock:
                         job["matches"].extend(found)
                         job["grouped_cache"] = None
@@ -9361,6 +9408,7 @@ class GroupSearchManager:
             if cancel_event.is_set():
                 with self.lock: job["status"] = "cancelled"; job["completed_at"] = time.time()
                 return
+            index_limit = _group_header_index_limit(provider, group)
             low, high = int(info["low"]), int(info["high"])
             total = max(0, high - low + 1) if int(info.get("count", 0) or 0) > 0 else 0
             configured, reserve, _download_budget = _provider_download_capacity(provider)
@@ -16470,6 +16518,7 @@ def _replace_progressive_browse_page(cache_key, job_field, job_token, cancel_che
                        "smart_binary_background_error": str(error)[:300]}
         ARTICLE_PAGE_CACHE[cache_key] = {"cached_at": time.time(), "payload": payload}
         _trim_article_page_cache_locked()
+        return True
 
 
 def _finish_progressive_smart_page(provider_id: str, provider: dict[str, Any], group: str, cache_key, info: dict[str, Any], low: int, high: int, page: int, page_count: int, limit: int, start_num: int, end_num: int, fetch_start: int, fetch_end: int, content_filter: str = "all", seed_articles: list[dict[str, Any]] | None = None, seed_start: int = 0, seed_end: int = 0, *, direction="newest", job_token="", cancel_check=None, header_budget=0) -> None:
@@ -16616,7 +16665,9 @@ def _finish_progressive_video_page(provider_id: str, provider: dict[str, Any], g
                    "smart_binary_headers": 0, "smart_binary_pending": False,
                    "video_discovery_pending": False, "progressive_first_paint": False,
                    "overview_calls": calls, "raw_header_count": len(raw), "header_positions": positions}
-        _replace_progressive_browse_page(cache_key, "video_discovery_job", job_token, cancel_check, payload=payload)
+        if _replace_progressive_browse_page(cache_key, "video_discovery_job", job_token, cancel_check, payload=payload):
+            _submit_group_header_index(provider, group, grouped, range_start=scan_low, range_end=scan_high,
+                                       group_low=low, group_high=high, background=True)
         _browse_perf_add(_BROWSER_PERF_SERVER, "videos", "background_total", (time.perf_counter() - started) * 1000)
         _browse_perf_counter("videos", "background_overview_calls", calls)
         _browse_perf_counter("videos", "background_completions", 1)
@@ -17807,13 +17858,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         return self._json(200, {"ok": True})
 
     def _header_index_settings_values(self) -> tuple[bool, int]:
-        s = current_settings()
-        enabled = bool(s.get("header_index_enabled", False))
-        try:
-            limit_mb = max(32, min(4096, int(s.get("header_index_limit_mb", 256) or 256)))
-        except (TypeError, ValueError):
-            limit_mb = 256
-        return enabled, limit_mb
+        return _header_index_settings_values()
 
     def header_index_status_api(self, query: dict[str, list[str]]):
         provider_id = str((query.get("provider_id") or [""])[0] or "").strip()
@@ -18188,8 +18233,9 @@ class AppHandler(SimpleHTTPRequestHandler):
             if raw_articles is not None:
                 processing_started = time.perf_counter()
                 _apply_cached_name_resolutions(provider_id, group, raw_articles)
+                grouped = group_articles(raw_articles)
                 articles = []
-                for item in group_articles(raw_articles):
+                for item in grouped:
                     nums = [int(seg.get("article", 0) or 0) for seg in (item.get("segments") or [])]
                     anchor_num = max(nums) if nums else int(item.get("article", 0) or 0)
                     if start_num <= anchor_num <= end_num:
@@ -18205,7 +18251,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             # Saved headers stand in for an unreachable provider, not for a program error.
             # Read what is saved now, without waiting for pages still being indexed: while
             # automatic loading runs, that could take seconds. No saved posts gives None.
-            if isinstance(exc, (NntpError, OSError)) and not bool(data.get("require_online")):
+            if _is_offline_index_network_error(exc) and not bool(data.get("require_online")):
                 offline = HEADER_INDEX.browse_offline(
                     acct, group, limit=limit, page=requested_page, direction=direction
                 )
@@ -18272,6 +18318,9 @@ class AppHandler(SimpleHTTPRequestHandler):
         payload = dict(base_payload)
         visible_articles = annotate_cached_thumbnail_urls(provider_id, group, annotate_spam_scores(articles))
         cancel_check()
+        if video_discovery and not background_video and raw_articles is not None:
+            _submit_group_header_index(provider, group, grouped, range_start=fetch_start, range_end=fetch_end,
+                                       group_low=low, group_high=high, background=True)
         self._index_browse_page(provider, group, payload, articles)
         if media_only:
             visible_articles = [a for a in visible_articles if a.get("media")]

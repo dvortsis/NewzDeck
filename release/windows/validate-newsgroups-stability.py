@@ -532,6 +532,132 @@ def index_posts(first, count):
 
 
 @test
+def f4_multipart_index_merges_without_duplicates():
+    import sqlite3
+    store = S.LocalHeaderIndex(ROOT / 'f4-merge')
+    scope = ('account', 'alt.multipart')
+    store.set_group_enabled(*scope, True)
+
+    def fragment(parts, subject):
+        segments = [{'part': n, 'article': 100 + n, 'bytes': n * 10} for n in parts]
+        return {'article': segments[-1]['article'], 'subject': subject, 'from': 'Alice',
+                'segments': segments, 'segment_total': 4, 'message_id': f'<{parts[-1]}@test>'}
+
+    first = fragment([1, 2], 'Album   "clip.mp4" yEnc (2/4)')
+    first['media'] = {'filename': 'clip.mp4', 'kind': 'video'}
+    first['name_resolution'] = {'filename': 'clip.mp4'}
+    last = fragment([4], 'ALBUM "clip.mp4" 4 of 4 yEnc')
+    store.ingest_articles(*scope, [first])
+    store.ingest_articles(*scope, [fragment([3], 'Album "clip.mp4" yEnc [3/4]'), last])
+    store.ingest_articles(*scope, [last])
+    result = store.search(scope[0], 'clip', group=scope[1])
+    check(result['total'] == 1, result)
+    article, = store.browse_offline(*scope)['articles']
+    check(article['complete'] and article['segment_count'] == article['segment_total'] == 4, article)
+    check(article['article'] == 104 and article['message_id'] == '<4@test>' and article['bytes'] == 100, article)
+    check([s['part'] for s in article['segments']] == [1, 2, 3, 4], article)
+    check(article['media'] == first['media'] and article['name_resolution'] == first['name_resolution'])
+
+    # Restore the pre-F4 schema with populated external-content FTS and an old partial anchor.
+    store.clear(*scope)
+    store.set_group_enabled(*scope, True)
+    singles = [{**a, 'subject': 'Same single'} for a in index_posts(10, 2)]
+    store.ingest_articles(*scope, [first, *singles])
+    with contextlib.closing(sqlite3.connect(store._db_path())) as db:
+        db.execute('DROP INDEX idx_headers_scope_post_key')
+        db.execute('ALTER TABLE headers DROP COLUMN post_key')
+    store = S.LocalHeaderIndex(store.data_dir)
+    check(store.search(scope[0], 'clip')['total'] == 1)
+    store.ingest_articles(*scope, [fragment([2, 3, 4], 'Album "clip.mp4" yEnc [4/4]')])
+    article, = store.search(scope[0], 'clip')['articles']
+    check(article['complete'] and article['article'] == 104 and article['segment_count'] == 4, article)
+    check(store.search(scope[0], 'single')['total'] == 2)
+    check(store.status(*scope)['group']['total_articles'] == 3)
+
+
+@test
+def f4_index_learns_from_search_and_video_discovery():
+    provider = fx.FakeProvider(high=240, row=lambda n: fx.header_row(n, f'"clip{n}.mp4"' if n == 3 else f'"photo{n}.jpg"'))
+    acct = S._provider_account_key(provider.record())
+    group = 'alt.f4.search'
+    S.HEADER_INDEX.set_group_enabled(acct, group, True)
+    with patch.object(S, '_header_index_settings_values', return_value=(True, 32)):
+        for name in (group, 'alt.f4.optout'):
+            job, matches = run_search(provider, 'clip', group=name)
+            check(job['status'] == 'completed' and len(matches) == 1, job)
+            index = S.HEADER_INDEX_WRITER.settled()
+            check(index.search(acct, 'clip', group=name)['total'] == int(name == group))
+        check(index.status(acct, group)['group']['ranges'] == [])
+        job, _ = run_search(provider, 'p@x.invalid', group=group)
+        check(job['status'] == 'completed' and S.HEADER_INDEX_WRITER.settled().status(acct, group)['group']['ranges'] == [[1, 240]])
+
+        client = fx.Client(S, provider)
+        index.set_group_enabled(acct, client.group, True)
+        options = dict(content_filter='videos', video_discovery=True)
+        status, page = client.page(1, limit=100, **options)
+        check(status == 200 and page['video_discovery_pending'], page.get('error'))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if index.status(acct, client.group)['group']['ranges']:
+                break
+            time.sleep(0.02)
+        S.HEADER_INDEX_WRITER.settled()
+        check(index.status(acct, client.group)['group']['ranges'] == [[1, 240]])
+        check(index.search(acct, 'clip', group=client.group)['total'] == 1)
+        check(index.search(acct, 'photo', group=client.group)['total'] == 239)
+
+        # A small group can finish discovery in the first overview without starting a worker.
+        small = fx.Client(S, provider)
+        index.set_group_enabled(acct, small.group, True)
+        status, page = small.page(1, limit=300, **options)
+        check(status == 200 and not page['video_discovery_pending'])
+        check(S.HEADER_INDEX_WRITER.settled().status(acct, small.group)['group']['total_articles'] == 240)
+
+    disabled = 'alt.f4.disabled'
+    index.set_group_enabled(acct, disabled, True)
+    with patch.object(S, '_header_index_settings_values', return_value=(False, 32)):
+        job, matches = run_search(provider, 'clip', group=disabled)
+        check(job['status'] == 'completed' and matches)
+        check(not S.HEADER_INDEX_WRITER.settled().has_group_data(acct, disabled))
+
+
+@test
+def f4_offline_fallback_only_for_network_errors():
+    provider = fx.FakeProvider(high=50)
+    client = fx.Client(S, provider)
+    scope = (S._provider_account_key(provider.record()), client.group)
+    S.HEADER_INDEX.set_group_enabled(*scope, True)
+    S.HEADER_INDEX.ingest_articles(*scope, index_posts(1, 1))
+    with patch.object(S.BROWSE_HEADER_POOL, 'lease', side_effect=ConnectionRefusedError()):
+        status, page = client.page(1, refresh=True)
+        check(status == 200 and page['offline_index'] and len(page['articles']) == 1, page)
+    provider.password_ok = False
+    status, page = client.page(1, refresh=True)
+    check(status == 400 and page.get('code') == 'authentication' and not page.get('offline_index'), page)
+    provider.password_ok = True
+    provider.missing_groups.add(client.group)
+    status, page = client.page(1, refresh=True)
+    check(status == 400 and page.get('code') == 'group_unavailable' and not page.get('offline_index'), page)
+    provider.missing_groups.clear()
+    with patch.object(S.NntpClient, 'overview_chunked', side_effect=TypeError('overview bug')):
+        status, page = client.page(1, refresh=True)
+        check(status == 500 and not page.get('offline_index'), (status, page))
+    for exc in (S.ssl.SSLCertVerificationError(), S.BrowseSessionCancelled(), S.NntpError('430 missing'),
+                ValueError('timeout'), S.NntpError('no such group'), RuntimeError('connection')):
+        check(not S._is_offline_index_network_error(exc), repr(exc))
+
+
+@test
+def f4_background_saves_yield_to_browse_pages():
+    writer = S.HeaderIndexWriter(None)
+    writer.MAX_PENDING = 2
+    with patch.object(threading.Thread, 'start'), patch.object(threading.Thread, 'is_alive', return_value=True):
+        for group, background in [('page1', False), ('search', True), ('page2', False), ('video', True)]:
+            writer.submit('a', group, [], background=background)
+    check([args[1] for args, _, _ in writer.pending] == ['page1', 'page2'] and writer.dropped == 2)
+
+
+@test
 def s3_full_index_saves_quickly():
     import sqlite3
     from header_index import LocalHeaderIndex

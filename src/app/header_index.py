@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import time
 from contextlib import closing, contextmanager
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,52 @@ def build_fts_query(raw: str) -> str:
             continue
         parts.append(f'"{cleaned}"*')
     return " AND ".join(parts)
+
+
+def _segment_total(article: dict[str, Any]) -> int:
+    multipart = article.get("multipart")
+    return max(int(article.get("segment_total") or 0),
+               int(multipart.get("total") or 0) if isinstance(multipart, dict) else 0)
+
+
+def _multipart_post_key(article: dict[str, Any]) -> str:
+    total = _segment_total(article)
+    if total <= 1 and len(article.get("segments") or []) <= 1:
+        return ""
+    subject = str(article.get("subject") or "").casefold()
+    subject = re.sub(r"(?:[\[(]\s*)?\b\d+\s*(?:/|\bof\b)\s*\d+\b(?:\s*[\])])?|\byenc\b", " ", subject)
+    subject = " ".join(subject.split()).strip(" -_[]()")
+    poster = str(article.get("from") or article.get("poster") or "").strip().casefold()
+    return json.dumps([poster, subject, total], separators=(",", ":"))
+
+
+def _merge_multipart_article(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    by_part = {}
+    for item in (existing, incoming):
+        segments = item.get("segments") or []
+        multipart = item.get("multipart")
+        if not segments and isinstance(multipart, dict) and multipart.get("part"):
+            segments = [{"part": multipart["part"], "article": item["article"],
+                         "message_id": item.get("message_id", ""), "bytes": item.get("bytes", 0)}]
+        for segment in segments:
+            by_part[int(segment["part"])] = segment
+    segments = [by_part[part] for part in sorted(by_part)]
+    count = len(segments)
+    total = max(_segment_total(existing), _segment_total(incoming), count)
+    older, newer = sorted((existing, incoming), key=LocalHeaderIndex._anchor_article_number)
+    merged = {**older, **newer}
+    for field in ("media", "name_resolution", "subject", "message_id", "date"):
+        merged[field] = newer.get(field) or older.get(field)
+    if older.get("name_resolution") and not newer.get("name_resolution") and older.get("media"):
+        merged["media"] = older["media"]
+    merged.update(segments=segments, segment_count=count, segment_total=total,
+                  complete=total > 0 and count >= total,
+                  article=max((int(seg["article"]) for seg in segments), default=int(newer.get("article") or 0)),
+                  bytes=sum(int(seg.get("bytes") or 0) for seg in segments)
+                        or max(int(item.get("bytes") or 0) for item in (existing, incoming)))
+    if merged.get("multipart_fragment") and count > 1:
+        merged["multipart_fragment"] = False
+    return merged
 
 
 class LocalHeaderIndex:
@@ -177,6 +224,7 @@ class LocalHeaderIndex:
                 filename TEXT NOT NULL DEFAULT '',
                 extension TEXT NOT NULL DEFAULT '',
                 raw_json TEXT NOT NULL,
+                post_key TEXT NOT NULL DEFAULT '',
                 UNIQUE (account_key, group_name, article)
             );
             CREATE INDEX IF NOT EXISTS idx_headers_scope_article
@@ -185,6 +233,9 @@ class LocalHeaderIndex:
                 ON headers (date_ts ASC, article ASC);
             """
         )
+        if "post_key" not in {row[1] for row in conn.execute("PRAGMA table_info(headers)")}:
+            conn.execute("ALTER TABLE headers ADD COLUMN post_key TEXT NOT NULL DEFAULT ''")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_headers_scope_post_key ON headers (account_key, group_name, post_key)")
         if self.fts5_available():
             conn.executescript(
                 """
@@ -234,14 +285,15 @@ class LocalHeaderIndex:
     def is_group_enabled(self, account_key: str, group_name: str) -> bool:
         if not account_key or not group_name or not self.exists():
             return False
-        with self._lock, self._connect(create=False) as conn:
-            if conn is None:
-                return False
-            row = conn.execute(
-                "SELECT enabled FROM index_groups WHERE account_key = ? AND group_name = ?",
-                (str(account_key), str(group_name)),
-            ).fetchone()
-            return bool(row and row["enabled"])
+        try:
+            with self._read_connect() as conn:
+                row = conn.execute(
+                    "SELECT enabled FROM index_groups WHERE account_key = ? AND group_name = ?",
+                    (str(account_key), str(group_name)),
+                ).fetchone()
+                return bool(row and row["enabled"])
+        except sqlite3.Error:
+            return False
 
     def has_group_data(self, account_key: str, group_name: str) -> bool:
         if not account_key or not group_name or not self.exists():
@@ -289,7 +341,7 @@ class LocalHeaderIndex:
         nums = [int(seg.get("article", 0) or 0) for seg in (article.get("segments") or []) if isinstance(seg, dict)]
         return max(nums) if nums else int(article.get("article", 0) or 0)
 
-    def _refresh_group_aggregates(self, conn: sqlite3.Connection, account_key: str, group_name: str) -> None:
+    def _refresh_group_aggregates(self, conn: sqlite3.Connection, account_key: str, group_name: str, *, clip_coverage: bool = False) -> None:
         agg = conn.execute(
             "SELECT COUNT(*) AS cnt, COALESCE(MIN(article), 0) AS lo, COALESCE(MAX(article), 0) AS hi FROM headers WHERE account_key = ? AND group_name = ?",
             (account_key, group_name),
@@ -297,6 +349,10 @@ class LocalHeaderIndex:
         cnt = int(agg["cnt"] or 0)
         lo = int(agg["lo"] or 0)
         hi = int(agg["hi"] or 0)
+        if not clip_coverage:
+            conn.execute("UPDATE index_groups SET total_articles = ?, low_article = ?, high_article = ? WHERE account_key = ? AND group_name = ?",
+                         (cnt, lo, hi, account_key, group_name))
+            return
         meta = conn.execute(
             "SELECT coverage_json FROM index_groups WHERE account_key = ? AND group_name = ?",
             (account_key, group_name),
@@ -357,7 +413,7 @@ class LocalHeaderIndex:
             with conn:
                 conn.executemany("DELETE FROM headers WHERE id = ?", [(int(r["id"]),) for r in rows])
                 for acct, grp in touched:
-                    self._refresh_group_aggregates(conn, acct, grp)
+                    self._refresh_group_aggregates(conn, acct, grp, clip_coverage=True)
                 if self.fts5_available():
                     # Full-text search keeps removed words until they are merged away.
                     conn.execute("INSERT INTO headers_fts(headers_fts, rank) VALUES('merge', -400)")
@@ -404,6 +460,8 @@ class LocalHeaderIndex:
         with self._lock, self._connect(create=False) as conn:
             if conn is None:
                 return {"indexed": 0, "skipped": True}
+            # Serialize the read/merge/upsert even if two index instances share the database.
+            conn.execute("BEGIN IMMEDIATE")
             meta = conn.execute(
                 "SELECT * FROM index_groups WHERE account_key = ? AND group_name = ?",
                 (acct, grp),
@@ -429,45 +487,70 @@ class LocalHeaderIndex:
                 existing_ranges.append([lo_span, hi_span])
             merged = merge_ranges(existing_ranges)
 
-            batch: list[tuple[Any, ...]] = []
+            singles = []
+            multipart = {}
             for item in articles:
                 if not isinstance(item, dict):
                     continue
-                art_num = self._anchor_article_number(item)
-                if art_num <= 0:
-                    continue
-                media = item.get("media") if isinstance(item.get("media"), dict) else {}
-                date_raw = str(item.get("date") or "")
-                batch.append(
-                    (
-                        acct,
-                        grp,
-                        art_num,
-                        str(item.get("message_id") or ""),
-                        str(item.get("subject") or ""),
-                        str(item.get("from") or ""),
-                        date_raw,
-                        _article_timestamp(date_raw),
-                        max(0, int(item.get("bytes", 0) or 0)),
-                        str(media.get("kind") or "file"),
-                        str(media.get("filename") or ""),
-                        str(media.get("extension") or "").lower().lstrip("."),
-                        self._compact_raw_article(item),
-                    )
-                )
+                key = _multipart_post_key(item)
+                if key:
+                    multipart[key] = _merge_multipart_article(multipart.get(key, {}), item)
+                else:
+                    singles.append(("", item))
 
+            batch: list[tuple[Any, ...]] = []
             now = time.time()
             with conn:
                 if reset_detected:
                     conn.execute("DELETE FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp))
+                for key, item in multipart.items():
+                    numbers = [int(seg["article"]) for seg in item["segments"]]
+                    rows = conn.execute("""
+                        SELECT article, raw_json FROM headers WHERE account_key = ? AND group_name = ? AND post_key = ?
+                        UNION ALL
+                        SELECT article, raw_json FROM headers INDEXED BY idx_headers_scope_article
+                        WHERE account_key = ? AND group_name = ?
+                        AND article IN (SELECT value FROM json_each(?)) AND post_key = ''
+                        ORDER BY article DESC
+                    """, (acct, grp, key, acct, grp, json.dumps(numbers))).fetchall()
+                    for row in rows:
+                        item = _merge_multipart_article(json.loads(row["raw_json"]), item)
+                    conn.executemany("DELETE FROM headers WHERE account_key = ? AND group_name = ? AND article = ?",
+                                     [(acct, grp, row["article"]) for row in rows if row["article"] != item["article"]])
+                    multipart[key] = item
+                for key, item in chain(singles, multipart.items()):
+                    art_num = self._anchor_article_number(item)
+                    if art_num <= 0:
+                        continue
+                    media = item.get("media") if isinstance(item.get("media"), dict) else {}
+                    date_raw = str(item.get("date") or "")
+                    batch.append(
+                        (
+                            acct,
+                            grp,
+                            art_num,
+                            key,
+                            str(item.get("message_id") or ""),
+                            str(item.get("subject") or ""),
+                            str(item.get("from") or item.get("poster") or ""),
+                            date_raw,
+                            _article_timestamp(date_raw),
+                            max(0, int(item.get("bytes", 0) or 0)),
+                            str(media.get("kind") or "file"),
+                            str(media.get("filename") or ""),
+                            str(media.get("extension") or "").lower().lstrip("."),
+                            self._compact_raw_article(item),
+                        )
+                    )
                 if batch:
                     conn.executemany(
                         """
                         INSERT INTO headers (
-                            account_key, group_name, article, message_id, subject, poster,
+                            account_key, group_name, article, post_key, message_id, subject, poster,
                             date_raw, date_ts, bytes, kind, filename, extension, raw_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(account_key, group_name, article) DO UPDATE SET
+                            post_key = excluded.post_key,
                             message_id = excluded.message_id,
                             subject = excluded.subject,
                             poster = excluded.poster,
