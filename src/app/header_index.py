@@ -133,6 +133,18 @@ class LocalHeaderIndex:
             self._ensure_schema(conn)
             yield conn
 
+    @contextmanager
+    def _read_connect(self):
+        """Open the index only to read, without the lock that saves hold.
+
+        Saves can hold the lock for seconds while automatic loading runs. In WAL mode
+        plain reads never wait for a save, so no setup that writes is done here.
+        """
+        with closing(sqlite3.connect(self._db_path(), timeout=0.5)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=500")
+            yield conn
+
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(
             """
@@ -602,52 +614,57 @@ class LocalHeaderIndex:
         grp = str(group_name or "").strip()
         if not acct or not grp or not self.exists():
             return None
-        with self._lock, self._connect(create=False) as conn:
-            if conn is None:
-                return None
-            meta = conn.execute(
-                "SELECT * FROM index_groups WHERE account_key = ? AND group_name = ?",
-                (acct, grp),
-            ).fetchone()
-            total = int(
-                conn.execute("SELECT COUNT(*) FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp)).fetchone()[0] or 0
-            )
-            if total <= 0:
-                return None
-            limit = max(25, min(2000, int(limit or 300)))
-            page = max(1, int(page or 1))
-            page_count = max(1, (total + limit - 1) // limit)
-            page = min(page, page_count)
-            order = "ASC" if direction == "oldest" else "DESC"
-            offset = (page - 1) * limit
-            rows = conn.execute(
-                f"SELECT raw_json FROM headers WHERE account_key = ? AND group_name = ? ORDER BY article {order} LIMIT ? OFFSET ?",
-                (acct, grp, limit, offset),
-            ).fetchall()
-            articles: list[dict[str, Any]] = []
-            for row in rows:
-                try:
-                    obj = json.loads(row["raw_json"])
-                    if isinstance(obj, dict):
-                        articles.append(obj)
-                except Exception:
-                    continue
-            cov = self._group_payload(meta) if meta else {"ranges": [], "gaps": [], "gap_count": 0, "total_articles": total, "last_indexed_ts": 0.0}
-            return {
-                "articles": articles,
-                "paging": {
-                    "page": page,
-                    "page_count": page_count,
-                    "page_size": limit,
-                    "has_next": page < page_count,
-                    "has_prev": page > 1,
-                    "next_page": page + 1 if page < page_count else None,
-                    "prev_page": page - 1 if page > 1 else None,
-                    "low": cov.get("low_article", 0),
-                    "high": cov.get("high_article", 0),
-                },
-                "index_coverage": cov,
-            }
+        # Shown when the provider is unreachable, so it must not wait behind a save.
+        try:
+            with self._read_connect() as conn:
+                return self._browse_offline(conn, acct, grp, limit=limit, page=page, direction=direction)
+        except sqlite3.Error:
+            return None
+
+    def _browse_offline(self, conn: sqlite3.Connection, acct: str, grp: str, *, limit: int, page: int, direction: str) -> dict[str, Any] | None:
+        meta = conn.execute(
+            "SELECT * FROM index_groups WHERE account_key = ? AND group_name = ?",
+            (acct, grp),
+        ).fetchone()
+        total = int(
+            conn.execute("SELECT COUNT(*) FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp)).fetchone()[0] or 0
+        )
+        if total <= 0:
+            return None
+        limit = max(25, min(2000, int(limit or 300)))
+        page = max(1, int(page or 1))
+        page_count = max(1, (total + limit - 1) // limit)
+        page = min(page, page_count)
+        order = "ASC" if direction == "oldest" else "DESC"
+        offset = (page - 1) * limit
+        rows = conn.execute(
+            f"SELECT raw_json FROM headers WHERE account_key = ? AND group_name = ? ORDER BY article {order} LIMIT ? OFFSET ?",
+            (acct, grp, limit, offset),
+        ).fetchall()
+        articles: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                obj = json.loads(row["raw_json"])
+                if isinstance(obj, dict):
+                    articles.append(obj)
+            except Exception:
+                continue
+        cov = self._group_payload(meta) if meta else {"ranges": [], "gaps": [], "gap_count": 0, "total_articles": total, "last_indexed_ts": 0.0}
+        return {
+            "articles": articles,
+            "paging": {
+                "page": page,
+                "page_count": page_count,
+                "page_size": limit,
+                "has_next": page < page_count,
+                "has_prev": page > 1,
+                "next_page": page + 1 if page < page_count else None,
+                "prev_page": page - 1 if page > 1 else None,
+                "low": cov.get("low_article", 0),
+                "high": cov.get("high_article", 0),
+            },
+            "index_coverage": cov,
+        }
 
     def status(self, account_key: str | None = None, group_name: str | None = None) -> dict[str, Any]:
         with self._lock, self._connect(create=False) as conn:
