@@ -1512,8 +1512,13 @@ select{color-scheme:dark}
   flex:0 0 auto!important;
   height:auto!important;
   min-height:40px!important;
-  white-space:nowrap;
-  overflow:hidden;
+  flex-wrap:wrap;
+}
+.article-jump-date,.article-jump-date label{display:inline-flex;align-items:center;gap:4px}
+.article-jump-date{font-size:12px;color:var(--nz-text-2)}
+#articleJumpDateInput{width:9em;max-width:100%;color:var(--nz-text-2);background:var(--nz-surface);border:1px solid var(--nz-border-strong);border-radius:var(--radius-sm)}
+#browseView .article-page-info{
+  min-width:min(100%, 10em);
 }
 .article-page-info{min-width:0;overflow:hidden}
 .article-page-info>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -533,4 +533,45 @@ async function resumeSearch(){
   assert(js.includes('els.resumeEntireGroupSearchBtn.onclick=resumeEntireGroupSearch'));
 }
 
-resumeSearch().then(streamNames).then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
+async function jumpDate(){
+  const pages=[], notices=[], calls=[];
+  const state={selectedGroup:'alt.one',providerId:'p',galleryGeneration:1,loadedPages:new Set(),
+    articlePaging:{page:1,page_count:5,high:1500,low:1}};
+  const els=new Proxy({}, {get(target,key){
+    return target[key]??={dataset:{},classList:{toggle(name,on){this[name]=on}},reportValidity:()=>true};
+  }});
+  els.articleLimit.value='300';
+  let finish;
+  const ctx={els,state,browseForegroundLoading:false,groupStateKey:()=>state.selectedGroup,
+    browsePayload:p=>({...p,browse_session:'visit'}),browseRequestOptions:()=>({signal:'signal'}),
+    hasNextBrowsePage:()=>true,goToArticlePage:p=>pages.push(p),toast:m=>notices.push(m),
+    api:(...args)=>{calls.push(args);return new Promise(resolve=>{finish=resolve})}};
+  vm.createContext(ctx);
+  vm.runInContext(source('function updateArticlePaging()', 'function goToArticlePage('),ctx);
+  ctx.updateArticlePaging();
+  els.articleJumpDateInput.value='2026-06-15';
+  ctx.updateJumpDateControl();
+  const pending=ctx.jumpToBrowseDate();
+  assert(els.jumpDateBtn.disabled);
+  const [route,payload,options]=calls[0];
+  assert.strictEqual(route,'/api/group/jump-date');
+  assert.deepStrictEqual({...payload},{group:'alt.one',provider_id:'p',limit:300,anchor:1500,
+    direction:'newest',date:'2026-06-15',tz_offset_minutes:new Date().getTimezoneOffset(),browse_session:'visit'});
+  assert.strictEqual(options.signal,'signal');
+  finish({page:4});
+  await pending;
+  assert.deepStrictEqual(pages,[4]);
+  const stale=ctx.jumpToBrowseDate();
+  state.selectedGroup='alt.two';
+  ctx.updateArticlePaging();
+  assert.strictEqual(els.articleJumpDateInput.value,'');
+  finish({page:2});
+  await stale;
+  assert.deepStrictEqual(pages,[4]);
+  assert.strictEqual(notices.length,1);
+  state.searchMode=true;
+  ctx.updateArticlePaging();
+  assert(els.articleJumpDateWrap.classList.hidden);
+}
+
+jumpDate().then(resumeSearch).then(streamNames).then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });

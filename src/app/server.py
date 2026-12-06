@@ -45,7 +45,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter, deque, OrderedDict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Iterable
@@ -902,6 +902,84 @@ def _browse_page_bounds(low: int, high: int, page: int, limit: int, direction: s
         return start, min(high, start + limit - 1)
     end = high - offset
     return max(low, end - limit + 1), end
+
+
+def find_group_article_for_date(client, low, high, target_ts, *, limit=DEFAULT_ARTICLE_LIMIT,
+                                cancel_check=None, max_probes=32):
+    probes = 0
+    budget = min(28, max_probes)
+
+    def probe(mid):
+        nonlocal probes
+        previous = None
+        for width in (24, 128):
+            start = max(low, min(mid - width // 2, high - width + 1))
+            end = min(high, start + width - 1)
+            if probes >= budget or (start, end) == previous:
+                break
+            previous = start, end
+            if cancel_check:
+                cancel_check()
+            probes += 1
+            dated = []
+            for row in client.overview(start, end):
+                try:
+                    dt = email.utils.parsedate_to_datetime(row["date"])
+                    stamp = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+                except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                    continue
+                dated.append((stamp, row["article"], row["date"]))
+            if dated:
+                return sorted(dated)
+        return []
+
+    before = after = None
+
+    def consider(sample):
+        nonlocal before, after
+        if sample[0] <= target_ts:
+            if before is None or sample[:2] > before[:2]:
+                before = sample
+        elif after is None or sample[:2] < after[:2]:
+            after = sample
+
+    for edge, label in ((low, "oldest"), (high, "newest")):
+        rows = probe(edge)
+        if rows:
+            sample = (min if label == "oldest" else max)(rows, key=lambda row: row[1])
+            median = rows[len(rows) // 2]
+            # A reversed boundary date should not clamp the whole group.
+            if (label == "newest" and sample[0] < median[0]) or (label == "oldest" and sample[0] > median[0]):
+                sample = median
+            if (label == "oldest" and target_ts < sample[0]) or (label == "newest" and target_ts > sample[0]):
+                return edge, sample[2], probes, label
+            consider(sample)
+
+    lo, hi = low, high
+    while hi - lo > max(1, limit // 2) and probes < budget:
+        mid = (lo + hi) // 2
+        rows = probe(mid)
+        if not rows:
+            # A larger retention gap can swallow both windows. Try one flank.
+            rows = probe((lo + mid) // 2)
+        if not rows:
+            break
+        sample = rows[len(rows) // 2]
+        consider(sample)
+        if sample[0] <= target_ts:
+            lo = max(lo + 1, sample[1] + 1)
+        else:
+            hi = min(hi - 1, sample[1] - 1)
+    # Refine the final half-page to favor the last header on the requested day.
+    if before and after and before[1] < after[1] and hi - lo <= max(1, limit // 2):
+        fraction = (target_ts - before[0]) / (after[0] - before[0])
+        estimate = round(before[1] + fraction * (after[1] - before[1]))
+        for sample in probe(estimate):
+            consider(sample)
+    best = before or after
+    if best is None:
+        raise ValueError("No dated headers found in the sampled ranges")
+    return best[1], best[2], probes, None
 
 
 def _browse_page_cursor(page: int, page_count: int, scanned_end: int, direction: str) -> dict[str, Any]:
@@ -16660,7 +16738,7 @@ _PROVIDER_ERROR_TEXT = {
     "tls": "A secure connection to your news provider could not be made.",
     "connection_limit": "Your news provider says too many connections are open. Try again in a moment.",
 }
-_PROVIDER_ERROR_PATHS = ("/api/articles", "/api/groups", "/api/group-search/", "/api/preview/", "/api/thumbnail/")
+_PROVIDER_ERROR_PATHS = ("/api/articles", "/api/group/jump-date", "/api/groups", "/api/group-search/", "/api/preview/", "/api/thumbnail/")
 
 
 def _provider_error_reply(path: str, exc: Exception) -> tuple[int, dict[str, Any]] | None:
@@ -17812,6 +17890,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self._json(200, register_browse_session(str(data.get("provider_id", "")), str(data.get("group", "")), str(data.get("browse_session", "")), stop=data.get("stop") is True))
             if parsed.path == "/api/browse/performance":
                 return self._json(200, note_browser_performance_samples(data.get("samples")))
+            if parsed.path == "/api/group/jump-date":
+                return self.articles_api(data, jump_date=True)
             if parsed.path == "/api/articles":
                 return self.articles_api(data)
             if parsed.path == "/api/articles/resolve-names":
@@ -18347,12 +18427,14 @@ class AppHandler(SimpleHTTPRequestHandler):
         groups = [found[name] for name in names if name in found]
         return self._json(200, {"groups": groups, "elapsed_ms": round((time.perf_counter() - started) * 1000)})
 
-    def articles_api(self, data: dict[str, Any]):
+    def articles_api(self, data: dict[str, Any], *, jump_date=False):
         cancel_check = BrowseCancellation(str(data.get("provider_id", "")), str(data.get("group", "")).strip(),
                                           str(data.get("browse_session") or "").strip())
         connection = getattr(self, "connection", None)
         try:
             with cancel_check.watch_disconnect(connection) if connection else nullcontext():
+                if jump_date:
+                    return self._serve_jump_date(data, cancel_check)
                 return self._serve_browse_articles(data, cancel_check)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
@@ -18360,6 +18442,45 @@ class AppHandler(SimpleHTTPRequestHandler):
             if not cancel_check.disconnected:
                 raise
             self.close_connection = True
+
+    def _serve_jump_date(self, data, cancel_check):
+        started = time.perf_counter()
+        cancel_check()
+        group = str(data.get("group") or "").strip()
+        if not group:
+            raise ValueError("Newsgroup is required")
+        raw = str(data.get("date") or "").strip()
+        try:
+            target = datetime.fromisoformat(raw)
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+                target = target.replace(hour=23, minute=59, second=59)
+            if target.tzinfo is None:
+                offset = int(data.get("tz_offset_minutes") or 0)
+                target = target.replace(tzinfo=timezone(-timedelta(minutes=offset)))
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("Enter a valid ISO date") from exc
+        provider = provider_by_id(str(data.get("provider_id", "")))
+        limit = max(25, min(2000, int(data.get("limit", DEFAULT_ARTICLE_LIMIT))))
+        oldest = data.get("direction") == "oldest"
+        anchor = int(data.get("anchor") or 0)
+        with BROWSE_HEADER_POOL.lease(provider, group, cancel_check) as client:
+            info = client.group(group)
+            low, high = int(info["low"]), int(info["high"])
+            if low <= anchor <= high:
+                if oldest:
+                    low = anchor
+                else:
+                    high = anchor
+            if not info["count"] or high < low or high == 0:
+                raise ValueError("No retained headers in this newsgroup")
+            article, date, probes, clamped = find_group_article_for_date(
+                client, low, high, target.timestamp(), limit=limit, cancel_check=cancel_check)
+        cancel_check()
+        return self._json(200, {"article": article, "date": date, "target_date": raw,
+                                "low": low, "high": high, "page_count": (high - low) // limit + 1,
+                                "page": (article - low if oldest else high - article) // limit + 1,
+                                "probes": probes, "clamped": clamped,
+                                "elapsed_ms": round((time.perf_counter() - started) * 1000)})
 
     def _serve_browse_articles(self, data: dict[str, Any], cancel_check: BrowseCancellation):
         cancel_check()

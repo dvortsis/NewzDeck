@@ -3160,6 +3160,84 @@ def f5_backup_read_cancellation_and_early_stop_release_slot():
             check(S.CONNECTION_BUDGET.in_use(providers[0]) == 0, 'backup slot leaked')
 
 
+def f5_date_row(number):
+    # One article per second from 2025-01-01 UTC, with a hole at the first midpoint.
+    if abs(number - 25_000_000) <= 16 or number % 997 == 0:
+        return None
+    stamp = 0 if number == 25_000_020 else 1735689600 + number
+    date = 'bad date' if number % 101 == 0 else S.email.utils.formatdate(stamp, usegmt=True)
+    return fx.header_row(number, date=date)
+
+
+@test
+def f5_jump_date_large_range():
+    provider = fx.FakeProvider(row=f5_date_row)
+    client = fx.Client(S, provider)
+    expected = int(S.datetime.fromisoformat('2026-06-16T05:59:59+00:00').timestamp()) - 1735689600
+    for direction in ('newest', 'oldest'):
+        provider.log.clear()
+        body = dict(provider_id='p', group=client.group, direction=direction, date='2026-06-15',
+                    limit=300, tz_offset_minutes=360)
+        status, jump = client.post('/api/group/jump-date', body)
+        check(status == 200, jump)
+        calls = len(provider.commands('OVER', 'XOVER'))
+        check(calls == jump['probes'] <= 25, (calls, jump))
+        print(f"  {direction}: {calls} overview requests on 50,000,000 articles")
+        check(not jump['clamped'] and jump['article'] == expected, jump)
+        status, data = client.page(jump['page'], direction=direction, smart_binaries=False)
+        check(status == 200, data)
+        paging = data['paging']
+        check(paging['start'] <= jump['article'] <= paging['end'], (jump, paging))
+        check(jump['page_count'] == paging['page_count'], paging)
+        check(any(abs(a['article'] - expected) < 300 for a in data['articles']), paging)
+
+
+@test
+def f5_jump_date_boundaries():
+    provider = fx.FakeProvider(high=1000, row=f5_date_row)
+    client = fx.Client(S, provider)
+    def jump(date, **extra):
+        return client.post('/api/group/jump-date', dict(provider_id='p', group=client.group, date=date) | extra)
+    for direction, anchor, low, high in [('newest', 800, 1, 800), ('oldest', 201, 201, 1000)]:
+        for date, edge, article in [('2030-01-01', 'newest', high), ('2000-01-01', 'oldest', low)]:
+            status, data = jump(date, direction=direction, anchor=anchor)
+            check(status == 200 and (data['low'], data['high']) == (low, high), data)
+            check((data['clamped'], data['article']) == (edge, article), data)
+            check(data['page'] == (1 if direction == edge else data['page_count']), data)
+    for date in ('', '2026-02-30', 'yesterday'):
+        check(jump(date)[0] == 400)
+    check(jump('2026-06-15', group='')[0] == 400)
+    provider.row = lambda number: fx.header_row(number, date='unknown')
+    check(jump('2026-06-15')[0] == 400)
+    provider.high = 0
+    status, data = jump('2026-06-15')
+    check(status == 400 and 'No retained headers' in data['error'], data)
+
+
+@test
+def f5_jump_date_cancel_releases_lease():
+    provider = fx.FakeProvider(row=f5_date_row)
+    client = fx.Client(S, provider)
+    token = 'jumpowner.1'
+    S.register_browse_session('p', client.group, token)
+    body = dict(provider_id='p', group=client.group, date='2026-06-15', browse_session=token)
+    original = S.NntpClient.overview
+    calls = []
+    def stop_at_second_probe(connection, start, end):
+        calls.append(start)
+        rows = original(connection, start, end)
+        if len(calls) == 2:
+            S.register_browse_session('p', client.group, 'jumpowner.2', stop=True)
+        return rows
+    with patch.object(S.NntpClient, 'overview', stop_at_second_probe):
+        status, result = client.post('/api/group/jump-date', body)
+    check(status == 422 and len(calls) == 2, (status, calls, result))
+    pool = S.BROWSE_HEADER_POOL
+    with pool.cond:
+        check(not any(h['busy'] for h in pool.pools.get(pool.key(provider.record()), [])))
+    check(client.page(1)[0] == 200)
+
+
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ''
     failed = 0

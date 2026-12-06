@@ -105,7 +105,7 @@ const els = {
   spamFilterLevel:$('spamFilterLevel'), showFilteredSpamBtn:$('showFilteredSpamBtn'),
   articleLimit:$('articleLimit'), articleSort:$('articleSort'), contentFilter:$('contentFilter'), articleStatusFilter:$('articleStatusFilter'), jumpFirstUnseenBtn:$('jumpFirstUnseenBtn'), markAllSeenBtn:$('markAllSeenBtn'), galleryViewBtn:$('galleryViewBtn'), listViewBtn:$('listViewBtn'), articleViewToggle:$('articleViewToggle'), binaryViewToggle:$('binaryViewToggle'), binaryPackagesBtn:$('binaryPackagesBtn'), rawPostsBtn:$('rawPostsBtn'), binaryMinSizeToolbar:$('binaryMinSizeToolbar'), binaryMinSizeInput:$('binaryMinSizeInput'), binaryMinSizeUnit:$('binaryMinSizeUnit'), thumbnailSize:$('thumbnailSize'), continuousBrowseBtn:$('continuousBrowseBtn'), groupRelatedBtn:$('groupRelatedBtn'),
   articleSearch:$('articleSearch'), articleSearchInfo:$('articleSearchInfo'), articleSearchHistory:$('articleSearchHistory'), clearArticleSearchBtn:$('clearArticleSearchBtn'), entireGroupSearchBtn:$('entireGroupSearchBtn'),
-  articlePagingBar:$('articlePagingBar'), olderArticlesBtn:$('olderArticlesBtn'), newerArticlesBtn:$('newerArticlesBtn'), latestArticlesBtn:$('latestArticlesBtn'), exitGroupSearchBtn:$('exitGroupSearchBtn'), articlePageInput:$('articlePageInput'), articlePageTotal:$('articlePageTotal'), articleRangeLabel:$('articleRangeLabel'),
+  articlePagingBar:$('articlePagingBar'), olderArticlesBtn:$('olderArticlesBtn'), newerArticlesBtn:$('newerArticlesBtn'), latestArticlesBtn:$('latestArticlesBtn'), exitGroupSearchBtn:$('exitGroupSearchBtn'), articlePageInput:$('articlePageInput'), articlePageTotal:$('articlePageTotal'), articleJumpDateWrap:$('articleJumpDateWrap'), articleJumpDateInput:$('articleJumpDateInput'), jumpDateBtn:$('jumpDateBtn'), articleRangeLabel:$('articleRangeLabel'),
   selectionBar:$('selectionBar'), selectionCount:$('selectionCount'), downloadSelectedBtn:$('downloadSelectedBtn'), clearSelectionBtn:$('clearSelectionBtn'), selectVisibleBtn:$('selectVisibleBtn'), selectLoadedBtn:$('selectLoadedBtn'), invertSelectionBtn:$('invertSelectionBtn'), markSelectedSeenBtn:$('markSelectedSeenBtn'), markSelectedUnseenBtn:$('markSelectedUnseenBtn'),
   previewContent:$('previewContent'), previewBadge:$('previewBadge'), sidePaneEyebrow:$('sidePaneEyebrow'), sidePaneTitle:$('sidePaneTitle'), providerModal:$('providerModal'), providerList:$('providerList'),
   mediaViewer:$('mediaViewer'), viewerStage:$('viewerStage'), viewerTitle:$('viewerTitle'), viewerMeta:$('viewerMeta'), viewerPosition:$('viewerPosition'), viewerPrevBtn:$('viewerPrevBtn'), viewerNextBtn:$('viewerNextBtn'), viewerFitBtn:$('viewerFitBtn'), viewerFillBtn:$('viewerFillBtn'), viewerActualBtn:$('viewerActualBtn'), viewerZoomOutBtn:$('viewerZoomOutBtn'), viewerZoomInBtn:$('viewerZoomInBtn'), viewerRotateBtn:$('viewerRotateBtn'), viewerZoomLabel:$('viewerZoomLabel'), viewerSetBtn:$('viewerSetBtn'), viewerInfoBtn:$('viewerInfoBtn'), viewerInfo:$('viewerInfo'), viewerSelectBtn:$('viewerSelectBtn'), viewerQueueBtn:$('viewerQueueBtn'), viewerCloseBtn:$('viewerCloseBtn'),
@@ -2416,6 +2416,7 @@ function stopBrowse({render=true}={}){
 function updateArticlePaging(){
   const p=state.articlePaging;
   const visible=!!(state.selectedGroup&&p);
+  updateJumpDateControl();
   els.articlePagingBar.classList.toggle('hidden',!visible);
   if(!visible)return;
   const pages=Math.max(0,Number(p.page_count||0));
@@ -2444,6 +2445,38 @@ function updateArticlePaging(){
     els.articleRangeLabel.textContent=pages?`${loadedText}${oldest?'Oldest first':'Newest first'} • ${Number(p.start).toLocaleString()}–${Number(p.end).toLocaleString()} • retained ${Number(p.low).toLocaleString()}–${Number(p.high).toLocaleString()}`:'No retained headers';
   }
 }
+let jumpDateRequest=null;
+function updateJumpDateControl(){
+  const input=els.articleJumpDateInput, key=groupStateKey();
+  if(input.dataset.groupKey!==key){
+    input.dataset.groupKey=key;
+    input.value='';
+  }
+  const searching=state.searchMode||state.articlePaging?.mode==='search';
+  els.articleJumpDateWrap.classList.toggle('hidden',!!searching);
+  const locating=jumpDateRequest?.key===key&&jumpDateRequest.generation===state.galleryGeneration;
+  input.disabled=!!(searching||!state.articlePaging?.page_count||browseForegroundLoading||state.continuousLoading||locating);
+  els.jumpDateBtn.disabled=input.disabled||!input.value;
+}
+async function jumpToBrowseDate(){
+  const date=els.articleJumpDateInput.value;
+  if(!date||els.articleJumpDateInput.disabled||!els.articleJumpDateInput.reportValidity())return;
+  const request={key:groupStateKey(),generation:state.galleryGeneration};
+  const current=()=>request===jumpDateRequest&&request.key===groupStateKey()&&request.generation===state.galleryGeneration&&!state.searchMode;
+  jumpDateRequest=request;
+  updateJumpDateControl();
+  try{
+    const direction=state.browseDirection||'newest';
+    const data=await api('/api/group/jump-date',browsePayload({provider_id:state.providerId,group:state.selectedGroup,
+      date,limit:Number(els.articleLimit.value),direction,anchor:state.articlePaging[direction==='oldest'?'low':'high'],
+      tz_offset_minutes:new Date().getTimezoneOffset()}),browseRequestOptions());
+    if(!current())return;
+    goToArticlePage(data.page);
+    toast(data.clamped==='newest'?'Target date is newer than the latest retained post':
+      data.clamped==='oldest'?'Target date is older than the oldest retained post':`Jumped to headers near ${date}.`,'info');
+  }catch(e){if(current())toast(e.message,'error')}
+  finally{if(jumpDateRequest===request){jumpDateRequest=null;updateJumpDateControl()}}
+}
 function goToArticlePage(page){
   const max=Math.max(1,Number(state.articlePaging?.page_count||1));
   const target=Math.max(1,Math.min(max,Number(page)||1));
@@ -2453,6 +2486,7 @@ function goToArticlePage(page){
   else loadArticles({page:target,append:false,pageJump:true});
 }
 function setArticleLoading(on,append=false,{retainResults=false}={}){
+  updateJumpDateControl();
   if(append){els.olderArticlesBtn.disabled=on||!hasNextBrowsePage();updateContinuousSentinelInPlace();return}
   const keepExisting=Boolean(on&&retainResults&&state.articles.length>0);
   $('refreshArticlesBtn').disabled=on;els.articleLimit.disabled=on;els.articleSort.disabled=false;els.contentFilter.disabled=false;els.galleryViewBtn.disabled=on;els.listViewBtn.disabled=on;els.articleSearch.disabled=on;els.clearArticleSearchBtn.disabled=on;els.olderArticlesBtn.disabled=on;els.newerArticlesBtn.disabled=on;els.latestArticlesBtn.disabled=on;els.articlePageInput.disabled=on;els.entireGroupSearchBtn.disabled=on||!state.selectedGroup;if(els.thumbnailSize)els.thumbnailSize.disabled=on;if(els.continuousBrowseBtn)els.continuousBrowseBtn.disabled=on;
@@ -6742,6 +6776,9 @@ photoNzbInput.onchange=()=>{
   photoNzbInput.value='';
   browsePhotoNzbs(files);
 };
+els.jumpDateBtn.onclick=jumpToBrowseDate;
+els.articleJumpDateInput.addEventListener('input',updateJumpDateControl);
+els.articleJumpDateInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();jumpToBrowseDate()}});
 els.olderArticlesBtn.onclick=()=>state.searchMode||!state.continuousMode?goToArticlePage(state.articlePage+1):loadOlderArticles();els.newerArticlesBtn.onclick=()=>goToArticlePage(state.articlePage-1);els.latestArticlesBtn.onclick=()=>goToArticlePage(1);els.articlePageInput.addEventListener('change',()=>goToArticlePage(els.articlePageInput.value));els.articlePageInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();goToArticlePage(els.articlePageInput.value)}});
 els.clearSelectionBtn.onclick=clearSelection;els.selectVisibleBtn.onclick=selectViewport;els.selectLoadedBtn.onclick=selectAllLoaded;els.invertSelectionBtn.onclick=invertVisibleSelection;els.downloadSelectedBtn.onclick=e=>downloadItems(Array.from(state.selectedItems.values()),e.currentTarget);
 els.viewerCloseBtn.onclick=closeMediaViewer;$('viewerMoreBtn').onclick=()=>setViewerToolsOpen(!$('viewerTools').classList.contains('open'));els.mediaViewer.addEventListener('pointerdown',event=>{if(!event.target.closest('#viewerTools,#viewerMoreBtn'))setViewerToolsOpen(false)});els.viewerPrevBtn.onclick=()=>navigateViewer(-1);els.viewerNextBtn.onclick=()=>navigateViewer(1);els.viewerFitBtn.onclick=()=>setViewerFit(true);els.viewerFillBtn.onclick=setViewerFill;els.viewerActualBtn.onclick=setViewerActual;els.viewerZoomOutBtn.onclick=()=>zoomViewer(-.25);els.viewerZoomInBtn.onclick=()=>zoomViewer(.25);els.viewerRotateBtn.onclick=rotateViewer;els.viewerSetBtn.onclick=toggleViewerSet;els.viewerInfoBtn.onclick=toggleViewerInfo;els.viewerSelectBtn.onclick=toggleViewerSelection;els.viewerQueueBtn.onclick=e=>{const a=viewerCurrentArticle();if(a)downloadItems([a],e.currentTarget)};els.mediaViewer.addEventListener('click',e=>{if(e.target===els.mediaViewer)closeMediaViewer()});els.viewerStage.addEventListener('wheel',viewerWheel,{passive:false});els.viewerStage.addEventListener('pointerdown',viewerPointerDown);els.viewerStage.addEventListener('pointermove',viewerPointerMove);els.viewerStage.addEventListener('pointerup',viewerPointerUp);els.viewerStage.addEventListener('pointercancel',viewerPointerUp);els.viewerStage.addEventListener('dblclick',e=>{if(viewerCurrentArticle()?.media?.kind!=='image')return;e.preventDefault();state.viewerMode==='fit'?setViewerActual():setViewerFit(true)});
