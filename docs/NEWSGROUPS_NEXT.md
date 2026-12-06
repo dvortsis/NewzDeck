@@ -6,7 +6,7 @@ Approved plan: [NEWSGROUPS_PLAN.md](NEWSGROUPS_PLAN.md). Since 2026-12-04 there 
 
 **Done:** release 1; Phases 5 and 6 (6.2 moved to release 3, 6.4 skipped). The stability branch is merged into the speed branch. See [the progress log](NEWSGROUPS_PROGRESS.md).
 
-**Next:** release 2 checks are done (see the progress log). The user chose to keep 3.7.35 with fork tag `v3.7.35-dvortsis.2`, and asked for an 8-hour rerun on the final code first; it started 2026-12-05 at about 12:00. When it ends: record it, tag the last commit, and publish the files in `build/NewzDeck-3.7.35-speed-7eaf18c/publish` (renamed builds, checksums, draft notes) as a fork pre-release with `--latest=false`. The slow-page fix is also on `feature/newsgroups-stability` (156f941), pushed so PR #2 has it.
+**Next:** release 2 is published as fork pre-release `v3.7.35-dvortsis.2` (built from `52f6193`). Both slow-page fixes are on `feature/newsgroups-stability` for PR #2. Release 3 is next: Phase 7 (archives), Phase 8 (extras), 6.2 compression, returning names one by one, and a provider search that loses its connection mid-scan (seen once in 114).
 
 - Memory run: `py -3.12 release/windows/soak-newsgroups.py --minutes 480`
 - Sleep and wake stand-in: `py -3.12 release/windows/wake-newsgroups.py`
