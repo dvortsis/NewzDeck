@@ -423,10 +423,17 @@ def d4_saved_pages_do_not_wait_for_the_index():
     try:
         check(client.page(1)[0] == 200)
         S.HEADER_INDEX_WRITER.settled()
-        # Automatic loading keeps the index busy.
-        S.HEADER_INDEX.ingest_articles = lambda *a, **k: time.sleep(1)
-        for _ in range(4):
+        # Automatic loading keeps the index busy: a long save holds the index lock and more are queued.
+        saving = threading.Event()
+
+        def busy(*a, **k):
+            with S.HEADER_INDEX._lock:
+                saving.set()
+                time.sleep(3)
+        S.HEADER_INDEX.ingest_articles = busy
+        for _ in range(3):
             S.HEADER_INDEX_WRITER.submit('a', 'g', [])
+        check(saving.wait(5), 'the index writer did not start')
         provider.max_connections = -1  # every new connection is refused at once
         provider.drop_all()
         started = time.perf_counter()
