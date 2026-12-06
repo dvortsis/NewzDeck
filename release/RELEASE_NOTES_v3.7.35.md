@@ -25,3 +25,14 @@
 - Automatic loading reads up to 2,000 headers at a time, with a short pause between requests. It still slows down during downloads.
 - Finding file names reuses open connections, so 12 names take about 3 seconds instead of 7.
 - Saved thumbnails are listed faster when NewzDeck starts.
+
+## Newsgroups: archives and extras
+
+- Archive file lists are saved on disk by Message-ID for 90 days and checked up to 4 at once (visible rows first).
+- 7z and large or split ZIP archives now read the directory at the end of the archive (using installed 7-Zip in list-only mode for packed 7z headers, with no extraction).
+- Multi-file RAR archives hop between file headers (up to 10 hops) instead of stopping after the first large file, support single-article archives and later-volume fallbacks, and use `XOVER` when `OVER` is unsupported.
+- Missing-part checks batch up to 32 `STAT` checks at once, sample large archives with clear estimate labels, and reuse PAR2 and NZB file names across sibling volumes.
+- Header compression (`XZVER` / `COMPRESS DEFLATE`) turns on automatically when a provider supports it, and whole-group searches recover from mid-scan connection drops, group only new matches incrementally, and can resume after cancel, failure, or restart.
+- Found file names stream into the list one by one as each probe finishes.
+- The local header index merges partly loaded multipart posts, learns in the background from whole-group searches and video discovery, and falls back to offline mode only for network errors.
+- New browsing tools: jump to a date via binary search, "New since last visit" first, resume your exact browse position after restart, live pause/speed/memory status on the page, automatic backup-provider fallback for missing thumbnail parts, and low-priority background warming for favorite groups.
