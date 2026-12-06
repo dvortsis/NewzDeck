@@ -321,6 +321,37 @@ async function videoFrames() {
 }
 
 // A4: open visible rows go first, three requests overlap, and Stop aborts the batch.
+// A1: inspect the final loaded volume and send only usable tail articles.
+{
+  const ctx = {normalizeBinarySetBase: s => s, articleGroup: () => 'alt.test', state: {providerId:'p'},
+    browsePayload: p => p, api: (_, p) => JSON.parse(JSON.stringify(p))};
+  vm.createContext(ctx);
+  vm.runInContext(source('function binarySetDescriptor(', 'function binarySetFamily(') +
+    source('function archiveSidecarCandidate(', 'function applyArchiveInspection('), ctx);
+  function volume(filename, total, base) {
+    return {media:{filename}, segment_total:total, segments:Array.from({length:total}, (_, i) => ({
+      part:i+1, article:base+i+1, message_id:'<'+(base+i+1)+'@test>'}))};
+  }
+  const hints = (a, volumes) => ctx.fetchArchiveContents(a, volumes && {
+    members:volumes.map(v => ({a:v, descriptor:ctx.binarySetDescriptor(v)}))
+  }, {}).tail_segments;
+  for (const name of ['sample.zip', 'sample.7z']) {
+    const a = volume(name, 3, 0);
+    assert.deepStrictEqual(hints(a), a.segments.slice(1).map(s => ({...s,total:3})));
+    a.segments.pop();
+    assert.strictEqual(hints(a), undefined);
+    assert.strictEqual(hints(volume(name, 1, 0)), undefined);
+  }
+  const first = volume('sample.7z.001', 3, 0), second = volume('sample.7z.002', 2, 3);
+  for (const total of [1, 2, 3]) {
+    const last = volume('sample.7z.003', total, 5);
+    assert.deepStrictEqual(hints(first, [second,last,first]), (total===1?last.segments:last.segments.slice(1))
+      .map(s => ({...s,total,...(total===1?{split_volume:true}:{})})));
+  }
+  const split = volume('sample.z01', 3, 0), main = volume('sample.zip', 2, 10);
+  assert.deepStrictEqual(hints(split,[split,main]), [{...main.segments[1],total:2}]);
+}
+
 async function archiveWarming() {
   const articles = Array.from({length: 6}, (_, id) => ({
     id, segment_total: 2, segments: [{part: 1, article: id + 1, message_id: '<a@test>'}],

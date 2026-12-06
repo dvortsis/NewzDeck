@@ -6,11 +6,14 @@ import json
 import os
 import socket
 import struct
+import subprocess
+import tempfile
 import sys
 import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import patch
 
 import newsgroups_fixture as fx
@@ -2050,6 +2053,216 @@ def a4_slow_connect_preserves_read_budget():
     with patch.object(S, 'ARCHIVE_INSPECTION_READ_TIMEOUT', 0.03):
         check(inspect(4)[0] != 200)
     check(not inspect(4)[1]['cached'], 'read timeout was cached')
+
+
+def tail_fixture(data, filename, *, last_size=4096, final_volume=None):
+    provider, inspect = archive_fixture()
+    cuts = [0, 100000, 135000, len(data) - last_size, len(data)]
+    parts = {}
+    for n, (begin, end) in enumerate(zip(cuts, cuts[1:]), 1):
+        parts[n] = (filename, n, 4, fx.yenc(data[begin:end], filename, n, 4, begin + 1, len(data)))
+    if final_volume is not None:
+        # A standalone yEnc article has neither a part number nor an =ypart line.
+        name = 'sample.7z.002'
+        lines = fx.yenc(final_volume, name)
+        parts[5] = (name, 1, 1, [b'=ybegin line=128 size=%d name=sample.7z.002' % len(final_volume),
+                                   *lines[2:]])
+    fetched = []
+
+    def row(n):
+        name, part, total, _ = parts[n]
+        return fx.header_row(n, f'"{name}" yEnc ({part}/{total})')
+
+    def body(target):
+        n = int(target[1:25], 16)
+        fetched.append(n)
+        return fx.wire(parts[n][3])
+
+    provider.row, provider.body = row, body
+    hints = [dict(article=n, message_id=archive_id(n), part=parts[n][1], total=parts[n][2])
+             for n in ([5] if final_volume is not None else [3, 4])]
+    if final_volume is not None:
+        hints[0]['split_volume'] = True
+    return inspect, hints, fetched
+
+
+def archive_zip():
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w') as archive:
+        archive.writestr('first.dat', b'x' * 190000)
+        archive.writestr('second.txt', b'second')
+    return stream.getvalue()
+
+
+@test
+def a1_zip_final_article_upgrades_partial():
+    inspect, hints, fetched = tail_fixture(archive_zip(), 'sample.zip')
+    check(inspect(1)[1]['coverage'] == 'partial')
+    fetched.clear()
+    result = inspect(1, tail_segments=hints)[1]
+    check(result['coverage'] == 'complete' and result['source'] == 'ZIP Central Directory', result)
+    check(result['names'] == ['first.dat', 'second.txt'] and fetched == [1, 4], fetched)
+    S._save_archive_contents_cache(force=True)
+    reload_archive_cache()
+    check(inspect(1, tail_segments=hints)[1]['cached'] and fetched == [1, 4])
+    provider, inspect = archive_fixture()
+    check(inspect(1)[1]['coverage'] == 'complete')
+    provider.log.clear()
+    check(inspect(1, tail_segments=hints)[1]['cached'] and not provider.log)
+
+
+@test
+def a1_zip_directory_spans_final_articles():
+    inspect, hints, fetched = tail_fixture(archive_zip(), 'sample.zip', last_size=42)
+    result = inspect(1, tail_segments=hints)[1]
+    check(result['coverage'] == 'complete' and len(result['entries']) == 2, result)
+    check(fetched == [1, 4, 3], fetched)
+
+
+@test
+def a1_zip64_and_split_directory_offsets():
+    with patch.object(zipfile, 'ZIP64_LIMIT', 32):
+        data = archive_zip()
+    offset = 180000
+    result = S._inspect_zip_tail(data[offset:], tail_offset=offset)
+    check(result['coverage'] == 'complete' and result['entries'][0]['size'] == 190000, result)
+    check(S._inspect_zip_tail(data[-45:], tail_offset=len(data)-45).get('needs_more_tail'))
+    split = bytearray(archive_zip()[offset:])
+    eocd = split.rfind(b'PK\x05\x06')
+    struct.pack_into('<I', split, eocd + 16, 1234)
+    check(S._inspect_zip_tail(split)['coverage'] == 'complete')
+    # A truncated variable-length field inside an otherwise intact directory.
+    struct.pack_into('<H', split, split.index(b'PK\x01\x02') + 32, 65535)
+    check(S._inspect_zip_tail(split)['coverage'] == 'unavailable')
+
+
+@test
+def a1_split_zip_final_volume_starts_inside_a_file():
+    # Dropping the first volume also leaves the original CD offset unusable.
+    inspect, hints, fetched = tail_fixture(archive_zip()[10000:], 'sample.zip')
+    result = inspect(1, tail_segments=hints)[1]
+    check(result['coverage'] == 'complete' and result['names'] == ['first.dat', 'second.txt'], result)
+    check(fetched == [1, 4], fetched)
+
+
+@test
+def a1_unverified_tail_and_shared_wire_limit():
+    inspect, hints, fetched = tail_fixture(archive_zip(), 'sample.zip', last_size=42)
+    wrong = {**hints[-1], 'message_id': archive_id(2)}
+    result = inspect(1, tail_segments=[wrong])[1]
+    check(result['coverage'] == 'partial' and fetched == [1])
+    original = S.NntpClient.archive_tail_segment
+    budgets = []
+    def limited(client, *args, **kwargs):
+        answer = original(client, *args, **kwargs, wire_limit=1000)
+        budgets.append(client._tail_wire_remaining)
+        return answer
+    with patch.object(S.NntpClient, 'archive_tail_segment', limited):
+        result = inspect(1, tail_segments=hints)[1]
+        check(result['coverage'] == 'partial' and len(budgets) == 2 and 0 < budgets[0] < 1000 and budgets[1] == 0)
+    check(inspect(1, tail_segments=hints)[1]['coverage'] == 'complete')
+
+
+def real_7z_fixture(*options, last_size=4096, encoded=True):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        names = {f'document-{n:03}.txt': 4 for n in range(20)}
+        names['large.bin'] = 205000
+        for name, size in names.items():
+            (root / name).write_bytes(os.urandom(size))
+        subprocess.run([S._sevenzip_path(), 'a', '-t7z', '-mhc=on', *options, 'sample.7z', *names],
+                       cwd=root, check=True, capture_output=True, timeout=30)
+        volumes = sorted(root.glob('sample.7z*'))
+        data = b''.join(path.read_bytes() for path in volumes)
+        offset, _, _ = S._parse_7z_start_header(data)
+        check(len(data) > 150000 and data[32 + offset] == (0x17 if encoded else 1))
+        inspect, hints, fetched = tail_fixture(volumes[0].read_bytes(), volumes[0].name, last_size=last_size,
+            final_volume=volumes[1].read_bytes() if len(volumes) == 2 else None)
+    return inspect, hints, fetched, names
+
+
+def check_7z_files(result, names):
+    check(result['coverage'] == 'complete' and result['source'] == '7-Zip directory', result)
+    check({e['path']: e['size'] for e in result['entries']} == names, result)
+
+
+@test
+def a1_compressed_7z():
+    inspect, hints, fetched, names = real_7z_fixture()
+    check_7z_files(inspect(1, tail_segments=hints)[1], names)
+    check(fetched == [1, 4], fetched)
+
+
+@test
+def a1_7z_packed_stream_spans_articles():
+    inspect, hints, fetched, names = real_7z_fixture(last_size=64)
+    check_7z_files(inspect(1, tail_segments=hints)[1], names)
+    check(fetched == [1, 4, 3], fetched)
+
+
+@test
+def a1_plain_7z_directory():
+    inspect, hints, fetched, names = real_7z_fixture('-mhc=off', encoded=False)
+    check_7z_files(inspect(1, tail_segments=hints)[1], names)
+    check(fetched == [1, 4], fetched)
+
+
+@test
+def a1_split_7z_single_article_final_volume():
+    inspect, hints, fetched, names = real_7z_fixture('-v160k')
+    check_7z_files(inspect(1, tail_segments=hints)[1], names)
+    check(fetched == [1, 5], fetched)
+
+
+@test
+def a1_encrypted_7z_headers():
+    inspect, hints, fetched, _ = real_7z_fixture('-psecret', '-mhe=on')
+    result = inspect(1, tail_segments=hints)[1]
+    check(result['coverage'] == 'password_required' and result['encrypted'], result)
+    check(fetched == [1, 4])
+    check(inspect(1, tail_segments=hints)[1]['cached'] and fetched == [1, 4])
+
+
+@test
+def a1_installing_missing_7zip_retries():
+    inspect, hints, _, names = real_7z_fixture()
+    with patch.object(S, '_sevenzip_path', return_value=None):
+        result = inspect(1, tail_segments=hints)[1]
+        check(result['coverage'] == 'unavailable' and 'Install 7-Zip' in result['reason'], result)
+    check_7z_files(inspect(1, tail_segments=hints)[1], names)
+
+
+@test
+def a1_header_and_tool_limits():
+    for size, crc in [(2**63, 0), (1, 0)]:
+        fields = struct.pack('<QQI', 0, size, crc)
+        header = b"7z\xbc\xaf'\x1c\x00\x04" + struct.pack('<I', S.zlib.crc32(fields)) + fields
+        check(S._build_synthetic_7z_for_listing(header, b'\x01')[0] is None)
+        check(S._parse_7z_start_header(header[:8] + bytes(4) + fields) is None)
+    popen = subprocess.Popen
+    hang = 'import time; time.sleep(60)'
+    oversized = 'import os,time; os.write(1, bytes(600000)); time.sleep(60)'
+    for script, timeout, cancel in [(hang, .25, False), (oversized, 5, False), (hang, 5, True)]:
+        children = []
+        def fake_tool(args, **kwargs):
+            check(args[1:-1] == ['l', '-slt', '-p-', '-bd', '-sccUTF-8', '--'])
+            paths = list(Path(kwargs['cwd']).iterdir())
+            check(paths == [Path(args[-1])])
+            child = popen([sys.executable, '-c', script], **kwargs)
+            children.append((child, paths[0].parent))
+            return child
+        with patch.object(S.subprocess, 'Popen', fake_tool), patch.object(S, 'ARCHIVE_7Z_TOOL_TIMEOUT', timeout):
+            start = time.monotonic()
+            def cancel_check():
+                if cancel and children:
+                    raise S.BrowseSessionCancelled()
+            try:
+                result, cacheable = S._list_7z_with_tool(b'header', cancel_check)
+                check(not cancel and result['coverage'] == 'unavailable' and not cacheable)
+            except S.BrowseSessionCancelled:
+                check(cancel)
+            check(time.monotonic() - start < 4)
+        check(children and all(proc.returncode and not path.exists() for proc, path in children))
 
 
 def main():

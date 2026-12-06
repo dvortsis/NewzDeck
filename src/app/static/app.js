@@ -4379,13 +4379,34 @@ function archiveSidecarCandidate(related=[]){
   const seg=item.a.segments[0];
   return {article:Number(seg.article),message_id:seg.message_id,filename:item.descriptor?.filename||''};
 }
+function archiveTailSegments(a,group){
+  const descriptor=binarySetDescriptor(a),family=descriptor?.family;
+  if(family!=='ZIP'&&family!=='7Z')return [];
+  let vol=a,highest=descriptor.order;
+  for(const {a:member,descriptor} of group?.members||[]){
+    if(descriptor.family!==family)continue;
+    if(family==='ZIP'&&descriptor.pattern==='zip_main'){vol=member;break}
+    if(family==='7Z'&&descriptor.order>highest){vol=member;highest=descriptor.order}
+  }
+  const total=Number(vol.segment_total||1);
+  const single=descriptor.pattern==='7z_split'&&vol!==a&&total===1;
+  if(!Number.isSafeInteger(total)||(!single&&total<2))return [];
+  const segment=part=>vol.segments?.find(s=>Number(s.part)===part&&
+    Number.isSafeInteger(Number(s.article))&&Number(s.article)>0&&typeof s.message_id==='string'&&s.message_id.trim());
+  const last=segment(total);
+  if(!last)return [];
+  return [total>2&&segment(total-1),last].filter(Boolean).map(s=>({
+    article:Number(s.article),message_id:s.message_id,part:Number(s.part),total,...(single?{split_volume:true}:{})
+  }));
+}
 function fetchArchiveContents(a,group,options,{background=false}={}){
   const sidecar=archiveSidecarCandidate(group?.related);
   const first=a.segments.find(s=>Number(s.part)===1)||(sidecar?a.segments[0]:null);
   if(!first?.article||!first?.message_id)return null;
+  const tail=archiveTailSegments(a,group);
   return api('/api/articles/archive-contents',browsePayload({provider_id:state.providerId,
     group:articleGroup(a),message_id:first.message_id,article:first.article,segment_total:Number(a.segment_total||1),
-    background,...(sidecar?{sidecar}:{}),
+    background,...(sidecar?{sidecar}:{}),...(tail.length?{tail_segments:tail}:{}),
   }),options);
 }
 function applyArchiveInspection(a,result){

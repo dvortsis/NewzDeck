@@ -12,6 +12,7 @@ import hashlib
 import html
 import io
 import json
+import lzma
 import math
 import mimetypes
 import os
@@ -26,6 +27,7 @@ import subprocess
 import ssl
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -260,6 +262,12 @@ ARCHIVE_INSPECTION_MAX_WAITING = 16
 ARCHIVE_INSPECTION_BG_WAIT_SECONDS = 0.75
 ARCHIVE_INSPECTION_CONNECT_TIMEOUT = 8.0
 ARCHIVE_INSPECTION_READ_TIMEOUT = 6.0
+ARCHIVE_TAIL_WIRE_LIMIT = 2 * 1024 * 1024
+ARCHIVE_TAIL_MAX_DECODED = 2 * 1024 * 1024
+ARCHIVE_7Z_MAX_HEADER_BYTES = 2 * 1024 * 1024
+ARCHIVE_7Z_MAX_SYNTHETIC_BYTES = 2 * 1024 * 1024
+ARCHIVE_7Z_TOOL_TIMEOUT = 5.0
+ARCHIVE_7Z_MAX_OUTPUT_BYTES = 512 * 1024
 _ARCHIVE_INSPECTION_GATE = threading.Condition()
 _archive_waiters = {False: deque(), True: deque()}
 _archive_active = 0
@@ -2837,13 +2845,22 @@ class NntpClient:
             if not sent:
                 self._send(command)
                 sent = True
+            tail_budget = getattr(self, '_tail_wire_remaining', None)
+            if tail_budget is not None:
+                remaining = min(remaining, tail_budget)
+                if remaining <= 0:
+                    return
             chunk = self.file.read1(min(remaining, 4096))
+            if tail_budget is not None:
+                self._tail_wire_remaining -= len(chunk)
             if not chunk:
                 raise NntpConnectionLost('Connection closed during archive inspection')
             remaining -= len(chunk)
             pending.extend(chunk)
             lines = pending.split(b'\n')
             pending = lines.pop()
+            if tail_budget is not None and len(pending) > 16384:
+                return
             for raw in lines:
                 yield raw.rstrip(b'\r')
 
@@ -2876,6 +2893,7 @@ class NntpClient:
         row = self._verified_archive_overview(article, message_id, deadline, cancel_check)
         if row is None:
             return None
+        self._archive_sample_filename = (row.get('media') or {}).get('filename', '')
         part = row.get('multipart') or {}
         if int(part.get('total') or 0) < 2 or part.get('part') != 1 or row['bytes'] <= ARCHIVE_HEADER_WIRE_LIMIT + 16 * 1024:
             return b''
@@ -2903,6 +2921,60 @@ class NntpClient:
             elif meta.get('begin') == 1 and meta.get('end'):
                 decoded.extend(_decode_yenc_data_line(line))
         return bytes(decoded)
+
+    def archive_tail_segment(self, article, message_id, *, expected_part, expected_total,
+                             allow_single_volume=False, wire_limit=ARCHIVE_TAIL_WIRE_LIMIT,
+                             read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT, cancel_check):
+        deadline = time.monotonic() + read_timeout
+        self._tail_wire_remaining = min(getattr(self, '_tail_wire_remaining', wire_limit), wire_limit, ARCHIVE_TAIL_WIRE_LIMIT)
+        row = self._verified_archive_overview(article, message_id, deadline, cancel_check)
+        if row is None:
+            return None
+        multipart = row.get('multipart') or {}
+        single = expected_part == expected_total == 1 and allow_single_volume
+        if ((expected_part <= 1 and not single) or multipart.get('part', 1) != expected_part
+                or multipart.get('total', 1) != expected_total):
+            return None
+        response = self._archive_probe_lines(f'BODY {message_id}', wire_limit, deadline, cancel_check)
+        if not next(response, b'').startswith(b'222 '):
+            return None
+        meta, decoded = {}, bytearray()
+        ended = False
+        for line in response:
+            if line == b'.':
+                if ended:
+                    return bytes(decoded), meta['begin'] - 1, meta['size']
+                break
+            if len(line) > 16384 or ended:
+                break
+            if line.startswith(b'..'):
+                line = line[1:]
+            if line.startswith(b'=ybegin ') and not meta:
+                _parse_yenc_begin(line, meta)
+                if (meta.get('size', 0) <= 0 or meta.get('part', 1) != expected_part
+                        or meta.get('total', expected_total) != expected_total):
+                    break
+                if single:
+                    meta.update(begin=1, end=meta['size'])
+            elif line.startswith(b'=ypart ') and 'size' in meta and not decoded:
+                _parse_yenc_part(line, meta)
+                if not 1 <= meta.get('begin', 0) <= meta.get('end', 0) <= meta['size']:
+                    break
+            elif line.startswith(b'=yend ') and 'end' in meta:
+                _parse_yenc_end(line, meta)
+                crc = meta.get('pcrc32') or (meta.get('crc32') if single else None)
+                ended = (len(decoded) == meta.get('end_size') == meta['end'] - meta['begin'] + 1
+                         and meta.get('end_part', expected_part) == expected_part
+                         and (not crc or int(crc, 16) == zlib.crc32(decoded)))
+                if not ended:
+                    break
+            elif 'end' in meta:
+                decoded.extend(_decode_yenc_data_line(line))
+                if len(decoded) > min(ARCHIVE_TAIL_MAX_DECODED, meta['end'] - meta['begin'] + 1):
+                    break
+            else:
+                break
+        return None
 
     def sidecar_sample(self, article: int, message_id: str, filename: str, cancel_check, *, read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT) -> bytes | None:
         """Read a strictly bounded single-article sidecar (PAR2/SFV/NFO <= 64 KB)."""
@@ -4836,52 +4908,148 @@ def _inspect_rar5_prefix(data: bytes) -> dict[str, Any]:
     }
 
 
+def _archive_directory(entries, source):
+    return {"names": list(dict.fromkeys(e["name"] for e in entries)), "entries": entries,
+            "source": source, "coverage": "complete", "encrypted": any(e["encrypted"] for e in entries),
+            "reason": ""}
+
+
+def _archive_tail_hints(data, target):
+    if 'tail_segments' not in data:
+        return []
+    hints = data['tail_segments']
+    if not isinstance(hints, list) or not 1 <= len(hints) <= 2:
+        raise ValueError('Expected one or two archive tail segments')
+    segments = []
+    for hint in hints:
+        if not isinstance(hint, dict):
+            raise ValueError('Invalid archive tail segment')
+        article, part, total = (hint.get(key) for key in ('article', 'part', 'total'))
+        raw_mid = hint.get('message_id')
+        mid = normalize_nzb_message_id(raw_mid) if isinstance(raw_mid, str) else ''
+        if (not all(type(n) is int for n in (article, part, total)) or not 0 < article < 2**63
+                or not 1 <= part <= total or not re.fullmatch(r'<[!-;=?-~]{1,250}>', mid)
+                or mid == target or (part == 1 and not (total == 1 and hint.get('split_volume') is True))):
+            raise ValueError('Invalid archive tail segment')
+        segments.append((article, mid, part, total))
+    segments.sort(key=lambda segment: segment[2], reverse=True)
+    total = segments[0][3]
+    if any(s[2:] != (total - i, total) for i, s in enumerate(segments)):
+        raise ValueError('Expected adjacent final archive segments')
+    return segments
+
+
+def _inspect_archive_tail(inspection_client, prefix, info, segments, check):
+    tail = b''
+    offset = volume_size = None
+    synthetic = None
+    with inspection_client() as client:
+        deadline = time.monotonic() + ARCHIVE_INSPECTION_READ_TIMEOUT
+        for article, mid, part, total in segments:
+            segment = client.archive_tail_segment(article, mid, expected_part=part, expected_total=total,
+                                                  allow_single_volume=info['source'] == '7-Zip header',
+                                                  read_timeout=deadline - time.monotonic(), cancel_check=check)
+            if segment is None:
+                return info, False
+            chunk, begin, size = segment
+            if (begin + len(chunk) != (size if offset is None else offset)
+                    or (volume_size is not None and volume_size != size)
+                    or len(chunk) + len(tail) > ARCHIVE_TAIL_MAX_DECODED):
+                return info, False
+            tail = chunk + tail
+            offset, volume_size = begin, size
+            if info['source'] == 'ZIP header':
+                directory = _inspect_zip_tail(tail, tail_offset=offset)
+                if directory['coverage'] == 'complete':
+                    return directory, True
+                if not directory.get('needs_more_tail'):
+                    return info, True
+            else:
+                synthetic, reason = _build_synthetic_7z_for_listing(prefix, tail)
+                if synthetic:
+                    break
+                if reason != 'need_more_tail':
+                    return info, True
+    if synthetic:
+        return _list_7z_with_tool(synthetic, check)
+    return info, True
+
+
+def _inspect_zip_tail(tail: bytes, *, tail_offset: int = 0) -> dict[str, Any]:
+    missing = {"coverage": "unavailable"}
+    more = {**missing, "needs_more_tail": True}
+    eocd = tail.rfind(b"PK\x05\x06")
+    if eocd < 0 or eocd + 22 > len(tail):
+        return more if tail_offset and len(tail) < 65557 else missing
+    count, cd_size, cd_offset, comment_size = struct.unpack_from("<HIIH", tail, eocd + 10)
+    if eocd + 22 + comment_size > len(tail):
+        return missing
+    if tail_offset and eocd < 20 and (cd_offset == 0xffffffff or cd_size == 0xffffffff or count == 0xffff):
+        return more
+    if eocd >= 20 and tail[eocd - 20:eocd - 16] == b"PK\x06\x07":
+        locator = eocd - 20
+        record = struct.unpack_from("<Q", tail, locator + 8)[0] - tail_offset
+        if record < 0:
+            return more
+        if record + 56 > locator or tail[record:record + 4] != b"PK\x06\x06":
+            return missing
+        if record + 12 + struct.unpack_from("<Q", tail, record + 4)[0] != locator:
+            return missing
+        count, cd_size, cd_offset = struct.unpack_from("<QQQ", tail, record + 32)
+        eocd = record
+    if not 0 < cd_size <= ARCHIVE_TAIL_MAX_DECODED:
+        return missing
+    rel = cd_offset - tail_offset
+    for pos in (rel, eocd - cd_size):
+        if 0 <= pos <= eocd - cd_size and tail[pos:pos + 4] == b"PK\x01\x02":
+            break
+    else:
+        return more if min(rel, eocd - cd_size) < 0 else missing
+    limit = pos + cd_size
+    entries, seen = [], set()
+    records = 0
+    while pos < limit:
+        if pos + 46 > limit or tail[pos:pos + 4] != b"PK\x01\x02":
+            return missing
+        flags, _, dos_time, dos_date = struct.unpack_from("<4H", tail, pos + 8)
+        size, name_len, extra_len, comment_len = struct.unpack_from("<I3H", tail, pos + 24)
+        start = pos + 46
+        extra = start + name_len
+        extra_end = extra + extra_len
+        pos = extra_end + comment_len
+        if pos > limit:
+            return missing
+        records += 1
+        raw = tail[start:extra]
+        if len(entries) >= 100 or raw.endswith((b"/", b"\\")):
+            continue
+        if size == 0xffffffff:
+            while extra + 4 <= extra_end:
+                tag, length = struct.unpack_from("<HH", tail, extra)
+                extra += 4
+                if extra + length > extra_end:
+                    return missing
+                if tag == 1 and length >= 8:
+                    size = struct.unpack_from("<Q", tail, extra)[0]
+                    break
+                extra += length
+            else:
+                return missing
+        path = _normalize_archive_entry_path(raw, "utf-8" if flags & 0x0800 else "cp437")
+        if path and path not in seen:
+            seen.add(path)
+            entries.append(_archive_entry_record(path, size, _dos_datetime_iso(dos_time, dos_date), bool(flags & 1)))
+    if records != count:
+        return missing
+    return _archive_directory(entries, "ZIP Central Directory")
+
+
 def _inspect_zip_prefix(data: bytes) -> dict[str, Any]:
+    directory = _inspect_zip_tail(data)
+    if directory["coverage"] == "complete":
+        return directory
     entries: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
-    eocd = data.rfind(b"PK\x05\x06")
-    if eocd >= 0 and eocd + 22 <= len(data):
-        try:
-            cd_size, cd_offset = struct.unpack_from("<II", data, eocd + 12)
-        except struct.error:
-            cd_size, cd_offset = 0, 0
-        if cd_size > 0 and cd_offset + cd_size <= eocd and data[cd_offset:cd_offset + 4] == b"PK\x01\x02":
-            pos = cd_offset
-            limit = cd_offset + cd_size
-            while pos + 46 <= limit and len(entries) < 100:
-                if data[pos:pos + 4] != b"PK\x01\x02":
-                    break
-                flags = int(struct.unpack_from("<H", data, pos + 8)[0])
-                dos_time = int(struct.unpack_from("<H", data, pos + 12)[0])
-                dos_date = int(struct.unpack_from("<H", data, pos + 14)[0])
-                uncomp_size = int(struct.unpack_from("<I", data, pos + 24)[0])
-                name_size = int(struct.unpack_from("<H", data, pos + 28)[0])
-                extra_size = int(struct.unpack_from("<H", data, pos + 30)[0])
-                comment_size = int(struct.unpack_from("<H", data, pos + 32)[0])
-                name_start = pos + 46
-                name_end = name_start + name_size
-                if name_end > limit:
-                    break
-                raw_name = data[name_start:name_end]
-                encoding = "utf-8" if (flags & 0x0800) else "cp437"
-                if not raw_name.endswith((b"/", b"\\")):
-                    path = _normalize_archive_entry_path(raw_name, encoding)
-                    if path and path not in seen_paths:
-                        seen_paths.add(path)
-                        mtime = _dos_datetime_iso(dos_time, dos_date)
-                        entries.append(_archive_entry_record(path, uncomp_size, mtime, bool(flags & 0x0001)))
-                pos = name_end + extra_size + comment_size
-            if entries:
-                names = list(dict.fromkeys(entry["name"] for entry in entries if entry.get("name")))
-                return {
-                    "names": names,
-                    "entries": entries,
-                    "source": "ZIP Central Directory",
-                    "coverage": "complete",
-                    "encrypted": any(entry.get("encrypted") for entry in entries),
-                    "reason": "",
-                }
-
     pos = 0
     signature = b"PK\x03\x04"
     while len(entries) < 100:
@@ -4924,6 +5092,193 @@ def _inspect_zip_prefix(data: bytes) -> dict[str, Any]:
         "encrypted": any(entry.get("encrypted") for entry in entries),
         "reason": "" if entries else "No file list was found within the header sample.",
     }
+
+
+def _parse_7z_start_header(prefix: bytes):
+    if (len(prefix) < 32 or not prefix.startswith(b"7z\xbc\xaf'\x1c") or prefix[6] != 0
+            or zlib.crc32(prefix[12:32]) != struct.unpack_from('<I', prefix, 8)[0]):
+        return None
+    offset, size, crc = struct.unpack_from('<QQI', prefix, 12)
+    if 0 < size <= ARCHIVE_7Z_MAX_HEADER_BYTES:
+        return offset, size, crc
+    return None
+
+
+def _read_7z_vint(data, pos):
+    first = data[pos]
+    pos += 1
+    value, mask = 0, 0x80
+    for i in range(8):
+        if not first & mask:
+            return value | ((first & (mask - 1)) << (8 * i)), pos
+        value |= data[pos] << (8 * i)
+        pos += 1
+        mask >>= 1
+    return value, pos
+
+
+def _build_synthetic_7z_for_listing(start_header: bytes, tail: bytes) -> tuple[bytes | None, str]:
+    header = _parse_7z_start_header(start_header)
+    if not header:
+        return None, "invalid_header"
+    offset, size, crc = header
+    if len(tail) < size:
+        return None, "need_more_tail"
+    end = tail[-size:]
+    if zlib.crc32(end) != crc:
+        return None, "invalid_header"
+    packed = b''
+    if end.startswith(b'\x17\x06'):
+        try:
+            pack_pos, after_pos = _read_7z_vint(end, 2)
+            count, pos = _read_7z_vint(end, after_pos)
+            if not 1 <= count <= 16 or end[pos] != 9:
+                return None, "invalid_header"
+            total = 0
+            pos += 1
+            for _ in range(count):
+                length, pos = _read_7z_vint(end, pos)
+                total += length
+        except IndexError:
+            return None, "invalid_header"
+        delta = offset - pack_pos
+        if not 0 < total <= min(delta, ARCHIVE_7Z_MAX_HEADER_BYTES):
+            return None, "invalid_header"
+        if delta + size > ARCHIVE_TAIL_MAX_DECODED:
+            return None, "header_too_large"
+        start = len(tail) - size - delta
+        if start < 0:
+            return None, "need_more_tail"
+        packed = tail[start:start + total]
+        end = end[:2] + b'\x00' + end[after_pos:]
+    elif end[0] != 1:
+        return None, "invalid_header"
+    if 32 + len(packed) + len(end) > ARCHIVE_7Z_MAX_SYNTHETIC_BYTES:
+        return None, "header_too_large"
+    fields = struct.pack('<QQI', len(packed), len(end), zlib.crc32(end))
+    return start_header[:8] + struct.pack('<I', zlib.crc32(fields)) + fields + packed + end, ""
+
+
+def _compact_7z_listing_streams(archive: bytes) -> bytes:
+    """7-Zip checks that MainStreamsInfo fits the file, even for list-only mode."""
+    header = _parse_7z_start_header(archive)
+    if not header:
+        return archive
+    offset, size, crc = header
+    end = archive[32 + offset:]
+    if len(end) != size or zlib.crc32(end) != crc:
+        return archive
+    try:
+        if end.startswith(b'\x17\x06\x00\x01\x09'):
+            # The usual 7z metadata codec is one LZMA stream. Leave other
+            # encodings (including encrypted headers) to the installed tool.
+            packed_size, pos = _read_7z_vint(end, 5)
+            folder = b'\x00\x07\x0b\x01\x00\x01\x23\x03\x01\x01\x05'
+            if packed_size != offset or not end.startswith(folder, pos):
+                return archive
+            pos += len(folder)
+            props, dictionary = struct.unpack_from('<BI', end, pos)
+            if props >= 225 or dictionary > ARCHIVE_7Z_MAX_HEADER_BYTES or end[pos + 5] != 12:
+                return archive
+            unpacked, pos = _read_7z_vint(end, pos + 6)
+            if not 0 < unpacked <= ARCHIVE_7Z_MAX_HEADER_BYTES:
+                return archive
+            decoder = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=[{
+                'id': lzma.FILTER_LZMA1, 'lc': props % 9, 'lp': props // 9 % 5,
+                'pb': props // 45, 'dict_size': max(4096, dictionary)}])
+            # Raw 7z LZMA streams can omit the end marker. The folder's
+            # declared unpacked length delimits the directory in that case.
+            directory = decoder.decompress(archive[32:32 + offset], max_length=unpacked)
+            if len(directory) != unpacked:
+                return archive
+            if end[pos:] != b'\x00\x00':
+                if end[pos:] != b'\x0a\x01' + struct.pack('<I', zlib.crc32(directory)) + b'\x00\x00':
+                    return archive
+        else:
+            directory = end
+
+        # Only the packed lengths and positions of the omitted payload change.
+        # Unpacked lengths, names, attributes and encryption flags stay intact.
+        if not directory.startswith(b'\x01\x04\x06'):
+            return archive
+        _, count_start = _read_7z_vint(directory, 3)
+        count, pos = _read_7z_vint(directory, count_start)
+        if not 1 <= count <= 4096 or directory[pos] != 9:
+            return archive
+        sizes_start = pos + 1
+        pos = sizes_start
+        for _ in range(count):
+            _, pos = _read_7z_vint(directory, pos)
+        compact = directory[:3] + b'\x00' + directory[count_start:sizes_start] + b'\x01' * count + directory[pos:]
+        if 32 + count + len(compact) > ARCHIVE_7Z_MAX_SYNTHETIC_BYTES:
+            return archive
+        fields = struct.pack('<QQI', count, len(compact), zlib.crc32(compact))
+        return archive[:8] + struct.pack('<I', zlib.crc32(fields)) + fields + bytes(count) + compact
+    except (IndexError, ValueError, struct.error, lzma.LZMAError):
+        return archive
+
+
+def _list_7z_with_tool(synthetic_7z: bytes, cancel_check) -> tuple[dict[str, Any], bool]:
+    failure = {"names": [], "entries": [], "source": "7-Zip header", "coverage": "unavailable",
+               "encrypted": False, "reason": "7-Zip could not list this bounded archive header."}
+    tool = _sevenzip_path()
+    if not tool:
+        return {**failure, "reason": "Install 7-Zip to list compressed 7z archive contents."}, False
+    if len(synthetic_7z) > ARCHIVE_7Z_MAX_SYNTHETIC_BYTES:
+        return failure, False
+    output = bytearray()
+    overflow = threading.Event()
+    try:
+        with tempfile.TemporaryDirectory(prefix="nd-7zlist-") as directory:
+            path = Path(directory) / "header.7z"
+            path.write_bytes(_compact_7z_listing_streams(synthetic_7z))
+            cancel_check()
+            with subprocess.Popen([tool, "l", "-slt", "-p-", "-bd", "-sccUTF-8", "--", str(path)],
+                                  cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+                def read_output():
+                    while chunk := proc.stdout.read1(8192):
+                        if len(output) + len(chunk) > ARCHIVE_7Z_MAX_OUTPUT_BYTES:
+                            overflow.set()
+                            return
+                        output.extend(chunk)
+
+                reader = threading.Thread(target=read_output, daemon=True)
+                deadline = time.monotonic() + ARCHIVE_7Z_TOOL_TIMEOUT
+                reader.start()
+                try:
+                    while reader.is_alive() or proc.poll() is None:
+                        cancel_check()
+                        if overflow.is_set() or time.monotonic() >= deadline:
+                            return failure, False
+                        time.sleep(0.02)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait()
+                    reader.join()
+                if overflow.is_set():
+                    return failure, False
+    except OSError:
+        return failure, False
+    listing = output.decode('utf-8', errors='replace').replace('\r\n', '\n')
+    if proc.returncode:
+        if 'password' in listing.lower():
+            return {**failure, "coverage": "password_required", "encrypted": True,
+                    "reason": "7-Zip headers are encrypted. Enter the archive password when extracting."}, True
+        return failure, False
+    entries = []
+    for block in listing.partition('\n----------\n')[2].split('\n\n'):
+        fields = dict(line.split(' = ', 1) for line in block.splitlines() if ' = ' in line)
+        path = _normalize_archive_entry_path(fields.get('Path', ''))
+        if not path or fields.get('Folder') == '+' or fields.get('Attributes', '').startswith('D'):
+            continue
+        size = fields.get('Size', '')
+        entries.append(_archive_entry_record(path, int(size) if re.fullmatch(r'[0-9]{1,20}', size) else None,
+                                             fields.get('Modified', ''), fields.get('Encrypted') == '+'))
+        if len(entries) == 100:
+            break
+    return (_archive_directory(entries, "7-Zip directory"), True) if entries else (failure, False)
 
 
 def _inspect_7z_prefix(data: bytes) -> dict[str, Any]:
@@ -6108,7 +6463,7 @@ def _load_archive_contents_locked():
         if not isinstance(row, dict):
             continue
         key, payload = row.get('key'), row.get('payload')
-        if (isinstance(key, list) and len(key) in (1, 3) and all(isinstance(k, str) for k in key)
+        if (isinstance(key, list) and len(key) in (1, 3, 4, 5, 6) and all(isinstance(k, str) for k in key)
                 and isinstance(payload, dict) and isinstance(payload.get('coverage'), str)
                 and isinstance(row.get('ts'), (float, int)) and _archive_contents_fresh(row, now)):
             _ARCHIVE_CONTENTS_CACHE[tuple(key)] = {'payload': payload, 'ts': row['ts']}
@@ -17659,12 +18014,18 @@ class AppHandler(SimpleHTTPRequestHandler):
             and Path(sidecar_filename).suffix.casefold() in {'.par2', '.sfv', '.nfo', '.txt'}
         )
         cache_key = (target, sidecar_target, sidecar_filename.casefold()) if valid_sidecar else (target,)
+        segments = _archive_tail_hints(data, target)
+        if segments:
+            cache_key += ('tail', *(s[1] for s in segments))
         with _ARCHIVE_CONTENTS_LOCK:
             _load_archive_contents_locked()
-            entry = _ARCHIVE_CONTENTS_CACHE.get(cache_key)
+            base = _ARCHIVE_CONTENTS_CACHE.get((target,))
+            lookup = ((target,) if segments and base and base['payload'].get('coverage') == 'complete'
+                      and _archive_contents_fresh(base, time.time()) else cache_key)
+            entry = _ARCHIVE_CONTENTS_CACHE.get(lookup)
             cached_payload = None
             if entry and _archive_contents_fresh(entry, time.time()):
-                _ARCHIVE_CONTENTS_CACHE.move_to_end(cache_key)
+                _ARCHIVE_CONTENTS_CACHE.move_to_end(lookup)
                 cached_payload = entry['payload']
         if cached_payload is not None:
             check()
@@ -17678,8 +18039,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             stack.callback(_release_archive_inspection, background=background)
             cacheable = True
 
-            def sample_metadata(sidecar_first):
-                nonlocal cacheable
+            @contextmanager
+            def inspection_client():
                 # A bounded BODY read can leave unread lines. Close this connection
                 # before sending any new OVER or BODY command.
                 check()
@@ -17690,17 +18051,38 @@ class AppHandler(SimpleHTTPRequestHandler):
                     with check.track(client), _track_interactive_client(provider_id, client):
                         client.connect(cancel_check=check)
                         client.group(group)
-                        if sidecar_first:
-                            raw = client.sidecar_sample(sidecar_article, sidecar_target, sidecar_filename, check,
-                                                        read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT)
-                            cacheable = cacheable and raw is not None
-                            return _inspect_sidecar_bytes(raw or b'', sidecar_filename)
-                        raw = client.archive_header_sample(article, target, check, read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT)
-                        cacheable = cacheable and raw is not None
-                        return _inspect_archive_prefix(raw or b'')
+                        yield client
                 finally:
                     client.abort()
                     client.close()
+
+            def sample_metadata(sidecar_first):
+                nonlocal cacheable
+                with inspection_client() as client:
+                    if sidecar_first:
+                        raw = client.sidecar_sample(sidecar_article, sidecar_target, sidecar_filename, check,
+                                                    read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT)
+                        cacheable = cacheable and raw is not None
+                        return _inspect_sidecar_bytes(raw or b'', sidecar_filename)
+                    raw = client.archive_header_sample(article, target, check, read_timeout=ARCHIVE_INSPECTION_READ_TIMEOUT)
+                cacheable = cacheable and raw is not None
+                info = _inspect_archive_prefix(raw or b'')
+                # A split ZIP's final .zip volume can begin in the middle of a file.
+                if (segments and raw and not info['source']
+                        and getattr(client, '_archive_sample_filename', '').lower().endswith('.zip')):
+                    info = {**info, 'source': 'ZIP header'}
+                if (segments and info['coverage'] not in ('complete', 'password_required')
+                        and (info['source'] == 'ZIP header' or
+                             (info['source'] == '7-Zip header' and _parse_7z_start_header(raw)))):
+                    try:
+                        info, tail_cacheable = _inspect_archive_tail(inspection_client, raw, info, segments, check)
+                        cacheable = cacheable and tail_cacheable
+                    except ConnectionSlotBusy:
+                        raise
+                    except (OSError, NntpError, ValueError):
+                        check()
+                        cacheable = False
+                return info
 
             sidecar_info = {}
             if valid_sidecar:
