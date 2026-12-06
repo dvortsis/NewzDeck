@@ -173,10 +173,12 @@ async function api(path, body=null, options={}){
   const browseSignal=externalSignal&&externalSignal===state.browseAbortController?.signal;
   if(browseSignal){state.browseRequestsInFlight=(state.browseRequestsInFlight||0)+1;updateBrowseStop()}
   try{
-    const r = await fetch(path, opts); let data={}; try{data=await r.json()}catch{}
+    const r = await fetch(path, opts);
+    if(r.ok && options.readResponse)return await options.readResponse(r);
+    let data={}; try{data=await r.json()}catch{}
     if(!r.ok)throw apiFailure(path,r.status,data);return data;
   }catch(e){
-    if(e?.name==='AbortError'){if(externalSignal?.aborted){const err=new Error('Browsing request superseded.');err.code='browse-cancelled';throw err}const err=new Error(options?.timeoutMessage||'Request timed out. NewzDeck stopped waiting so the interface can recover.');err.code='ui-timeout';throw err}
+    if(e?.name==='AbortError'||controller?.signal.aborted){if(externalSignal?.aborted){const err=new Error('Browsing request superseded.');err.code='browse-cancelled';throw err}const err=new Error(options?.timeoutMessage||'Request timed out. NewzDeck stopped waiting so the interface can recover.');err.code='ui-timeout';throw err}
     if(e instanceof Error&&!e?.status)e.message=friendlyTransportErrorMessage(e.message,path,'network');
     throw e;
   }finally{
@@ -3839,19 +3841,78 @@ function nameResolutionResultRenderPolicy(){const manual=!!state.nameResolutionR
 function flushNameResolutionResultRender(){if(state.nameResolutionResultRenderTimer){clearTimeout(state.nameResolutionResultRenderTimer);state.nameResolutionResultRenderTimer=null}if(!state.nameResolutionResultRenderDirty)return false;const group=state.nameResolutionResultRenderGroup,provider=state.nameResolutionResultRenderProvider,batches=Math.max(1,Number(state.nameResolutionResultRenderBatches||1)),firstAt=Number(state.nameResolutionResultRenderFirstAt||Date.now()),waitMs=Math.max(0,Date.now()-firstAt);state.nameResolutionResultRenderDirty=false;state.nameResolutionResultRenderBatches=0;state.nameResolutionResultRenderGroup='';state.nameResolutionResultRenderProvider='';state.nameResolutionResultRenderFirstAt=0;state.nameResolutionResultRenderManual=false;if(group!==state.selectedGroup||provider!==state.providerId||state.searchMode)return false;renderArticles({preserveScroll:true,reason:'name-resolution-batched-result'});perfRecord('name_resolution_batch',batches,true,{reason:batches>1?'coalesced':'single'});perfRecord('name_resolution_render_wait',waitMs,true,{reason:batches>1?'coalesced':'single'});return true}
 function scheduleNameResolutionResultRenderFlush(){if(!state.nameResolutionResultRenderDirty)return false;const policy=nameResolutionResultRenderPolicy(),target=policy.target,age=Math.max(0,Date.now()-Number(state.nameResolutionResultRenderFirstAt||Date.now()));if(state.nameResolutionResultRenderBatches>=target||age>=policy.maxMs)return flushNameResolutionResultRender();if(state.nameResolutionResultRenderTimer)clearTimeout(state.nameResolutionResultRenderTimer);const delay=age<policy.softMs?policy.softMs-age:Math.min(250,policy.maxMs-age);state.nameResolutionResultRenderTimer=setTimeout(()=>{state.nameResolutionResultRenderTimer=null;scheduleNameResolutionResultRenderFlush()},Math.max(50,Math.ceil(delay)));return false}
 function queueNameResolutionResultRender({manual=false}={}){const group=state.selectedGroup,provider=state.providerId;if(!group)return false;if((state.nameResolutionResultRenderGroup&&state.nameResolutionResultRenderGroup!==group)||(state.nameResolutionResultRenderProvider&&state.nameResolutionResultRenderProvider!==provider))clearNameResolutionResultRenderQueue();if(!state.nameResolutionResultRenderDirty){state.nameResolutionResultRenderFirstAt=Date.now();state.nameResolutionResultRenderManual=!!manual}else if(manual)state.nameResolutionResultRenderManual=true;state.nameResolutionResultRenderGroup=group;state.nameResolutionResultRenderProvider=provider;state.nameResolutionResultRenderDirty=true;state.nameResolutionResultRenderBatches=Math.max(0,Number(state.nameResolutionResultRenderBatches||0))+1;return scheduleNameResolutionResultRenderFlush()}
+async function resolveNamesStream(payload, options, onItem){
+  const path='/api/articles/resolve-names';
+  return api(path,{...payload,stream:true},{...options,async readResponse(res){
+    if(!res.headers?.get?.('Content-Type')?.includes('ndjson') || !res.body?.getReader)return res.json();
+    const reader=res.body.getReader(), decoder=new TextDecoder(), results=[];
+    let buffer='', summary;
+    function consume(line){
+      if(!line.trim())return;
+      const msg=JSON.parse(line);
+      if(msg.type==='item'){
+        results.push(msg.result);
+        onItem(msg.result);
+      }else if(msg.type==='done'){
+        const {type,...counts}=msg;
+        summary=counts;
+      }else if(msg.type==='error'){
+        throw apiFailure(path,msg.error_code==='browse_cancelled'?422:500,msg);
+      }
+    }
+    try{
+      for(;;){
+        const {value,done}=await reader.read();
+        buffer+=decoder.decode(value,{stream:!done});
+        const lines=buffer.split('\n');
+        buffer=lines.pop();
+        for(const line of lines)consume(line);
+        if(done)break;
+      }
+      consume(buffer);
+      if(!summary)throw new Error('Name resolution stream ended before the batch finished.');
+      return {...summary,results,streamed:true};
+    }catch(error){
+      await reader.cancel().catch(()=>{});
+      throw error;
+    }finally{
+      reader.releaseLock();
+    }
+  }});
+}
 async function resolveObfuscatedNames({manual=false}={}){
   if(state.nameResolutionInFlight||!state.selectedGroup)return;if(state.smartBinaryPending){if(manual)toast('NewzDeck is finishing package reconstruction first. Filename resolution will start automatically when that pass completes.');return}const session=activeBrowseSession,group=state.selectedGroup,providerId=state.providerId;
+  const current=()=>session===activeBrowseSession&&group===state.selectedGroup&&providerId===state.providerId;
+  const received=new Set();
+  async function requestBatch(candidates,timeoutMessage){
+    received.clear();
+    const data=await resolveNamesStream(browsePayload({provider_id:providerId,group,items:candidates.map(nameResolutionPayload)}),
+      browseRequestOptions({timeoutMs:75000,timeoutMessage}),result=>{
+        if(!current())return;
+        applyNameResolutionResults([result]);
+        received.add(result.client_key);
+        queueNameResolutionResultRender({manual});
+      });
+    if(current()){
+      if(!data.results?.length)updateNameResolutionActivityDomInPlace();
+      else if(!data.streamed){
+        applyNameResolutionResults(data.results);
+        queueNameResolutionResultRender({manual});
+      }
+    }
+    return data;
+  }
   if(manual){
     const initial=nameResolutionCandidates({manual:true,limit:Number.MAX_SAFE_INTEGER});if(!initial.length){toast('No unresolved loaded posts need a name probe.','success');return}
-    let requested=0,resolved=0,changed=0,failedBatches=0,transientRounds=0;state.nameResolutionInFlight=true;updateNameResolutionActivityDomInPlace();
+    let requested=0,resolved=0,failedBatches=0,transientRounds=0;state.nameResolutionInFlight=true;updateNameResolutionActivityDomInPlace();
     try{
       while(session===activeBrowseSession&&group===state.selectedGroup&&providerId===state.providerId){
         const now=Date.now();if(state.nameResolutionBackoffUntil>now)await new Promise(r=>setTimeout(r,Math.min(9000,state.nameResolutionBackoffUntil-now+75)));
         if(session!==activeBrowseSession)return;
         const candidates=nameResolutionCandidates({manual:true,limit:12});if(!candidates.length){if(state.nameResolutionDeferred.size&&transientRounds<4){transientRounds++;await new Promise(r=>setTimeout(r,600));continue}break}for(const a of candidates)state.nameResolutionAttempted.add(nameResolutionKey(a));requested+=candidates.length;updateNameResolutionActivityDomInPlace();
         try{
-          const data=await api('/api/articles/resolve-names',browsePayload({provider_id:providerId,group,items:candidates.map(nameResolutionPayload)}),browseRequestOptions({timeoutMs:75000,timeoutMessage:'Name resolution took too long. NewzDeck will retry this batch instead of marking the remaining files unavailable.'}));if(session!==activeBrowseSession||group!==state.selectedGroup||providerId!==state.providerId)return;resolved+=Number(data.resolved||0);const results=data.results||[];changed+=applyNameResolutionResults(results);if(results.length)queueNameResolutionResultRender({manual:true});else updateNameResolutionActivityDomInPlace();const transient=Number(data.retryable||0);if(transient){transientRounds++;const seconds=Math.max(2,Number(data.backoff_seconds||5));state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+seconds*1000);updateNameResolutionActivityDomInPlace();if(transientRounds>=4){toast('The provider is temporarily refusing or timing out on filename probes. NewzDeck paused instead of marking later files unavailable; it will retry automatically.');break}await new Promise(r=>setTimeout(r,seconds*1000+75));continue}transientRounds=0;
-        }catch(e){if(session!==activeBrowseSession||e.code==='browse-cancelled')return;failedBatches++;for(const a of candidates){const key=nameResolutionKey(a);state.nameResolutionAttempted.delete(key);state.nameResolutionDeferred.set(key,{message:String(e?.message||'Filename probe failed'),until:Date.now()+5000,code:'request_error'})}state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+5000);transientRounds++;queueNameResolutionResultRender({manual:true});if(transientRounds>=4)break}
+          const data=await requestBatch(candidates,'Name resolution took too long. NewzDeck will retry this batch instead of marking the remaining files unavailable.');if(!current())return;resolved+=Number(data.resolved||0);const transient=Number(data.retryable||0);if(transient){transientRounds++;const seconds=Math.max(2,Number(data.backoff_seconds||5));state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+seconds*1000);updateNameResolutionActivityDomInPlace();if(transientRounds>=4){toast('The provider is temporarily refusing or timing out on filename probes. NewzDeck paused instead of marking later files unavailable; it will retry automatically.');break}await new Promise(r=>setTimeout(r,seconds*1000+75));continue}transientRounds=0;
+        }catch(e){if(!current()||e.code==='browse-cancelled')return;failedBatches++;for(const a of candidates){if(received.has(articleKey(a)))continue;const key=nameResolutionKey(a);state.nameResolutionAttempted.delete(key);state.nameResolutionDeferred.set(key,{message:String(e?.message||'Filename probe failed'),until:Date.now()+5000,code:'request_error'})}state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+5000);transientRounds++;queueNameResolutionResultRender({manual:true});if(transientRounds>=4)break}
         await new Promise(r=>setTimeout(r,60));
       }
       if(group===state.selectedGroup&&providerId===state.providerId){const prefix=`${providerId}|${group}|`,unavailable=[...state.nameResolutionFailures.keys()].filter(k=>k.startsWith(prefix)).length,deferred=[...state.nameResolutionDeferred.keys()].filter(k=>k.startsWith(prefix)).length,classifications=[...state.nameResolutionClassifications.entries()].filter(([k])=>k.startsWith(prefix)).map(([,v])=>v),opaque=classifications.filter(v=>v.kind==='opaque').length,noFilename=classifications.filter(v=>v.kind==='not_supplied').length,articleUnavailable=classifications.filter(v=>v.kind==='article_unavailable').length;const message=`Name resolution pass • ${resolved.toLocaleString()} resolved${opaque?` • ${opaque.toLocaleString()} obfuscated yEnc name${opaque===1?'':'s'}`:''}${noFilename?` • ${noFilename.toLocaleString()} with no yEnc filename`:''}${articleUnavailable?` • ${articleUnavailable.toLocaleString()} article-unavailable`:''}${unavailable?` • ${unavailable.toLocaleString()} other unavailable`:''}${deferred?` • ${deferred.toLocaleString()} deferred for retry`:''}${failedBatches?` • ${failedBatches.toLocaleString()} request error${failedBatches===1?'':'s'}`:''}.`;toast(message,resolved||opaque?'success':failedBatches?'error':'');}
@@ -3859,7 +3920,7 @@ async function resolveObfuscatedNames({manual=false}={}){
     return;
   }
   const now=Date.now();if(state.nameResolutionBackoffUntil>now){scheduleObfuscatedNameResolution();return}
-  const next=automaticNameResolutionCandidates(8),candidates=next.items;if(!candidates.length)return;for(const a of candidates)state.nameResolutionAttempted.add(nameResolutionKey(a));if(next.budgeted)state.nameResolutionAutoRemaining=Math.max(0,state.nameResolutionAutoRemaining-candidates.length);state.nameResolutionInFlight=true;updateNameResolutionActivityDomInPlace();try{const data=await api('/api/articles/resolve-names',browsePayload({provider_id:providerId,group,items:candidates.map(nameResolutionPayload)}),browseRequestOptions({timeoutMs:75000,timeoutMessage:'Name resolution took too long. NewzDeck will retry this batch.'}));if(session!==activeBrowseSession||group!==state.selectedGroup||providerId!==state.providerId)return;const results=data.results||[];applyNameResolutionResults(results);if(results.length)queueNameResolutionResultRender();else updateNameResolutionActivityDomInPlace();if(Number(data.retryable||0)){const seconds=Math.max(2,Number(data.backoff_seconds||5));state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+seconds*1000)}}catch(e){if(session!==activeBrowseSession||e.code==='browse-cancelled')return;for(const a of candidates){const key=nameResolutionKey(a);state.nameResolutionAttempted.delete(key);state.nameResolutionDeferred.set(key,{message:String(e?.message||'Filename probe failed'),until:Date.now()+5000,code:'request_error'})}state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+5000);queueNameResolutionResultRender()}finally{state.nameResolutionInFlight=false;if(group===state.selectedGroup){updateNameResolutionActivityDomInPlace();scheduleObfuscatedNameResolution()}}
+  const next=automaticNameResolutionCandidates(8),candidates=next.items;if(!candidates.length)return;for(const a of candidates)state.nameResolutionAttempted.add(nameResolutionKey(a));if(next.budgeted)state.nameResolutionAutoRemaining=Math.max(0,state.nameResolutionAutoRemaining-candidates.length);state.nameResolutionInFlight=true;updateNameResolutionActivityDomInPlace();try{const data=await requestBatch(candidates,'Name resolution took too long. NewzDeck will retry this batch.');if(!current())return;if(Number(data.retryable||0)){const seconds=Math.max(2,Number(data.backoff_seconds||5));state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+seconds*1000)}}catch(e){if(!current()||e.code==='browse-cancelled')return;for(const a of candidates){if(received.has(articleKey(a)))continue;const key=nameResolutionKey(a);state.nameResolutionAttempted.delete(key);state.nameResolutionDeferred.set(key,{message:String(e?.message||'Filename probe failed'),until:Date.now()+5000,code:'request_error'})}state.nameResolutionBackoffUntil=Math.max(state.nameResolutionBackoffUntil,Date.now()+5000);queueNameResolutionResultRender()}finally{state.nameResolutionInFlight=false;if(group===state.selectedGroup){updateNameResolutionActivityDomInPlace();scheduleObfuscatedNameResolution()}}
 }
 
 function binaryNameResolutionInfo(members){

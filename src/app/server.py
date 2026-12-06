@@ -41,7 +41,7 @@ import traceback
 import zipfile
 import xml.etree.ElementTree as ET
 from collections import Counter, deque, OrderedDict
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -6030,41 +6030,57 @@ def _resolve_article_name_task(*args, **kwargs) -> dict[str, Any]:
         # Leave this thread's connection for the next name or thumbnail; it closes when idle.
         _arm_preview_worker_idle_close()
 
-def resolve_article_names(provider_id: str, group: str, items: list[dict[str, Any]], *, download_fallback: bool = False, cancel_check=None) -> dict[str, Any]:
+def resolve_article_names(provider_id: str, group: str, items: list[dict[str, Any]], *, download_fallback: bool = False, cancel_check=None, on_result=None) -> dict[str, Any]:
     provider = provider_by_id(provider_id)
     limited = [dict(item) for item in items[:12] if isinstance(item, dict)]
     options = {"cancel_check": cancel_check} if cancel_check is not None else {}
-    future_items = [(NAME_RESOLUTION_EXECUTOR.submit(_resolve_article_name_task, provider, provider_id, group, item, **options), item) for item in limited]
-    futures = [future for future, _ in future_items]
-    done, pending = wait(futures, timeout=70)
-    results: list[dict[str, Any]] = []
-    for future, item in future_items:
-        if future not in done:
-            future.cancel()
-            results.append({
-                "client_key": str(item.get("client_key") or ""), "resolved": False,
-                "error": "Provider timed out during filename probing", "code": "timeout",
-                "retryable": True, "deferred": True, "backoff_seconds": 5,
-            })
-            continue
-        try:
-            results.append(future.result())
-        except Exception as exc:
-            failure = classify_nntp_failure(exc)
-            results.append(_name_probe_failure(str(item.get("client_key") or ""), failure))
-    pending_cache = [(str(result.pop("_cache_key")), dict(result.pop("_cache_entry"))) for result in results if result.get("_cache_key") and isinstance(result.get("_cache_entry"), dict)]
-    with _BROWSE_SESSION_LOCK:
-        if cancel_check is not None:
-            cancel_check()
-        _store_name_resolution_entries(pending_cache)
-    if download_fallback:
-        by_key = {str(item.get("client_key") or ""): item for item in limited}
-        for result in results:
-            if result.get("resolved"):
-                continue
-            item = by_key.get(str(result.get("client_key") or ""), {})
+    if cancel_check is not None:
+        cancel_check()
+    pending = {NAME_RESOLUTION_EXECUTOR.submit(_resolve_article_name_task, provider, provider_id, group, item, **options): index
+               for index, item in enumerate(limited)}
+    by_index = {}
+
+    def publish(index, result):
+        with _BROWSE_SESSION_LOCK:
+            if cancel_check is not None:
+                cancel_check()
+            cache_key = result.pop("_cache_key", None)
+            entry = result.pop("_cache_entry", None)
+            if cache_key and isinstance(entry, dict):
+                _store_name_resolution_entries([(cache_key, entry)])
+        if download_fallback and not result.get("resolved"):
+            item = limited[index]
             fallback_item = {**item, "raw_yenc_name": str(result.get("raw_yenc_name") or item.get("raw_yenc_name") or "")}
             result["fallback_media"] = _generated_unresolved_media(provider_id, group, fallback_item)
+        by_index[index] = result
+        if on_result is not None:
+            on_result(result)
+
+    try:
+        completed = as_completed(pending, timeout=70)
+        while pending:
+            try:
+                future = next(completed)
+            except TimeoutError:
+                break
+            index = pending.pop(future)
+            try:
+                result = future.result()
+            except BrowseSessionCancelled:
+                raise
+            except Exception as exc:
+                result = _name_probe_failure(str(limited[index].get("client_key") or ""), classify_nntp_failure(exc))
+            publish(index, result)
+    finally:
+        for future in pending:
+            future.cancel()
+    for index in pending.values():
+        publish(index, {
+            "client_key": str(limited[index].get("client_key") or ""), "resolved": False,
+            "error": "Provider timed out during filename probing", "code": "timeout",
+            "retryable": True, "deferred": True, "backoff_seconds": 5,
+        })
+    results = [by_index[index] for index in range(len(limited))]
     resolved = sum(1 for result in results if result.get("resolved"))
     retryable = sum(1 for result in results if bool(result.get("retryable")))
     opaque_names = sum(1 for result in results if str(result.get("code") or "") == "opaque_yenc_name")
@@ -18277,17 +18293,54 @@ class AppHandler(SimpleHTTPRequestHandler):
             )
 
     def article_name_resolution_api(self, data: dict[str, Any]):
+        streaming = data.get("stream") is True
         provider_id = str(data.get("provider_id", ""))
         group = str(data.get("group", "")).strip()
-        items = data.get("items") or []
+        items = data.get("items") if streaming else data.get("items") or []
         if not provider_id or not group:
             raise ValueError("Provider and newsgroup are required")
-        if not isinstance(items, list):
+        if not isinstance(items, list) or (streaming and any(not isinstance(item, dict) for item in items)):
             raise ValueError("Invalid name-resolution request")
         cancel_check = browse_session_cancel_check(provider_id, group, str(data.get("browse_session") or ""))
-        result = resolve_article_names(provider_id, group, items, download_fallback=bool(data.get("download_fallback")), cancel_check=cancel_check)
-        # Loaded pages pick up the new names when they are served again.
-        return self._json(200, result)
+        options = {"download_fallback": bool(data.get("download_fallback"))}
+        if not streaming:
+            result = resolve_article_names(provider_id, group, items, cancel_check=cancel_check, **options)
+            return self._json(200, result)
+
+        if not isinstance(data.get("group"), str) or not re.fullmatch(r"[a-zA-Z0-9.+_-]{1,255}", group):
+            raise ValueError("Invalid newsgroup name")
+        provider_by_id(provider_id)
+        check = cancel_check or BrowseCancellation(provider_id, group, "")
+        check()
+        self.close_connection = True
+
+        def send(message):
+            self.wfile.write((json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
+            self.wfile.flush()
+
+        connection = getattr(self, "connection", None)
+        watch = getattr(check, "watch_disconnect", None)
+        with watch(connection) if watch and connection else nullcontext():
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    summary = resolve_article_names(provider_id, group, items, cancel_check=check,
+                                                    on_result=lambda result: send({"type": "item", "result": result}), **options)
+                    check()
+                    send({"type": "done", **{k: v for k, v in summary.items() if k != "results"}})
+                except BrowseSessionCancelled as exc:
+                    send({"type": "error", "error": str(exc), "error_code": "browse_cancelled"})
+                except OSError:
+                    raise
+                except Exception as exc:
+                    _, error = _unexpected_error_reply("/api/articles/resolve-names", exc)
+                    send({"type": "error", **error})
+            except OSError:
+                check.preempt()
 
     def archive_contents_api(self, data: dict[str, Any]):
         provider_id = str(data.get('provider_id') or '').strip()

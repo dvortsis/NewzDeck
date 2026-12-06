@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Newsgroups stability checks. Each test names the review item it protects."""
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -12,7 +13,7 @@ import sys
 import threading
 import time
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from unittest.mock import patch
 
@@ -720,6 +721,130 @@ def d5_name_file_is_saved_later_and_on_exit():
         check('retry' in S.json_read(S.NAME_RESOLUTION_CACHE_FILE, {})['entries'], 'the failed save was lost')
     finally:
         S._atomic_text_write = real
+
+
+@contextlib.contextmanager
+def d6_stream_fixture():
+    client = fx.Client(S, fx.FakeProvider())
+    items = [{'client_key': k, 'article': n} for n, k in enumerate(('fast', 'slow', 'missing'), 1)]
+    payload = {'provider_id': 'p', 'group': client.group, 'items': items}
+    cache_key = S._name_resolution_cache_key('p', client.group, items[0])
+
+    def probe(provider, pid, group, item, cancel_check=None):
+        key = item['client_key']
+        deadline = time.monotonic() + {'fast': .01, 'slow': .6, 'missing': .12}[key]
+        while time.monotonic() < deadline:
+            if cancel_check:
+                cancel_check()
+            time.sleep(.005)
+        if key == 'missing':
+            return {'client_key': key, 'resolved': False, 'code': 'probe_articles_missing'}
+        return {'client_key': key, 'resolved': True, 'filename': key + '.jpg',
+                '_cache_key': S._name_resolution_cache_key(pid, group, item),
+                '_cache_entry': {'filename': key + '.jpg', 'ts': time.time()}}
+
+    with patch.object(S, '_resolve_article_name_task', probe):
+        yield client, payload, cache_key
+
+
+@contextlib.contextmanager
+def open_name_stream(client, payload):
+    with contextlib.closing(http.client.HTTPConnection('127.0.0.1', client.httpd.server_port, timeout=3)) as conn:
+        conn.request('POST', '/api/articles/resolve-names', json.dumps({**payload, 'stream': True}),
+                     {'Content-Type': 'application/json'})
+        with conn.getresponse() as response:
+            check(response.status == 200 and 'ndjson' in response.getheader('Content-Type'))
+            check(response.getheader('Connection') == 'close' and response.getheader('Cache-Control') == 'no-store')
+            yield response
+
+
+@test
+def d6_name_lookup_streams_results_as_found():
+    with d6_stream_fixture() as (client, payload, key), open_name_stream(client, payload) as response:
+        first = json.loads(response.readline())
+        arrived = time.monotonic()
+        check(first == {'type': 'item', 'result': {'client_key': 'fast', 'resolved': True, 'filename': 'fast.jpg'}}, first)
+        check(S._NAME_RESOLUTION_CACHE[key]['filename'] == 'fast.jpg')
+        remaining = [json.loads(line) for line in response]
+        check(time.monotonic() - arrived >= .35, 'first name waited for slow probe')
+        check([msg['type'] for msg in remaining] == ['item', 'item', 'done'], remaining)
+        check({msg['result']['client_key'] for msg in remaining[:-1]} == {'slow', 'missing'})
+        check(remaining[-1] == {'type': 'done', 'requested': 3, 'resolved': 2, 'unresolved': 1,
+              'retryable': 0, 'opaque_names': 0, 'filename_not_supplied': 0, 'article_unavailable': 1,
+              'permanent_unavailable': 1, 'circuit_open': False, 'backoff_seconds': 0}, remaining[-1])
+
+
+@test
+def d6_name_lookup_stream_stops_cleanly_on_cancel():
+    with d6_stream_fixture() as (client, payload, key):
+        token = 'd6-browser.1'
+        S.register_browse_session('p', client.group, token)
+        payload['browse_session'] = token
+        with open_name_stream(client, payload) as response:
+            check(json.loads(response.readline())['result']['client_key'] == 'fast')
+            S.register_browse_session('p', client.group, token, stop=True)
+            error = json.loads(response.readline())
+            check(error['type'] == 'error' and error['error_code'] == 'browse_cancelled', error)
+            check(response.read() == b'' and S._NAME_RESOLUTION_CACHE[key]['filename'] == 'fast.jpg')
+        status, reply = client.post('/api/articles/resolve-names', {**payload, 'stream': True})
+        check(status == 422 and reply['error_code'] == 'browse_cancelled', reply)
+
+
+@test
+def d6_name_lookup_disconnect_aborts_active_probe():
+    client = fx.Client(S, fx.FakeProvider())
+    started, stopped = threading.Event(), threading.Event()
+
+    def probe(provider, pid, group, item, cancel_check):
+        started.set()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                cancel_check()
+            except S.BrowseSessionCancelled:
+                stopped.set()
+                raise
+            time.sleep(.005)
+        raise AssertionError('disconnected probe kept running')
+
+    with patch.object(S, '_resolve_article_name_task', probe):
+        with open_name_stream(client, {'provider_id': 'p', 'group': client.group, 'items': [{}]}):
+            check(started.wait(1))
+        check(stopped.wait(1), 'disconnect without a browse token left the probe running')
+
+
+@test
+def d6_name_lookup_timeout_defers_only_pending_items():
+    client = fx.Client(S, fx.FakeProvider())
+    futures = [Future() for _ in range(3)]
+    futures[1].set_result({'client_key': '1', 'resolved': True, 'filename': 'one.jpg'})
+
+    def deadline(pending, timeout):
+        check(timeout == 70)
+        return as_completed(pending, timeout=0)
+
+    items = [{'client_key': str(index)} for index in range(3)]
+    with patch.object(S.NAME_RESOLUTION_EXECUTOR, 'submit', side_effect=futures), patch.object(S, 'as_completed', deadline):
+        with open_name_stream(client, {'provider_id': 'p', 'group': client.group, 'items': items}) as response:
+            *messages, summary = [json.loads(line) for line in response]
+    results = [msg['result'] for msg in messages]
+    check([r['client_key'] for r in results] == ['1', '0', '2'])
+    check(all(r['deferred'] and r['code'] == 'timeout' for r in results[1:]))
+    check(futures[0].cancelled() and futures[2].cancelled())
+    check(summary == {'type': 'done', 'requested': 3, 'resolved': 1, 'unresolved': 2, 'retryable': 2,
+                      'opaque_names': 0, 'filename_not_supplied': 0, 'article_unavailable': 0,
+                      'permanent_unavailable': 0, 'circuit_open': True, 'backoff_seconds': 5}, summary)
+
+
+@test
+def d6_name_lookup_json_remains_in_request_order():
+    with d6_stream_fixture() as (client, payload, key):
+        status, reply = client.post('/api/articles/resolve-names', payload)
+        check(status == 200 and reply['resolved'] == 2, reply)
+        check([r['client_key'] for r in reply['results']] == ['fast', 'slow', 'missing'])
+        for invalid in ({'provider_id': 'absent'}, {'group': ''}, {'items': {}}, {'items': [None]}):
+            status, reply = client.post('/api/articles/resolve-names', {**payload, 'stream': True, **invalid})
+            check(status == 400 and reply.get('error'), reply)
 
 
 @test

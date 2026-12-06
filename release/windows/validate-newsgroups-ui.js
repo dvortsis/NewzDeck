@@ -471,4 +471,42 @@ async function archiveAvailabilityAndNames(){
   assert.strictEqual(ctx.binaryNameResolutionInfo(volumes).hint,'Explicit release title');
 }
 
-archiveAvailabilityAndNames().then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
+async function streamNames(){
+  const state={browseRequestsInFlight:0,browseAbortController:new AbortController()};
+  const options={signal:state.browseAbortController.signal,timeoutMs:2000}, items=[];
+  let controller, response=new Response(new ReadableStream({start(c){controller=c;}}),
+    {headers:{'Content-Type':'application/x-ndjson; charset=utf-8'}});
+  const ctx={state,TextDecoder,AbortController,setTimeout,clearTimeout,updateBrowseStop(){},
+    friendlyTransportErrorMessage:m=>m,fetch:async(path,opts)=>{
+      assert.strictEqual(path,'/api/articles/resolve-names');
+      assert.strictEqual(JSON.parse(opts.body).stream,true);
+      return response;
+    }};
+  vm.createContext(ctx);
+  vm.runInContext(source('function apiFailure(', 'function makeBrowseSessionToken('),ctx);
+  vm.runInContext(source('async function resolveNamesStream(', 'async function resolveObfuscatedNames('),ctx);
+  const pending=ctx.resolveNamesStream({},options,r=>items.push(r.filename));
+  const encode=s=>new TextEncoder().encode(s);
+  const first=encode('{"type":"item","result":{"filename":"caf\u00e9.jpg"}}\n');
+  const split=first.indexOf(0xc3)+1;
+  controller.enqueue(first.slice(0,split));
+  controller.enqueue(first.slice(split));
+  controller.enqueue(encode('{"type":"it'));
+  await new Promise(r=>setImmediate(r));
+  assert.deepStrictEqual(items,['caf\u00e9.jpg']);
+  assert.strictEqual(state.browseRequestsInFlight,1);
+  controller.enqueue(encode('em","result":{"filename":"two.png"}}\n\n{"type":"done","resolved":2,"retryable":0}\n'));
+  controller.close();
+  const data=await pending;
+  assert.deepStrictEqual(items,['caf\u00e9.jpg','two.png']);
+  assert.strictEqual(data.streamed,true);
+  assert.strictEqual(data.resolved,2);
+  assert.deepStrictEqual(Array.from(data.results,r=>r.filename),items);
+  assert.strictEqual(state.browseRequestsInFlight,0);
+  const legacy={results:[{filename:'legacy.jpg'}],resolved:1};
+  response={ok:true,json:async()=>legacy};
+  assert.strictEqual(await ctx.resolveNamesStream({},options,()=>assert.fail('JSON was applied twice')),legacy);
+  assert.strictEqual(state.browseRequestsInFlight,0);
+}
+
+streamNames().then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
