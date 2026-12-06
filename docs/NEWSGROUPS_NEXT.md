@@ -4,9 +4,9 @@ Release 3 (archives and extras) is on `feature/newsgroups-release3`, worked in `
 
 Approved plan: [NEWSGROUPS_PLAN.md](NEWSGROUPS_PLAN.md). Since 2026-12-04 there are three releases: 1 stability (published as a fork pre-release, upstream PR #2 open), 2 speed (Phases 5 and 6, published as `v3.7.35-dvortsis.2`), 3 archives and extras (Phases 7 and 8, plus 6.2 compression, returning names one by one, and mid-scan search connection drops).
 
-**Done:** release 1; release 2; Phase 7 complete (steps 7.1 A4, 7.2 A1, 7.3 A2/A3, 7.4 A5/A6) on `feature/newsgroups-release3` (34/34 new archive tests, all 51 release checks pass). See [the progress log](NEWSGROUPS_PROGRESS.md).
+**Done:** release 1; release 2; Phase 7 complete (steps 7.1 A4, 7.2 A1, 7.3 A2/A3, 7.4 A5/A6); Release 3 carry-overs complete (mid-scan search connection drop recovery, 6.2 D3 header compression, 6.3 D6 streaming found names one by one); Phase 8 steps 8.1 (F4 local header index improvements) and 8.2 (F3 incremental search grouping and search resume) on `feature/newsgroups-release3` (all 51 release checks pass). See [the progress log](NEWSGROUPS_PROGRESS.md).
 
-**Next:** Release 3 carry-overs (mid-scan search connection drop fix, 6.2 compression, 6.3 returning names one by one) and Phase 8 (F4 index improvements, F3 search resume & incremental grouping, F5 new features — confirm UI choices with the user first — followed by full Release 3 verification: 8-hour soak, upgrade check, Installer & Portable builds, Portable 10 runs, Chrome click-through, sleep/wake).
+**Next:** Confirm Step 8.3 (F5 user-facing features: jump to date, new-since-last-visit, favorites watch, live status, backup thumbnail provider, resume after restart) with the user, implement approved F5 items, then run full Release 3 verification (profile upgrade check, Installer & Portable builds, Portable 10 runs, download speed check, Chrome click-through, sleep/wake, 8-hour soak, and optional real-provider trial) before asking for publishing approval.
 
 - Memory run: `py -3.12 release/windows/soak-newsgroups.py --minutes 480`
 - Sleep and wake stand-in: `py -3.12 release/windows/wake-newsgroups.py`

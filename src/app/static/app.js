@@ -118,7 +118,7 @@ const els = {
   aboutModal:$('aboutModal'), aboutVersion:$('aboutVersion'), aboutInstallStatus:$('aboutInstallStatus'), aboutRuntimeStatus:$('aboutRuntimeStatus'), aboutRuntimeVersion:$('aboutRuntimeVersion'), aboutInstallPath:$('aboutInstallPath'), aboutDataPath:$('aboutDataPath'), onlineUpdateStatus:$('onlineUpdateStatus'), onlineUpdateDetail:$('onlineUpdateDetail'), onlineReleaseNotes:$('onlineReleaseNotes'), onlineUpdateResult:$('onlineUpdateResult'), checkUpdatesBtn:$('checkUpdatesBtn'), installOnlineUpdateBtn:$('installOnlineUpdateBtn'), updatePackageInput:$('updatePackageInput'), updatePackageName:$('updatePackageName'), installUpdateBtn:$('installUpdateBtn'), updateResult:$('updateResult'), openDataFolderBtn:$('openDataFolderBtn'), aboutCloseBtn:$('aboutCloseBtn'),
   groupSearchModal:$('groupSearchModal'), entireGroupSearchInput:$('entireGroupSearchInput'), entireGroupSearchGroup:$('entireGroupSearchGroup'),
   entireGroupSearchProgress:$('entireGroupSearchProgress'), entireGroupSearchStatus:$('entireGroupSearchStatus'), entireGroupSearchPercent:$('entireGroupSearchPercent'), entireGroupSearchProgressFill:$('entireGroupSearchProgressFill'), entireGroupSearchStats:$('entireGroupSearchStats'), entireGroupSearchError:$('entireGroupSearchError'),
-  startEntireGroupSearchBtn:$('startEntireGroupSearchBtn'), cancelEntireGroupSearchBtn:$('cancelEntireGroupSearchBtn'), viewEntireGroupSearchResultsBtn:$('viewEntireGroupSearchResultsBtn'), closeGroupSearchModalBtn:$('closeGroupSearchModalBtn'), entireSearchKind:$('entireSearchKind'), entireSearchPoster:$('entireSearchPoster'), entireSearchMinMb:$('entireSearchMinMb'), entireSearchMaxMb:$('entireSearchMaxMb'), entireSearchAge:$('entireSearchAge'), entireSearchExtensions:$('entireSearchExtensions'), savedSearchSelect:$('savedSearchSelect'), saveCurrentSearchBtn:$('saveCurrentSearchBtn'), deleteSavedSearchBtn:$('deleteSavedSearchBtn'),
+  resumeEntireGroupSearchBtn:$('resumeEntireGroupSearchBtn'), startEntireGroupSearchBtn:$('startEntireGroupSearchBtn'), cancelEntireGroupSearchBtn:$('cancelEntireGroupSearchBtn'), viewEntireGroupSearchResultsBtn:$('viewEntireGroupSearchResultsBtn'), closeGroupSearchModalBtn:$('closeGroupSearchModalBtn'), entireSearchKind:$('entireSearchKind'), entireSearchPoster:$('entireSearchPoster'), entireSearchMinMb:$('entireSearchMinMb'), entireSearchMaxMb:$('entireSearchMaxMb'), entireSearchAge:$('entireSearchAge'), entireSearchExtensions:$('entireSearchExtensions'), savedSearchSelect:$('savedSearchSelect'), saveCurrentSearchBtn:$('saveCurrentSearchBtn'), deleteSavedSearchBtn:$('deleteSavedSearchBtn'),
 };
 let thumbObserver = null;
 let relatedSetObserver = null;
@@ -2612,6 +2612,14 @@ function openEntireGroupSearch(){
   const hasLocalIndex=Boolean(state.headerIndexStatus?.total_articles>0&&state.headerIndexStatus?.enabled);
   $('searchLocalIndexBtn')?.classList.toggle('hidden',!hasLocalIndex);
   renderEntireGroupSearchStatus(state.groupSearchJob);loadSavedSearches();
+  if(!state.groupSearchJob){
+    const key=groupStateKey(),tab=state.activeBrowserTabId;
+    api('/api/group-search/resumable',{provider_id:state.providerId,group:state.selectedGroup}).then(({search})=>{
+      if(search?.can_resume&&!state.groupSearchJob&&key===groupStateKey()&&tab===state.activeBrowserTabId){
+        renderEntireGroupSearchStatus(search);
+      }
+    }).catch(()=>{});
+  }
   setTimeout(()=>els.entireGroupSearchInput.focus(),50);
 }
 async function refreshHeaderIndexStatus({group=''}={}){
@@ -2698,6 +2706,7 @@ async function searchLocalHeaderIndex(page){
 }
 function closeEntireGroupSearch(){els.groupSearchModal.classList.add('hidden')}
 function renderEntireGroupSearchStatus(job){
+  els.resumeEntireGroupSearchBtn.classList.toggle('hidden',!job?.can_resume);
   if(!job){
     els.entireGroupSearchProgress.classList.add('hidden');els.cancelEntireGroupSearchBtn.classList.add('hidden');els.viewEntireGroupSearchResultsBtn.classList.add('hidden');els.startEntireGroupSearchBtn.classList.remove('hidden');els.startEntireGroupSearchBtn.disabled=false;return;
   }
@@ -2708,10 +2717,23 @@ function renderEntireGroupSearchStatus(job){
   const scanned=Number(job.scanned_headers||0),total=Number(job.total_headers||0),matches=Number(job.match_posts||0),headerMatches=Number(job.match_headers||0);
   const lanes=Number(job.workers||1),active=Number(job.active_workers||0),requests=Number(job.overview_requests||0);
   els.entireGroupSearchStats.textContent=`${scanned.toLocaleString()}${total?' / '+total.toLocaleString():''} headers scanned • ${matches.toLocaleString()} matching post${matches===1?'':'s'} (${headerMatches.toLocaleString()} matching headers) • ${running?`${active}/${lanes} live lanes • `:''}${requests.toLocaleString()} requests`;
+  if(job.can_resume)els.entireGroupSearchStats.textContent+=` • Resume ${job.query||searchFilterSummary(job.filters||{})} (${Number(job.remaining_headers).toLocaleString()} headers left)`;
+  if(job.position_only)els.entireGroupSearchStats.textContent+=' • Earlier matches were cleared when this search left memory.';
   els.entireGroupSearchError.classList.toggle('hidden',!job.error);els.entireGroupSearchError.textContent=job.error||'';
   els.cancelEntireGroupSearchBtn.classList.toggle('hidden',!running);els.cancelEntireGroupSearchBtn.disabled=status==='cancelling';
   els.viewEntireGroupSearchResultsBtn.classList.toggle('hidden',matches===0);els.viewEntireGroupSearchResultsBtn.disabled=matches===0;
   els.startEntireGroupSearchBtn.classList.toggle('hidden',running);els.startEntireGroupSearchBtn.textContent=running?'Searching…':'Search again';els.startEntireGroupSearchBtn.disabled=running;
+}
+async function resumeEntireGroupSearch(){
+  const job=state.groupSearchJob;
+  if(!job?.can_resume)return;
+  try{
+    const {search}=await api('/api/group-search/resume',{id:job.id});
+    if(state.groupSearchJob?.id!==job.id)return;
+    renderEntireGroupSearchStatus(search);
+    if(state.searchMode)renderSearchModeSummary();
+    startEntireGroupSearchPolling();
+  }catch(e){if(state.groupSearchJob?.can_resume&&state.groupSearchJob.id===job.id)toast(e.message,'error')}
 }
 async function startEntireGroupSearch(){
   const criteria=currentEntireSearchCriteria(),f=criteria.filters,hasFilter=(f.kind&&f.kind!=='all')||f.poster||f.min_bytes||f.max_bytes||f.age_days||(f.extensions&&f.extensions.length);if(!criteria.query&&!hasFilter){toast('Enter search text or choose at least one filter.','error');return}if(f.min_bytes&&f.max_bytes&&f.min_bytes>f.max_bytes){toast('Minimum size cannot exceed maximum size.','error');return}
@@ -2779,6 +2801,10 @@ function renderSearchModeSummary(){
     return;
   }
   const criteria=[job.query?`text: ${job.query}`:'',searchFilterSummary(job.filters||{})].filter(Boolean).join(' • ')||'Filtered search';els.articleSummary.innerHTML=`<span><b>${Number(state.articlePaging?.result_count||job.match_posts||0).toLocaleString()}</b> matching posts</span><span><b>${Number(job.scanned_headers||0).toLocaleString()}</b> headers scanned</span><span class="search-live-chip"><b>${status}</b> ${progress}</span><span>${escapeHtml(criteria)}</span>`;
+  if(job.can_resume){
+    els.articleSummary.insertAdjacentHTML('beforeend','<button type="button" class="secondary-btn">Resume</button>');
+    els.articleSummary.lastElementChild.onclick=resumeEntireGroupSearch;
+  }
 }
 async function openLinkedGroupSearch(){
   const hash=location.hash,id=new URLSearchParams(hash.slice(1)).get('group-search');
@@ -6705,7 +6731,7 @@ if(els.showFilteredSpamBtn)els.showFilteredSpamBtn.onclick=()=>{
   renderArticles();
 };
 els.articleSearch.addEventListener('input',()=>scheduleLocalSearch(els.articleSearch.value));els.articleSearch.addEventListener('focus',showArticleSearchHistory);els.articleSearch.addEventListener('blur',hideArticleSearchHistory);window.addEventListener('resize',()=>{if(!els.articleSearchHistory?.classList.contains('hidden'))positionArticleSearchHistory()});document.querySelector('.media-browser-toolbar')?.addEventListener('scroll',()=>{if(!els.articleSearchHistory?.classList.contains('hidden'))positionArticleSearchHistory()},{passive:true});els.articleSearch.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.articleSearchTerm){e.preventDefault();clearArticleSearch();return}if(e.key==='Enter'){e.preventDefault();clearTimeout(state.articleSearchTimer);applyLocalSearch(els.articleSearch.value,{commit:true});els.articleSearchHistory?.classList.add('hidden')}});els.clearArticleSearchBtn.onclick=clearArticleSearch;
-els.entireGroupSearchBtn.onclick=openEntireGroupSearch;els.closeGroupSearchModalBtn.onclick=closeEntireGroupSearch;els.savedSearchSelect.onchange=()=>{state.activeSavedSearchId=els.savedSearchSelect.value;const x=state.savedSearches.find(v=>v.id===state.activeSavedSearchId);els.deleteSavedSearchBtn.disabled=!x;if(x)applyEntireSearchCriteria(x)};els.saveCurrentSearchBtn.onclick=saveCurrentSearch;els.deleteSavedSearchBtn.onclick=deleteSavedSearch;els.groupSearchModal.addEventListener('click',e=>{if(e.target===els.groupSearchModal)closeEntireGroupSearch()});els.startEntireGroupSearchBtn.onclick=startEntireGroupSearch;els.cancelEntireGroupSearchBtn.onclick=cancelEntireGroupSearch;els.viewEntireGroupSearchResultsBtn.onclick=viewEntireGroupSearchResults;els.entireGroupSearchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();startEntireGroupSearch()}});els.exitGroupSearchBtn.onclick=exitEntireGroupSearch;
+els.entireGroupSearchBtn.onclick=openEntireGroupSearch;els.closeGroupSearchModalBtn.onclick=closeEntireGroupSearch;els.savedSearchSelect.onchange=()=>{state.activeSavedSearchId=els.savedSearchSelect.value;const x=state.savedSearches.find(v=>v.id===state.activeSavedSearchId);els.deleteSavedSearchBtn.disabled=!x;if(x)applyEntireSearchCriteria(x)};els.saveCurrentSearchBtn.onclick=saveCurrentSearch;els.deleteSavedSearchBtn.onclick=deleteSavedSearch;els.groupSearchModal.addEventListener('click',e=>{if(e.target===els.groupSearchModal)closeEntireGroupSearch()});els.resumeEntireGroupSearchBtn.onclick=resumeEntireGroupSearch;els.startEntireGroupSearchBtn.onclick=startEntireGroupSearch;els.cancelEntireGroupSearchBtn.onclick=cancelEntireGroupSearch;els.viewEntireGroupSearchResultsBtn.onclick=viewEntireGroupSearchResults;els.entireGroupSearchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();startEntireGroupSearch()}});els.exitGroupSearchBtn.onclick=exitEntireGroupSearch;
 const photoNzbInput=$('photoNzbInput');
 $('photoNzbBtn').onclick=()=>{
   if(state.selectedGroup&&state.providerId)photoNzbInput.click();

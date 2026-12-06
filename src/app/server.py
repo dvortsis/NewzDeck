@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+
 import base64
 import binascii
 import ctypes
@@ -111,6 +113,7 @@ _header_index_module = _load_app_source_module(
     "newzdeck_header_index", APP_DIR / "header_index.py"
 )
 LocalHeaderIndex = _header_index_module.LocalHeaderIndex
+_merge_int_ranges = _header_index_module.merge_ranges
 
 def user_data_root() -> Path:
     """Return NewzDeck's version-independent per-user storage directory."""
@@ -4135,6 +4138,9 @@ def _multipart_signature(article: dict[str, Any]) -> tuple[str, int] | None:
     poster = str(article.get("from") or "").strip().casefold()
     return (poster, total) if poster else None
 
+def _opaque_filename_mix(count: int, known: int, unique: int) -> bool:
+    return count >= 2 and (known < count or (known >= 3 and unique / known >= 0.70))
+
 def _opaque_multipart_signatures(articles: list[dict[str, Any]]) -> set[tuple[str, int]]:
     """Identify multipart streams whose subject filenames cannot be trusted for grouping.
 
@@ -4154,10 +4160,8 @@ def _opaque_multipart_signatures(articles: list[dict[str, Any]]) -> set[tuple[st
         if len(items) < 2:
             continue
         media_names = [str((x.get("media") or {}).get("filename") or "").strip().casefold() for x in items]
-        missing = sum(1 for name in media_names if not name)
         known = [name for name in media_names if name]
-        unique_ratio = (len(set(known)) / len(known)) if known else 1.0
-        if missing or (len(known) >= 3 and unique_ratio >= 0.70):
+        if _opaque_filename_mix(len(items), len(known), len(set(known))):
             opaque.add(sig)
     return opaque
 
@@ -4323,8 +4327,9 @@ def _grouped_article(items: list[dict[str, Any]], *, opaque: bool = False) -> di
             base["subject"] = f"Obfuscated multipart binary — {len(parts):,}/{total:,} segments"
     return base
 
-def group_articles(articles: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    opaque_signatures = _opaque_multipart_signatures(articles)
+def group_articles(articles: list[dict[str, Any]], *, opaque_signatures: set[tuple[str, int]] | None = None) -> list[dict[str, Any]]:
+    if opaque_signatures is None:
+        opaque_signatures = _opaque_multipart_signatures(articles)
     opaque_buckets: dict[tuple[str, int], list[dict[str, Any]]] = {}
     named_buckets: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
     singles: list[dict[str, Any]] = []
@@ -9022,15 +9027,34 @@ class GroupSearchManager:
     DATE_SLACK_SECONDS = 2 * 86400
     OLD_BLOCKS_TO_STOP = 2
 
-    def __init__(self):
+    def __init__(self, checkpoint_path: Path | None = None):
         self.lock = threading.RLock()
         self.jobs: dict[str, dict[str, Any]] = {}
+        self.checkpoint_path = checkpoint_path
+
+    @staticmethod
+    def _subtract_ranges(low, high, completed_ranges):
+        """Return the gaps in merged coverage, newest first."""
+        remaining = []
+        for start, end in reversed(completed_ranges):
+            if end < high:
+                remaining.append([end + 1, high])
+            high = start - 1
+        if 0 < low <= high:
+            remaining.append([low, high])
+        return remaining
 
     def _public(self, job: dict[str, Any]) -> dict[str, Any]:
         total = max(0, int(job.get("total_headers", 0) or 0))
         scanned = max(0, int(job.get("scanned_headers", 0) or 0))
+        remaining = max(0, total - scanned) if job.get("status") != "completed" else 0
         pct = 100.0 if job.get("status") == "completed" and (total == 0 or job.get("reached_date_limit")) else (min(100.0, scanned * 100.0 / total) if total else 0.0)
         return {
+            "remaining_headers": remaining,
+            "position_only": bool(job.get("position_only")),
+            "can_resume": bool(remaining and job.get("status") in {"cancelled", "failed"}
+                               and job["high"] >= job["low"] > 0
+                               and not (job.get("reached_date_limit") or job.get("reached_match_limit"))),
             "reached_date_limit": bool(job.get("reached_date_limit")),
             "reached_match_limit": bool(job.get("reached_match_limit")),
             "id": job.get("id", ""),
@@ -9162,18 +9186,70 @@ class GroupSearchManager:
             if len(self.jobs) >= self.MAX_JOBS:
                 raise ValueError("Too many full-group searches are active; finish or cancel one before starting another")
             job_id = secrets.token_hex(10)
-            job = {
-                "id": job_id, "provider_id": provider_id, "group": group, "query": query, "filters": filters,
-                "status": "queued", "low": 0, "high": 0, "total_headers": 0,
-                "scanned_headers": 0, "match_headers": 0, "match_keys": set(),
-                "matches": [], "grouped_cache": None, "started_at": time.time(), "completed_at": 0, "error": "",
-                "cancel_event": threading.Event(), "clients": set(),
-                "workers": 1, "active_workers": 0, "overview_requests": 0, "retry_count": 0,
-                "reached_date_limit": False, "reached_match_limit": False, "last_used": time.time(),
-            }
+            job = self._new_job(job_id, provider_id, group, query, filters)
             self.jobs[job_id] = job
-        threading.Thread(target=self._run, args=(job_id,), name=f"group-search-{job_id[:6]}", daemon=True).start()
-        return self._public(job)
+            threading.Thread(target=self._run, args=(job_id,), name=f"group-search-{job_id[:6]}", daemon=True).start()
+            return self._public(job)
+
+    @staticmethod
+    def _new_job(job_id, provider_id, group, query, filters):
+        return {
+            "id": job_id, "provider_id": provider_id, "group": group, "query": query, "filters": filters,
+            "status": "queued", "low": 0, "high": 0, "total_headers": 0,
+            "scanned_headers": 0, "match_headers": 0, "match_keys": set(),
+            "completed_ranges": [], "matches": [], "grouped_cache": [], "grouped_watermark": 0,
+            "raw_buckets": {}, "grouped_by_bucket": {}, "signature_stats": {}, "grouping_lock": threading.Lock(),
+            "started_at": time.time(), "completed_at": 0, "error": "",
+            "cancel_event": threading.Event(), "clients": set(),
+            "workers": 1, "active_workers": 0, "overview_requests": 0, "retry_count": 0,
+            "reached_date_limit": False, "reached_match_limit": False, "last_used": time.time(),
+        }
+
+    def _checkpoints(self):
+        return json_read(self.checkpoint_path, []) if self.checkpoint_path else []
+
+    def _save_position(self, job):
+        if not self.checkpoint_path:
+            return
+        records = self._checkpoints()
+        kept = [row for row in records if row["id"] != job["id"]]
+        if self._public(job)["can_resume"]:
+            record = {key: job[key] for key in ("id", "provider_id", "group", "query", "filters", "low",
+                                                "high", "completed_ranges", "scanned_headers", "status")}
+            kept.insert(0, {**record, "updated_at": time.time()})
+        if kept != records:
+            _atomic_text_write(self.checkpoint_path, json.dumps(kept[:10], separators=(",", ":")))
+
+    def resumable(self, provider_id, group):
+        with self.lock:
+            candidates = [job for job in self.jobs.values() if job["provider_id"] == provider_id
+                          and job["group"] == group and self._public(job)["can_resume"]]
+            for row in self._checkpoints():
+                if row["id"] not in self.jobs and row["provider_id"] == provider_id and row["group"] == group:
+                    candidates.append({**row, "position_only": True, "completed_at": row["updated_at"],
+                                       "total_headers": row["high"] - row["low"] + 1})
+            latest = max(candidates, key=lambda job: job["completed_at"], default=None)
+            return self._public(latest) if latest else None
+
+    def resume(self, job_id: str) -> dict[str, Any]:
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                row = next((r for r in self._checkpoints() if r["id"] == job_id), None)
+                if not row:
+                    raise ValueError("Search job not found")
+                self._prune()
+                if len(self.jobs) >= self.MAX_JOBS:
+                    raise ValueError("Too many full-group searches are active")
+                job = self._new_job(job_id, row["provider_id"], row["group"], row["query"], row["filters"])
+                job.update(row, position_only=True, total_headers=row["high"] - row["low"] + 1)
+            if not self._public(job)["can_resume"]:
+                raise ValueError("Search has no resumable scan")
+            self.jobs[job_id] = job
+            job["cancel_event"].clear()
+            job.update(status="scanning", completed_at=0, error="", last_used=time.time())
+            threading.Thread(target=self._run, args=(job_id, True), name=f"group-search-{job_id[:6]}", daemon=True).start()
+            return self._public(job)
 
     def import_indexed_images(self, provider_id: str, group: str, nzbs: Iterable[dict[str, Any]]) -> dict[str, Any]:
         """Build a gallery from NZB message IDs without submitting downloads."""
@@ -9209,7 +9285,7 @@ class GroupSearchManager:
             self.jobs[job_id] = job
             return self._public(job)
 
-    def _run(self, job_id: str):
+    def _run(self, job_id: str, resuming: bool = False):
         with self.lock:
             job = self.jobs.get(job_id)
             if not job: return
@@ -9228,7 +9304,7 @@ class GroupSearchManager:
         errors: list[BaseException] = []
         errors_lock = threading.Lock()
         cursor_lock = threading.Lock()
-        cursor = [0]
+        pending = []  # Oldest first so workers take the newest interval from the end.
         low = 0
 
         def check_stop():
@@ -9272,7 +9348,6 @@ class GroupSearchManager:
                 except Exception: pass
 
         def worker():
-            nonlocal low
             client: NntpClient | None = None
             acquired = False
             chunk = self.CHUNK_SIZE
@@ -9293,10 +9368,13 @@ class GroupSearchManager:
                         except Exception: pass
                         client = None
                     with cursor_lock:
-                        if cursor[0] < low: break
-                        end = cursor[0]
-                        start = max(low, end - chunk + 1)
-                        cursor[0] = start - 1
+                        if not pending: break
+                        lower, end = pending[-1]
+                        start = max(lower, end - chunk + 1)
+                        if start == lower:
+                            pending.pop()
+                        else:
+                            pending[-1][1] = start - 1
                     raw: list[dict[str, Any]] | None = None
                     last_error: Exception | None = None
                     elapsed = 0.0
@@ -9349,7 +9427,7 @@ class GroupSearchManager:
                                                    group_low=low, group_high=high, limit_mb=index_limit, background=True)
                     with self.lock:
                         job["matches"].extend(found)
-                        job["grouped_cache"] = None
+                        job["completed_ranges"] = _merge_int_ranges([*job["completed_ranges"], [start, end]])
                         job["match_headers"] += len(found)
                         job["match_keys"].update(self._logical_key(article) for article in found if not self._only_last_part(article, filters))
                         # Progress counts probed article-number positions, including
@@ -9385,59 +9463,59 @@ class GroupSearchManager:
                     with self.lock: job["active_workers"] -= 1
                     _GROUP_SEARCH_LANES.release()
 
+        status = "completed"
         try:
             provider = provider_by_id(provider_id)
-            if cancel_event.is_set():
-                with self.lock: job["status"] = "cancelled"; job["completed_at"] = time.time()
-                return
-            # Use one short-lived connection for the authoritative group range;
-            # close it before the worker fan-out to respect provider limits.
-            backoffs = (0.15, 0.35, 0.75)
-            for attempt in range(len(backoffs) + 1):
-                try:
-                    initial, info = connect_client()
-                    with self.lock: job["clients"].discard(initial)
-                    initial.close()
-                    break
-                except Exception as exc:
-                    if cancel_event.is_set() or attempt == len(backoffs) or not classify_nntp_failure(exc)["retryable"]:
-                        raise
-                    with self.lock: job["retry_count"] += 1
-                    if cancel_event.wait(backoffs[attempt]):
+            check_stop()
+            if resuming:
+                low, high, total = job["low"], job["high"], job["total_headers"]
+            else:
+                # Use one short-lived connection for the authoritative group range;
+                # close it before the worker fan-out to respect provider limits.
+                backoffs = (0.15, 0.35, 0.75)
+                for attempt in range(len(backoffs) + 1):
+                    try:
+                        initial, info = connect_client()
+                        with self.lock: job["clients"].discard(initial)
+                        initial.close()
                         break
-            if cancel_event.is_set():
-                with self.lock: job["status"] = "cancelled"; job["completed_at"] = time.time()
-                return
+                    except Exception as exc:
+                        if cancel_event.is_set() or attempt == len(backoffs) or not classify_nntp_failure(exc)["retryable"]:
+                            raise
+                        with self.lock: job["retry_count"] += 1
+                        if cancel_event.wait(backoffs[attempt]):
+                            break
+                check_stop()
+                low, high = int(info["low"]), int(info["high"])
+                total = max(0, high - low + 1) if int(info.get("count", 0) or 0) > 0 else 0
             index_limit = _group_header_index_limit(provider, group)
-            low, high = int(info["low"]), int(info["high"])
-            total = max(0, high - low + 1) if int(info.get("count", 0) or 0) > 0 else 0
             configured, reserve, _download_budget = _provider_download_capacity(provider)
             # Never compete with downloads for their reserved connection slots.
             lanes = max(1, min(self.MAX_LANES, max(1, reserve),
                                (total + self.CHUNK_SIZE - 1) // self.CHUNK_SIZE))
             with self.lock:
                 job.update({"low": low, "high": high, "total_headers": total, "workers": lanes})
-            if not total:
-                with self.lock: job["status"] = "completed"; job["completed_at"] = time.time()
-                return
-            cursor[0] = high
+            if total:
+                pending = list(reversed(self._subtract_ranges(low, high, job["completed_ranges"])))
             threads = [threading.Thread(target=worker, name=f"group-scan-{job_id[:6]}-{i}", daemon=True)
                        for i in range(lanes)]
             for t in threads: t.start()
             for t in threads: t.join()
             if errors: raise errors[0]
-            with self.lock:
-                job["status"] = "cancelled" if cancel_event.is_set() else "completed"
-                if not cancel_event.is_set() and not enough.is_set(): job["scanned_headers"] = total
-                job["completed_at"] = time.time()
         except Exception as exc:
-            DIAGNOSTICS.event("error", "search", str(exc), provider_id=provider_id, group=group)
-            with self.lock:
-                job["status"] = "cancelled" if cancel_event.is_set() else "failed"
-                if not cancel_event.is_set(): job["error"] = str(exc)
-                job["completed_at"] = time.time()
+            if not cancel_event.is_set():
+                status = "failed"
+                DIAGNOSTICS.event("error", "search", str(exc), provider_id=provider_id, group=group)
+                with self.lock: job["error"] = str(exc)
         finally:
-            with self.lock: job["clients"].clear()
+            with self.lock:
+                job["clients"].clear()
+                job["status"] = "cancelled" if cancel_event.is_set() else status
+                job["completed_at"] = time.time()
+                try:
+                    self._save_position(job)
+                except OSError as exc:
+                    DIAGNOSTICS.event("error", "search", f"Could not save search position: {exc}", group=group)
 
     def status(self, job_id: str) -> dict[str, Any]:
         with self.lock:
@@ -9463,6 +9541,86 @@ class GroupSearchManager:
             except Exception: pass
         return public
 
+    @staticmethod
+    def _bucket_key(item, total, sig, opaque):
+        if opaque:
+            return ("opaque", sig)
+        if item.get("media"):
+            poster = str(item.get("from") or "").strip().casefold()
+            return ("named", poster, normalize_subject(item["subject"]), total)
+        # Unclaimed fragments may form an anonymous stream across posters.
+        return ("fragments", total) if total >= 32 else ("fragments", total, sig)
+
+    def _refresh_groups(self, job, new_matches):
+        sizes = (job["filters"].get("min_bytes", 0), job["filters"].get("max_bytes", 0))
+        singles, dirty = [], set()
+        by_signature = {}
+        buckets = job["raw_buckets"]
+
+        def add(item, key):
+            buckets.setdefault(key, {})[item["article"]] = item
+            dirty.add(key)
+
+        for item in new_matches:
+            total = int((item.get("multipart") or {}).get("total", 1) or 1)
+            if total == 1:
+                singles.append(item)
+                continue
+            sig = _multipart_signature(item)
+            if sig:
+                by_signature.setdefault(sig, []).append(item)
+            else:
+                add(item, self._bucket_key(item, total, None, False))
+
+        for sig, wave in by_signature.items():
+            # A new filename can move a whole stream into or out of opaque mode.
+            # Between transitions, only the affected named buckets need rebuilding.
+            stats = job["signature_stats"].setdefault(sig, {"items": [], "names": set(), "known": 0, "opaque": False})
+            for item in wave:
+                name = str((item.get("media") or {}).get("filename") or "").strip().casefold()
+                if name:
+                    stats["names"].add(name)
+                    stats["known"] += 1
+            prior = stats["items"]
+            opaque = _opaque_filename_mix(len(prior) + len(wave), stats["known"], len(stats["names"]))
+            if opaque != stats["opaque"]:
+                for item in prior:
+                    old = self._bucket_key(item, sig[1], sig, stats["opaque"])
+                    del buckets[old][item["article"]]
+                    dirty.add(old)
+                    add(item, self._bucket_key(item, sig[1], sig, opaque))
+                stats["opaque"] = opaque
+            prior.extend(wave)
+            for item in wave:
+                add(item, self._bucket_key(item, sig[1], sig, opaque))
+
+        added = [post for post in group_articles(singles) if _post_fits_size(post, *sizes)] if singles else []
+        replaced = set()
+        for key in dirty:
+            replaced.update(id(post) for post in job["grouped_by_bucket"].pop(key, ()))
+            if not buckets[key]:
+                del buckets[key]
+                continue
+            signatures = {key[1]} if key[0] == "opaque" else set()
+            grouped = group_articles(list(buckets[key].values()), opaque_signatures=signatures)
+            posts = [post for post in grouped if _post_fits_size(post, *sizes)]
+            job["grouped_by_bucket"][key] = posts
+            added.extend(posts)
+        cached = job["grouped_cache"]
+        if replaced:
+            cached = [post for post in cached if id(post) not in replaced]
+        if added:
+            def newest(post):
+                return -int(post.get("article", 0) or 0)
+            added.sort(key=newest)
+            # Lanes usually deliver contiguous blocks. Sort only their overlap.
+            left = bisect_left(cached, newest(added[0]), key=newest)
+            right = bisect_right(cached, newest(added[-1]), key=newest)
+            middle = sorted(cached[left:right] + added, key=newest) if right > left else added
+            cached = cached[:left] + middle + cached[right:]
+        job["grouped_cache"] = cached
+        job["grouped_watermark"] += len(new_matches)
+
     def results(self, job_id: str, page: int, page_size: int) -> dict[str, Any]:
         page = max(1, int(page or 1))
         page_size = max(25, min(2000, int(page_size or DEFAULT_ARTICLE_LIMIT)))
@@ -9470,20 +9628,27 @@ class GroupSearchManager:
             job = self.jobs.get(job_id)
             if not job:
                 raise ValueError("Search job not found")
-            public = self._public(job)
-            job["last_used"] = time.time()
-            sizes = (int((job.get("filters") or {}).get("min_bytes", 0) or 0), int((job.get("filters") or {}).get("max_bytes", 0) or 0))
-            terminal = job.get("status") in {"completed", "cancelled", "failed"}
-            cached_grouped = job.get("grouped_cache") if terminal else None
-            raw = [] if cached_grouped is not None else list(job.get("matches", []))
-        grouped = list(cached_grouped) if cached_grouped is not None else [x for x in group_articles(raw) if _post_fits_size(x, *sizes)]
-        if terminal and cached_grouped is None:
+        # Serialize refreshes for this search while workers continue appending.
+        if "grouping_lock" in job:
+            with job["grouping_lock"]:
+                with self.lock:
+                    new_matches = job["matches"][job["grouped_watermark"]:]
+                    completed = job["status"] == "completed"
+                    public = self._public(job)
+                    job["last_used"] = time.time()
+                if new_matches:
+                    self._refresh_groups(job, new_matches)
+                grouped = job["grouped_cache"]
+                if completed:
+                    job["matches"] = []
+                    job["signature_stats"].clear()
+                    job["raw_buckets"].clear()
+                    job["grouped_by_bucket"].clear()
+        else:  # Imported NZB galleries are already grouped.
             with self.lock:
-                current = self.jobs.get(job_id)
-                if current is not None and current.get("status") in {"completed", "cancelled", "failed"}:
-                    current["grouped_cache"] = list(grouped)
-                    # The grouped copy replaces the raw one.
-                    current["matches"] = []
+                grouped = job["grouped_cache"]
+                public = self._public(job)
+                job["last_used"] = time.time()
         total = len(grouped)
         page_count = max(1, (total + page_size - 1) // page_size) if total else 0
         if page_count:
@@ -9533,7 +9698,7 @@ def saved_search_delete(rid: str) -> list[dict[str, Any]]:
     if len(out) == len(items): raise ValueError("Saved search was not found")
     json_write(SAVED_SEARCHES_FILE, {"items": out}); return out
 
-GROUP_SEARCH_MANAGER = GroupSearchManager()
+GROUP_SEARCH_MANAGER = GroupSearchManager(DATA_DIR / "search-resume.json")
 
 def _provider_download_capacity(provider: dict[str, Any]) -> tuple[int, int, int]:
     """Return configured, interactive reserve, and download connection budget.
@@ -17581,6 +17746,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self.group_search_status_api(data)
             if parsed.path == "/api/group-search/results":
                 return self.group_search_results_api(data)
+            if parsed.path == "/api/group-search/resume":
+                return self._json(200, {"search": GROUP_SEARCH_MANAGER.resume(str(data.get("id", "")))})
+            if parsed.path == "/api/group-search/resumable":
+                return self._json(200, {"search": GROUP_SEARCH_MANAGER.resumable(str(data.get("provider_id", "")), str(data.get("group", "")))})
             if parsed.path == "/api/group-search/cancel":
                 return self.group_search_cancel_api(data)
             if parsed.path == "/api/header-index/group":

@@ -7,6 +7,8 @@ range completeness, bounded socket fan-out, retries and terminal failures.
 """
 from __future__ import annotations
 import ast
+from bisect import bisect_left, bisect_right
+import runpy
 from contextlib import nullcontext
 import email.utils
 import math
@@ -23,7 +25,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 source = (ROOT/'src/app/server.py').read_text(encoding='utf-8')
 tree = ast.parse(source)
 cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GroupSearchManager')
-helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('_part_may_fit_size', '_post_fits_size', 'classify_nntp_failure')]
+helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('_multipart_signature', '_opaque_filename_mix', '_part_may_fit_size', '_post_fits_size', 'classify_nntp_failure')]
 class NntpError(RuntimeError): pass
 class BrowseSessionCancelled(RuntimeError): pass
 class Diagnostic:
@@ -80,10 +82,11 @@ def capacity(provider):
     return configured,reserve,configured-reserve
 
 def normalize_search_filters(f):return f or {}
-def group_articles(a):return sorted(a,key=lambda x:x['article'],reverse=True)
+def group_articles(a, **options):return sorted(a,key=lambda x:x['article'],reverse=True)
 def normalize_subject(s):return s
 
 scope=globals().copy()
+scope['_merge_int_ranges'] = runpy.run_path(str(ROOT/'src/app/header_index.py'))['merge_ranges']
 scope['_group_header_index_limit'] = lambda provider, group: 0
 class Budget:
     """Always has room. validate-newsgroups-stability.py checks the real limit."""

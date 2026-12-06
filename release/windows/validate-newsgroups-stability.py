@@ -197,6 +197,119 @@ def f2_size_filter_uses_the_whole_post():
 
 
 @test
+def f3_incremental_grouping_matches_full_and_is_fast():
+    manager = S.GroupSearchManager()
+
+    def item(n, part=0, total=0, poster='p', filename='file.rar'):
+        return {'article': n, 'message_id': f'<{n}@x>', 'from': poster, 'bytes': 100,
+                'subject': f'{filename} yEnc ({part}/{total})' if part else str(n),
+                'media': {'filename': filename} if filename else None,
+                'multipart': {'part': part, 'total': total} if part else None}
+
+    waves = [[item(100), item(99, 1, 2), item(94, 1, 3), item(88, 1, 32, 'a', '')],
+             [item(101, 1, 1), item(98, 2, 2), item(93, 2, 3, filename='')],
+             [item(92, 3, 3), *[item(88-i, i+1, 32, str(i), '') for i in range(1, 8)]]]
+    # Three unique filenames switch a signature to opaque; repeats switch it back.
+    waves.extend([[item(200+i, 1, 4, filename=f'{i}.rar') for i in range(3)],
+                  [item(210+i, 2, 4, filename=f'{i}.rar') for i in range(3)]])
+    for sizes in [(0, 0), (150, 500)]:
+        filters = dict(zip(('min_bytes', 'max_bytes'), sizes))
+        job = manager.jobs['j'] = manager._new_job('j', 'p', 'g', '', filters)
+        for wave in waves:
+            job['matches'].extend(wave)
+            expected = [post for post in S.group_articles(job['matches']) if S._post_fits_size(post, *sizes)]
+            check(manager.results('j', 1, 500)['articles'] == expected, 'wave changed full grouping semantics')
+
+    job = manager.jobs['j'] = manager._new_job('j', 'p', 'g', '', {})
+    job['matches'] = [item(n) for n in range(1, 20_001)] + [item(20_001, 1, 2), item(20_002, 1, 2, filename='other.rar')]
+    manager.results('j', 1, 25)
+    job['matches'].extend(item(n) for n in range(20_003, 20_202))
+    job['matches'].append(item(20_202, 2, 2))
+    with patch.object(S, 'group_articles', wraps=S.group_articles) as group:
+        start = time.perf_counter()
+        page = manager.results('j', 1, 25)
+        elapsed = time.perf_counter() - start
+        manager.results('j', 2, 25)
+        check([len(args.args[0]) for args in group.call_args_list] == [199, 2], 'regrouped unchanged headers')
+    start = time.perf_counter()
+    full = S.group_articles(job['matches'])
+    baseline = time.perf_counter() - start
+    check(page['articles'] == full[:25] and elapsed < 0.15 and elapsed < baseline / 5, (elapsed, baseline))
+    print(f'  200 new headers: {elapsed*1000:.1f} ms incremental, {baseline*1000:.1f} ms full')
+
+
+def exercise_search_resume(restart):
+    provider = fx.FakeProvider(high=30_000, row=lambda n: fx.header_row(n) if n % 100 == 0 else None)
+    client = fx.Client(S, provider, connections=52)
+    manager = S.GROUP_SEARCH_MANAGER
+    release = threading.Event()
+    requested = []
+    respond = provider._command
+
+    def pause(out, command, arrived):
+        if command.startswith('OVER '):
+            interval = list(map(int, command.split()[1].split('-')))
+            requested.append(interval)
+            # Finish the middle lane first, leaving a hole on either side.
+            if interval != [20_001, 25_000] and not release.wait(10):
+                raise AssertionError('test did not release blocked lane')
+        return respond(out, command, arrived)
+
+    def post(action, **data):
+        status, reply = client.post('/api/group-search/' + action, data)
+        check(status == 200, reply)
+        return reply['search']
+
+    def wait_for(predicate):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            job = post('status', id=jid)
+            if predicate(job):
+                return job
+            time.sleep(0.01)
+        raise AssertionError(job)
+
+    criteria = {'provider_id': 'p', 'group': client.group}
+    with patch.object(provider, '_command', pause):
+        try:
+            jid = post('start', **criteria, query='IMG_')['id']
+            wait_for(lambda j: j['scanned_headers'] == 5000)
+            post('cancel', id=jid)
+            cancelled = wait_for(lambda j: j['status'] == 'cancelled')
+        finally:
+            release.set()
+        check(cancelled['can_resume'] and cancelled['remaining_headers'] == 25_000, cancelled)
+        check(manager.jobs[jid]['completed_ranges'] == [[20_001, 25_000]])
+        records = json.loads(manager.checkpoint_path.read_text())
+        saved = next(r for r in records if r['id'] == jid)
+        check(saved['completed_ranges'] == [[20_001, 25_000]] and 'matches' not in saved)
+        if restart:
+            manager.jobs.clear()
+        check(post('resumable', **criteria)['id'] == jid)
+        requested.clear()
+        post('resume', id=jid)
+        done = wait_for(lambda j: j['status'] == 'completed')
+    check(done['scanned_headers'] == 30_000 and not done['can_resume'] and not done['remaining_headers'], done)
+    remaining = set(range(1, 20_001)) | set(range(25_001, 30_001))
+    scanned = [n for lo, hi in requested for n in range(lo, hi+1)]
+    check(len(scanned) == len(remaining) and set(scanned) == remaining, requested)
+    status, results = client.post('/api/group-search/results', {'id': jid, 'page_size': 500})
+    expected = remaining if restart else range(1, 30_001)
+    check(status == 200 and [r['article'] for r in results['articles']] == sorted((n for n in expected if n % 100 == 0), reverse=True))
+    check(not any(r['id'] == jid for r in json.loads(manager.checkpoint_path.read_text())))
+
+
+@test
+def f3_search_cancel_and_resume_scans_only_remaining_ranges():
+    exercise_search_resume(False)
+
+
+@test
+def f3_search_resume_survives_restart_from_disk_checkpoint():
+    exercise_search_resume(True)
+
+
+@test
 def f3_search_survives_mid_scan_and_initial_connection_drops():
     provider = fx.FakeProvider(high=16_000, row=lambda n: fx.header_row(n) if n % 101 == 0 else None)
     respond = provider._command

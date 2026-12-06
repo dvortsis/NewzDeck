@@ -509,4 +509,28 @@ async function streamNames(){
   assert.strictEqual(state.browseRequestsInFlight,0);
 }
 
-streamNames().then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
+async function resumeSearch(){
+  const state={}, els=new Proxy({}, {get(target, key){
+    return target[key]??={classList:{add(){},remove(){},toggle(name,on){this[name]=on}},style:{}};
+  }});
+  let polls=0;
+  const scanning={id:'j',status:'scanning',can_resume:false};
+  const ctx={state,els,startEntireGroupSearchPolling(){polls++},api:async(path,args)=>{
+    assert.strictEqual(path,'/api/group-search/resume');
+    assert.strictEqual(args.id,'j');
+    return {search:scanning};
+  }};
+  vm.createContext(ctx);
+  vm.runInContext(source('function renderEntireGroupSearchStatus(', 'async function startEntireGroupSearch('),ctx);
+  for(const job of [null,scanning,{id:'j',status:'cancelled',can_resume:true,query:'photo',remaining_headers:10}]){
+    ctx.renderEntireGroupSearchStatus(job);
+    assert.strictEqual(els.resumeEntireGroupSearchBtn.classList.hidden,!job?.can_resume);
+  }
+  await ctx.resumeEntireGroupSearch();
+  assert.strictEqual(state.groupSearchJob,scanning);
+  assert.strictEqual(els.resumeEntireGroupSearchBtn.classList.hidden,true);
+  assert.strictEqual(polls,1);
+  assert(js.includes('els.resumeEntireGroupSearchBtn.onclick=resumeEntireGroupSearch'));
+}
+
+resumeSearch().then(streamNames).then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
