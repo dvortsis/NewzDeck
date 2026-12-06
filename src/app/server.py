@@ -2146,6 +2146,9 @@ def save_providers(providers: list[dict[str, Any]]) -> None:
     normalized = [dict(p) for p in providers if isinstance(p, dict)]
     json_write(PROVIDERS_FILE, normalized)
     _OVER_UNSUPPORTED.clear()
+    _COMPRESSION_DISABLED.clear()
+    _PROVIDER_HEADER_CAPS.clear()
+    _HEADER_CAP_LOCKS.clear()
     with _PROVIDERS_CACHE_LOCK:
         _PROVIDERS_CACHE = [dict(p) for p in normalized]
         _PROVIDERS_CACHE_MTIME_NS = _provider_file_mtime_ns()
@@ -2279,9 +2282,11 @@ def classify_nntp_failure(exc: Exception) -> dict[str, Any]:
     status_match = re.search(r"(?:^|\s)(\d{3})(?:\s|$)", text)
     status = int(status_match.group(1)) if status_match else 0
 
+    if isinstance(exc, BrowseSessionCancelled):
+        return {"code":"cancelled","label":"Request cancelled","retryable":False,"suggestion":"","raw":text,"status":status}
     if isinstance(exc, ssl.SSLCertVerificationError) or "certificate verify failed" in low:
         return {"code":"tls_certificate","label":"TLS certificate problem","retryable":False,"suggestion":"Check the provider hostname, SSL setting, system clock, and certificate trust.","raw":text,"status":status}
-    if "authentication failed" in low or status in {480, 481}:
+    if "authentication failed" in low or status in {480, 481, 482}:
         return {"code":"authentication","label":"Provider authentication failed","retryable":False,"suggestion":"Verify the provider username/password and that the account is active.","raw":text,"status":status}
     if "too many connections" in low or "connection limit" in low or "maximum connections" in low or "max connections" in low:
         return {"code":"connection_limit","label":"Provider connection limit reached","retryable":True,"suggestion":"The provider rejected an extra connection. Reduce Concurrent files or the provider connection setting if this repeats.","raw":text,"status":status}
@@ -2471,6 +2476,53 @@ def _shared_ssl_context() -> ssl.SSLContext:
 # Servers that rejected OVER as an unknown command. Forgotten after an hour.
 _OVER_UNSUPPORTED: dict[tuple[str, int], float] = {}
 
+HEADER_COMPRESSION_ENABLED = os.environ.get("NEWZDECK_HEADER_COMPRESSION", "1") != "0"
+HEADER_COMPRESSION_MIN_RANGE = 1000
+_COMPRESSION_DISABLED: dict[tuple[str, int], float] = {}
+_PROVIDER_HEADER_CAPS: dict[tuple[str, int], tuple[float, frozenset[str]]] = {}
+_HEADER_CAP_LOCKS: dict[tuple[str, int], threading.Lock] = {}
+
+
+def _compression_disabled(server):
+    return time.monotonic() - _COMPRESSION_DISABLED.get(server, -1e9) < 3600
+
+
+def _disable_compression(server):
+    _COMPRESSION_DISABLED[server] = time.monotonic()
+
+
+class _InflatedReader(io.RawIOBase):
+    """Adapt raw DEFLATE to BufferedReader without consuming the next response."""
+
+    def __init__(self, source, server):
+        self.source = source
+        self.server = server
+        self.inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+
+    def readable(self):
+        return True
+
+    def readinto(self, target):
+        while True:
+            chunk = self.inflater.unconsumed_tail or self.source.read1(65536)
+            if not chunk:
+                return 0
+            try:
+                data = self.inflater.decompress(chunk, len(target))
+                if self.inflater.eof:
+                    raise zlib.error("Unexpected end of NNTP deflate stream")
+            except zlib.error:
+                _disable_compression(self.server)
+                raise
+            if data:
+                target[:len(data)] = data
+                return len(data)
+
+    def close(self):
+        self.source.close()
+        super().close()
+
+
 class NntpClient:
     def __init__(self, host: str, port: int, use_ssl: bool, username: str = "", password: str = "", timeout: float = 20.0, probe_capabilities: bool = True):
         self.host = host
@@ -2481,6 +2533,9 @@ class NntpClient:
         self.timeout = timeout
         self.sock: socket.socket | ssl.SSLSocket | None = None
         self.file = None
+        self._deflater = None
+        self.last_overview_compressed = False
+        self._group_name = None
         # BODY pipelining can legally deliver bytes belonging to the next
         # response in the same SSL/TCP read. Keep those bytes here instead of
         # discarding them so status/body framing remains exact.
@@ -2505,12 +2560,12 @@ class NntpClient:
                 self._aborted = False
         if cancel_check is not None:
             cancel_check()
-        if self.slot is None:
-            return self._open(deadline)
         try:
-            self.slot.take(cancel_check, lambda: self._aborted)
+            if self.slot is not None:
+                self.slot.take(cancel_check, lambda: self._aborted)
             return self._open(deadline)
         except BaseException:
+            self.abort()
             self.close()
             raise
 
@@ -2569,10 +2624,10 @@ class NntpClient:
                 self.capabilities = []
         return self
 
-    def close(self):
-        """Gracefully close a connection from its owning worker thread."""
+    def close(self, *, graceful=True):
+        """Close a connection from its owning worker thread."""
         try:
-            if self.sock:
+            if graceful and self.sock:
                 try:
                     self._send("QUIT")
                 except Exception:
@@ -2584,6 +2639,9 @@ class NntpClient:
             except Exception:
                 pass
             finally:
+                self._deflater = None
+                self._read_ahead.clear()
+                self._selected = self._group_name = None
                 sock = self.sock
                 self.file = None
                 self.sock = None
@@ -2630,7 +2688,10 @@ class NntpClient:
         sock = self.sock
         if not sock:
             raise NntpConnectionLost("Not connected")
-        sock.sendall(command.encode("utf-8") + b"\r\n")
+        data = command.encode("utf-8") + b"\r\n"
+        if self._deflater is not None:
+            data = self._deflater.compress(data) + self._deflater.flush(zlib.Z_SYNC_FLUSH)
+        sock.sendall(data)
 
     def _readline(self) -> bytes:
         if not self.file:
@@ -2696,7 +2757,8 @@ class NntpClient:
             if time.monotonic() >= deadline:
                 break
             try:
-                ready().sendall(''.join(f'STAT {mid}\r\n' for mid in chunk).encode('ascii'))
+                ready()
+                self._send("\r\n".join(f"STAT {mid}" for mid in chunk))
                 for mid in chunk:
                     ready()
                     code, _ = self._read_status()
@@ -2724,6 +2786,9 @@ class NntpClient:
         try:
             self._selected = None
             selected = self.group(group_name)
+        except zlib.error as exc:
+            self.abort()
+            raise NntpConnectionLost("Invalid compressed GROUP reply") from exc
         except (ConnectionError, TimeoutError, ssl.SSLError, OSError) as exc:
             raise NntpConnectionLost(str(exc) or "Connection closed by server") from exc
         self.sock.settimeout(self.timeout)
@@ -2734,7 +2799,9 @@ class NntpClient:
         if selected and selected[0] == group_name:
             return selected[1]
         code, msg = self.command(f"GROUP {group_name}")
-        return self._group_reply(code, msg)
+        info = self._group_reply(code, msg)
+        self._group_name = group_name
+        return info
 
     def groups(self, names: list[str]) -> Iterable[tuple[str, dict[str, int | str] | None]]:
         """Ask about several groups in one trip. A missing group gives None."""
@@ -2779,6 +2846,103 @@ class NntpClient:
         return groups
 
     def overview(self, start: int, end: int, *, search_filter: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        return self._load_overview(start, end, None, search_filter)
+
+    def _header_caps(self, server):
+        lock = _HEADER_CAP_LOCKS.setdefault(server, threading.Lock())
+        with lock:
+            cached = _PROVIDER_HEADER_CAPS.get(server)
+            if cached and time.monotonic() - cached[0] < 3600:
+                return cached[1]
+            code, _, lines = self.command_multiline("CAPABILITIES")
+            caps = set()
+            for line in lines if code == 101 else ():
+                tokens = line.upper().split()
+                if tokens[:1] == [b"XZVER"]:
+                    caps.add("XZVER")
+                if tokens[:1] == [b"COMPRESS"] and b"DEFLATE" in tokens[1:]:
+                    caps.add("COMPRESS DEFLATE")
+            result = frozenset(caps)
+            if _HEADER_CAP_LOCKS.get(server) is lock:
+                _PROVIDER_HEADER_CAPS[server] = time.monotonic(), result
+            return result
+
+    def enable_compress_deflate(self) -> bool:
+        server = (self.host, self.port)
+        code, _ = self.command("COMPRESS DEFLATE")
+        if code != 206:
+            _disable_compression(server)
+            self.close(graceful=False)
+            return False
+        self._deflater = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
+        self.file = io.BufferedReader(_InflatedReader(self.file, server), buffer_size=65536)
+        return True
+
+    def _load_overview(self, start, end, chunk_size, search_filter):
+        server = (self.host, self.port)
+        self.last_overview_compressed = False
+        group = self._group_name
+        eligible = (HEADER_COMPRESSION_ENABLED and end - start + 1 >= HEADER_COMPRESSION_MIN_RANGE
+                    and not _compression_disabled(server))
+        if not eligible:
+            if self._deflater is not None:
+                self._reopen_plain(group)
+            return self._plain_ranges(start, end, chunk_size, search_filter)
+
+        caps = self._header_caps(server) if self._deflater is None else ()
+        dates = (search_filter or {}).get("dates")
+        saved_dates = len(dates) if dates is not None else 0
+        if "XZVER" in caps:
+            try:
+                rows = self.compressed_overview(start, end, search_filter=search_filter)
+            except (NntpError, OSError, zlib.error):
+                rows = None
+            if rows is not None:
+                self.last_overview_compressed = True
+                return rows
+        else:
+            if self._deflater is None and "COMPRESS DEFLATE" not in caps:
+                return self._plain_ranges(start, end, chunk_size, search_filter)
+            try:
+                active = self._deflater is not None or self.enable_compress_deflate()
+            except NntpError:
+                active = False
+            if active:
+                try:
+                    rows = self._plain_ranges(start, end, chunk_size, search_filter)
+                    self.last_overview_compressed = True
+                    return rows
+                except zlib.error:
+                    pass
+        if self._aborted:
+            raise BrowseSessionCancelled("Header connection cancelled")
+        _disable_compression(server)
+        if dates is not None:
+            del dates[saved_dates:]
+        self._reopen_plain(group)
+        return self._plain_ranges(start, end, chunk_size, search_filter)
+
+    def _reopen_plain(self, group):
+        if self.file is not None:
+            self.close(graceful=False)
+
+        def check_abort():
+            if self._aborted:
+                raise BrowseSessionCancelled("Header connection cancelled")
+
+        self.connect(cancel_check=check_abort)
+        if group:
+            self.group(group)
+
+    def _plain_ranges(self, start, end, chunk_size, search_filter):
+        if chunk_size is None:
+            return self._plain_overview(start, end, search_filter)
+        rows = []
+        for low, high in _overview_chunk_ranges(start, end, chunk_size):
+            rows.extend(self._plain_overview(low, high, search_filter))
+        return rows
+
+    def _plain_overview(self, start, end, search_filter):
         if end < start:
             return []
         server = (self.host, self.port)
@@ -2797,13 +2961,15 @@ class NntpClient:
                 if cmd.startswith("XOVER") and last_error is not None:
                     _OVER_UNSUPPORTED[server] = time.monotonic()
                 return parse_overview(lines, search_filter=search_filter) if code in (224, 225) else []
+            if code in (411, 480, 481, 482) or (code == 502 and "password" in msg.casefold()):
+                raise NntpError(f"Unable to load article overview: {code} {msg}")
             # 400 can mean "unknown command" or "goodbye". Only the older command's answer tells.
             if code == 205 or (code == 400 and cmd.startswith("XOVER")):
                 raise NntpConnectionLost(f"Connection closed by server: {code} {msg}")
             last_error = f"{code} {msg}"
         raise NntpError(f"Unable to load article overview: {last_error or 'unsupported'}")
 
-    def compressed_overview(self, start: int, end: int, *, search_filter: dict[str, Any]) -> list[dict[str, Any]] | None:
+    def compressed_overview(self, start: int, end: int, *, search_filter: dict[str, Any] | None = None) -> list[dict[str, Any]] | None:
         """Read the yEnc or binary zlib form of XZVER."""
         code, _message = self.command(f"XZVER {start}-{end}")
         if code == 423:
@@ -2832,7 +2998,7 @@ class NntpClient:
                 return parse_overview((line.rstrip(b"\r") for line in overview.split(b"\n")), search_filter=search_filter)
         return None
 
-    def _read_binary_overview(self, prefix: bytes, search_filter: dict[str, Any]) -> list[dict[str, Any]]:
+    def _read_binary_overview(self, prefix: bytes, search_filter: dict[str, Any] | None) -> list[dict[str, Any]]:
         # Some providers compress the complete NNTP multiline reply, including
         # the terminating dot. The zlib EOF marks the end on the wire.
         if len(prefix) != 2 or prefix[0] & 0x0f != 8 or int.from_bytes(prefix, "big") % 31:
@@ -2854,9 +3020,7 @@ class NntpClient:
 
     def overview_chunked(self, start: int, end: int, *, chunk_size: int = BROWSE_OVERVIEW_CHUNK_HEADERS, search_filter: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """Load a large overview newest-first in bounded NNTP multiline responses."""
-        combined: list[dict[str, Any]] = []
-        for low, high in _overview_chunk_ranges(start, end, chunk_size):
-            combined.extend(self.overview(low, high, search_filter=search_filter))
+        combined = self._load_overview(start, end, chunk_size, search_filter)
         combined.sort(key=lambda item: int(item.get("article", 0) or 0), reverse=True)
         return combined
 
@@ -3309,8 +3473,7 @@ class NntpClient:
             raise NntpError("Not connected")
         # One send call avoids a TLS record/syscall per article while preserving
         # normal NNTP command ordering. Responses are still consumed in order.
-        commands = b"".join(f"BODY {article}\r\n".encode("utf-8") for article in articles)
-        self.sock.sendall(commands)
+        self._send("\r\n".join(f"BODY {article}" for article in articles))
         results: list[dict[str, Any]] = []
         for pos, article in enumerate(articles):
             if cancel_check is not None:
@@ -9011,27 +9174,31 @@ class GroupSearchManager:
         cursor = [0]
         low = 0
 
+        def check_stop():
+            if cancel_event.is_set() or stop_event.is_set():
+                raise NntpError("Search stopped")
+
         def wait_for_slot() -> ConnectionSlot:
             """Wait as long as needed. Stopping the search ends the wait."""
-            def check_stop():
-                if cancel_event.is_set() or stop_event.is_set():
-                    raise NntpError("Search stopped")
             slot = CONNECTION_BUDGET.slot(provider, SLOT_SEARCH, wait=float("inf"))
             slot.take(check_stop)
             return slot
 
-        def connect_client() -> NntpClient:
+        def connect_client():
             slot = wait_for_slot()
             started = time.perf_counter()
-            c = browse_client(provider, slot=slot, timeout=15.0, probe_capabilities=look_for_images)
+            c = browse_client(provider, slot=slot, timeout=15.0, probe_capabilities=False)
+            with self.lock: job["clients"].add(c)
             try:
                 with _track_interactive_client(str(provider.get("id") or ""), c):
-                    c.connect()
-                    c.group(group)
+                    c.connect(cancel_check=check_stop)
+                    info = c.group(group)
                 DIAGNOSTICS.provider_result(provider.get('host',''), int(provider.get('port',563)),
                                             ok=True, latency_ms=(time.perf_counter()-started)*1000)
-                return c
+                return c, info
             except Exception as exc:
+                with self.lock: job["clients"].discard(c)
+                c.abort()
                 try: c.close()
                 except Exception: pass
                 DIAGNOSTICS.provider_result(provider.get('host',''), int(provider.get('port',563)),
@@ -9052,7 +9219,6 @@ class GroupSearchManager:
             client: NntpClient | None = None
             acquired = False
             chunk = self.CHUNK_SIZE
-            allow_compressed = look_for_images
             try:
                 # A global cap prevents simultaneous search jobs multiplying the
                 # provider connection count; polling makes cancellation immediate.
@@ -9078,26 +9244,20 @@ class GroupSearchManager:
                     last_error: Exception | None = None
                     elapsed = 0.0
                     used_compression = False
-                    for attempt in range(3):
+                    backoffs = (0.15, 0.3, 0.6, 1.0)
+                    for attempt in range(len(backoffs) + 1):
                         if cancel_event.is_set() or stop_event.is_set(): break
                         dates: list[str] = []
                         block_filter = {**quick_filter, "dates": dates} if age_days else quick_filter
                         try:
                             if client is None:
-                                client = connect_client()
-                                with self.lock: job["clients"].add(client)
+                                client, _ = connect_client()
                             started = time.perf_counter()
-                            if allow_compressed and any(cap.split(" ", 1)[0].upper() == "XZVER" for cap in client.capabilities):
-                                raw = client.compressed_overview(start, end, search_filter=block_filter)
-                                used_compression = raw is not None
-                                allow_compressed = used_compression
-                            # Adaptive increases are safe only with a bounded
-                            # fallback to the proven 5,000-header request size.
-                            if raw is None:
-                                if end - start + 1 > (self.CHUNK_SIZE if attempt else self.MAX_CHUNK_SIZE):
-                                    raw = client.overview_chunked(start, end, chunk_size=self.CHUNK_SIZE, search_filter=block_filter)
-                                else:
-                                    raw = client.overview(start, end, search_filter=block_filter)
+                            if end - start + 1 > (self.CHUNK_SIZE if attempt else self.MAX_CHUNK_SIZE):
+                                raw = client.overview_chunked(start, end, chunk_size=self.CHUNK_SIZE, search_filter=block_filter)
+                            else:
+                                raw = client.overview(start, end, search_filter=block_filter)
+                            used_compression = client.last_overview_compressed
                             elapsed = time.perf_counter() - started
                             with self.lock:
                                 job["overview_requests"] += 1
@@ -9106,18 +9266,20 @@ class GroupSearchManager:
                             break
                         except Exception as exc:
                             last_error = exc
-                            allow_compressed = False
                             if client is not None:
                                 with self.lock: job["clients"].discard(client)
+                                client.abort()
                                 try: client.close()
                                 except Exception: pass
                                 client = None
                             if cancel_event.is_set() or stop_event.is_set(): break
-                            with self.lock: job["retry_count"] += 1
-                            if attempt < 2:
+                            if not classify_nntp_failure(exc)["retryable"]:
+                                raise
+                            if attempt < len(backoffs):
+                                with self.lock: job["retry_count"] += 1
                                 DIAGNOSTICS.provider_result(provider.get('host',''), int(provider.get('port',563)),
                                                             ok=False, reconnect=True, error=str(exc))
-                                if cancel_event.wait(0.2 * (2 ** attempt)): break
+                                if cancel_event.wait(backoffs[attempt]): break
                     if cancel_event.is_set() or stop_event.is_set(): break
                     if raw is None:
                         raise NntpError(f"Search failed while scanning headers {start}-{end}: {last_error}")
@@ -9167,11 +9329,19 @@ class GroupSearchManager:
                 return
             # Use one short-lived connection for the authoritative group range;
             # close it before the worker fan-out to respect provider limits.
-            initial = connect_client()
-            try:
-                info = initial.group(group)
-            finally:
-                initial.close()
+            backoffs = (0.15, 0.35, 0.75)
+            for attempt in range(len(backoffs) + 1):
+                try:
+                    initial, info = connect_client()
+                    with self.lock: job["clients"].discard(initial)
+                    initial.close()
+                    break
+                except Exception as exc:
+                    if cancel_event.is_set() or attempt == len(backoffs) or not classify_nntp_failure(exc)["retryable"]:
+                        raise
+                    with self.lock: job["retry_count"] += 1
+                    if cancel_event.wait(backoffs[attempt]):
+                        break
             if cancel_event.is_set():
                 with self.lock: job["status"] = "cancelled"; job["completed_at"] = time.time()
                 return

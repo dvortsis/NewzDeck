@@ -291,9 +291,11 @@ def check_archive_nearby_cross_provider(app, port):
             recovery.shutdown()
 
 
-def check_compressed_image_search(port, provider):
+def check_compressed_image_search(port, provider, app):
     for group, compressed in [('alt.compressed', True), ('alt.bad-compression', False),
                               ('alt.binary-compression', True), ('alt.bad-binary-compression', False)]:
+        app._COMPRESSION_DISABLED.clear()
+        app._PROVIDER_HEADER_CAPS.clear()
         search = request(port, '/api/group-search/start',
                          {'provider_id': 'fixture', 'group': group, 'filters': {'kind': 'images'}})['search']
         deadline = time.monotonic() + 4
@@ -562,7 +564,7 @@ def main(root):
             check_settings(app, httpd.server_address[1])
             check_tab_revisions_and_thumbnail_identity(app, httpd.server_address[1])
             check_browse(app, httpd.server_address[1], provider)
-            check_compressed_image_search(httpd.server_address[1], provider)
+            check_compressed_image_search(httpd.server_address[1], provider, app)
             api_port = httpd.server_address[1]
             scope = {'provider_id': 'fixture', 'group': 'alt.fixture', 'browse_session': 'archive-review.1'}
             request(api_port, '/api/browse/session', scope)

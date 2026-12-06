@@ -71,11 +71,23 @@ def header_row(number, subject=None, size=739000, date='Tue, 01 Dec 2026 12:00:0
     return b'%d\t%s\tP <p@x.invalid>\t%s\t<%024x@n.invalid>\t\t%d\t5600' % (number, subject, date.encode(), number, size)
 
 
+class DeflatedWriter:
+    def __init__(self, stream, provider):
+        self.stream, self.provider = stream, provider
+        self.compressor = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
+
+    def write(self, data):
+        payload = self.compressor.compress(data) + self.compressor.flush(zlib.Z_SYNC_FLUSH)
+        self.stream.write(b'\xff' if self.provider.bad_deflate else payload)
+
+
 class FakeProvider:
     """A news server with switches for the problems seen in real use."""
 
     def __init__(self, delay=0.0, high=50_000_000, over=True, capabilities=('VERSION 2', 'OVER'),
-                 max_connections=0, row=header_row, body=None):
+                 max_connections=0, row=header_row, body=None, xzver='yenc', bad_xzver=False, bad_deflate=False):
+        self.xzver, self.bad_xzver, self.bad_deflate = xzver, bad_xzver, bad_deflate
+        self.reject_deflate = False
         self.delay, self.high, self.over, self.capabilities = delay, high, over, capabilities
         self.max_connections, self.row, self.body = max_connections, row, body or (lambda target: None)
         self.log, self.open, self.peak, self.refused = [], set(), 0, 0
@@ -143,10 +155,21 @@ class FakeProvider:
                 try:
                     for line in iter(conn.rfile.readline, b''):
                         arrivals.put((time.monotonic(), line))
-                except (OSError, ValueError):
+                        if (line.strip().upper() == b'COMPRESS DEFLATE' and 'COMPRESS DEFLATE' in self.capabilities
+                                and not self.reject_deflate):
+                            inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+                            pending = bytearray()
+                            while block := conn.rfile.read1(65536):
+                                pending.extend(inflater.decompress(block))
+                                while (end := pending.find(b'\n')) >= 0:
+                                    arrivals.put((time.monotonic(), bytes(pending[:end + 1])))
+                                    del pending[:end + 1]
+                            break
+                except (OSError, ValueError, zlib.error):
                     pass
                 arrivals.put(None)
             threading.Thread(target=read, daemon=True).start()
+            out = conn.wfile
             while True:
                 item = arrivals.get()
                 if item is None:
@@ -154,7 +177,15 @@ class FakeProvider:
                 arrived, line = item
                 if conn.connection in self.silent:
                     continue  # the connection looks open, but nothing answers
-                if not self._command(conn.wfile, line.decode('utf-8', 'replace').strip(), arrived):
+                if line.strip().upper() == b'COMPRESS DEFLATE' and 'COMPRESS DEFLATE' in self.capabilities:
+                    self.log.append('COMPRESS')
+                    if self.reject_deflate:
+                        out.write(b'503 compression unavailable\r\n')
+                        continue
+                    out.write(b'206 Compression active\r\n')
+                    out = DeflatedWriter(out, self)
+                    continue
+                if not self._command(out, line.decode('utf-8', 'replace').strip(), arrived):
                     return
         except OSError:
             pass
@@ -190,10 +221,18 @@ class FakeProvider:
             out.write(b'211 %d 1 %d %s' % (self.high, self.high, text.split()[1].encode()) + bytes((13, 10)))
         elif name == 'OVER' and not self.over:
             out.write(self.unknown_reply)
-        elif name in ('OVER', 'XOVER'):
+        elif name in ('OVER', 'XOVER') or (name == 'XZVER' and 'XZVER' in self.capabilities):
             low, _, high = text.split()[1].partition('-')
             rows = [self.row(n) for n in range(int(low), int(high or low) + 1)]
-            out.write(b'224 list\r\n' + wire([r for r in rows if r]))
+            data = wire([r for r in rows if r])
+            if name == 'XZVER':
+                if self.xzver == 'binary':
+                    data = zlib.compress(data)
+                    if self.bad_xzver:
+                        data = data[:-1] + bytes([data[-1] ^ 255])
+                else:
+                    data = wire(yenc(b'invalid' if self.bad_xzver else zlib.compress(data[:-3])))
+            out.write(b'224 list\r\n' + data)
         elif name == 'BODY':
             lines = self.body(text.split()[1])
             if lines and self.cut_body:  # the connection dies in the middle of an article

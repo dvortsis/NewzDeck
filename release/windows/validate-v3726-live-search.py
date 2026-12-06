@@ -13,6 +13,8 @@ import math
 import pathlib
 import re
 import secrets
+import socket
+import ssl
 import threading
 import time
 from typing import Any
@@ -21,8 +23,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 source = (ROOT/'src/app/server.py').read_text(encoding='utf-8')
 tree = ast.parse(source)
 cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GroupSearchManager')
-helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('_part_may_fit_size', '_post_fits_size')]
+helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('_part_may_fit_size', '_post_fits_size', 'classify_nntp_failure')]
 class NntpError(RuntimeError): pass
+class BrowseSessionCancelled(RuntimeError): pass
 class Diagnostic:
     def provider_result(self, *a, **kw): pass
     def event(self, *a, **kw): pass
@@ -35,9 +38,11 @@ def make_article(n):
             'bytes': 750000, 'media': None, 'multipart': None}
 
 class FakeClient:
+    last_overview_compressed = False
     def __init__(self,*a,**kw):
         self.stop = threading.Event(); self.connected=False
-    def connect(self):
+    def connect(self, *, cancel_check):
+        cancel_check()
         with state['lock']:
             state['active'] += 1
             state['max_active'] = max(state['active'], state['max_active'])

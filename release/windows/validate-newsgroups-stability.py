@@ -151,8 +151,8 @@ def d2_encryption_settings_are_shared():
     check(S._shared_ssl_context() is S._shared_ssl_context(), 'built twice')
 
 
-def run_search(provider, query='', **filters):
-    client = fx.Client(S, provider)
+def run_search(provider, query='', *, group='', connections=20, **filters):
+    client = fx.Client(S, provider, group=group, connections=connections)
     status, data = client.post('/api/group-search/start', {'provider_id': 'p', 'group': client.group, 'query': query, 'filters': filters})
     check(status == 200, data)
     job = data['search']
@@ -193,6 +193,121 @@ def f2_size_filter_uses_the_whole_post():
     check(len(found) == 500 and all(a['bytes'] == 400000 for a in found), len(found))
     job, found = run_search(provider, query='rar', min_bytes=1_000_000, max_bytes=5_000_000)
     check([a['segment_count'] for a in found] == [3], [(a['subject'], a['segment_count']) for a in found])
+
+
+@test
+def f3_search_survives_mid_scan_and_initial_connection_drops():
+    provider = fx.FakeProvider(high=16_000, row=lambda n: fx.header_row(n) if n % 101 == 0 else None)
+    respond = provider._command
+    initial_drop = True
+    failed_range = None
+    range_drops = 0
+
+    def interrupt(out, command, arrived):
+        nonlocal initial_drop, failed_range, range_drops
+        with provider.lock:
+            if initial_drop and command.startswith('GROUP '):
+                initial_drop = False
+                return False
+            if command.startswith('OVER '):
+                low, high = map(int, command.split()[1].split('-'))
+                if failed_range is None and high - low + 1 == 2000:
+                    failed_range = low
+                # First drop the grown range, then its second chunk on three retries.
+                if low == failed_range and range_drops < 4:
+                    range_drops += 1
+                    out.write(b'224 headers follow\\r\\n' + fx.header_row(high) + b'\\r\\n')
+                    return False
+        return respond(out, command, arrived)
+
+    with patch.object(provider, '_command', interrupt), patch.object(S.GroupSearchManager, 'CHUNK_SIZE', 1000):
+        job, found = run_search(provider, 'IMG_', connections=52)
+    check(job['workers'] > 1 and job['status'] == 'completed', job)
+    check(not initial_drop and range_drops == 4 and job['retry_count'] == 5, job)
+    expected = set(range(101, provider.high + 1, 101))
+    check(job['match_headers'] == len(expected) and {a['article'] for a in found} == expected, job)
+    for reply in (b'482 authentication rejected', b'502 wrong password', b'411 no such group'):
+        def reject_worker(out, command, arrived):
+            if command.startswith('GROUP ') and provider.commands('GROUP'):
+                out.write(reply + b'\r\n')
+                return True
+            return respond(out, command, arrived)
+        provider.log.clear()
+        with patch.object(provider, '_command', reject_worker):
+            job, _ = run_search(provider, 'IMG_')
+        check(job['status'] == 'failed' and reply[:3].decode() in job['error'] and job['retry_count'] == 0, job)
+    provider.password_ok = False
+    job, _ = run_search(provider, 'IMG_')
+    check(job['status'] == 'failed' and '481' in job['error'] and job['retry_count'] == 0, job)
+    provider.password_ok = True
+    provider.missing_groups.add('alt.missing')
+    job, _ = run_search(provider, 'IMG_', group='alt.missing')
+    check(job['status'] == 'failed' and '411' in job['error'] and job['retry_count'] == 0, job)
+
+
+def large_page(client, page=2):
+    status, data = client.page(page, auto_pages=6, require_online=True)
+    check(status == 200 and len(data.get('articles', [])) == 1800, data.get('error', status))
+
+
+@test
+def d3_xzver_used_for_all_search_kinds_and_large_browse_pages():
+    for mode in ('binary', 'yenc'):
+        provider = fx.FakeProvider(high=6000, capabilities=('XZVER', 'COMPRESS DEFLATE'), xzver=mode)
+        client = fx.Client(S, provider)
+        check(client.page(1)[0] == 200)
+        check(provider.commands('OVER', 'XZVER', 'CAPABILITIES') == ['OVER'], provider.log)
+        large_page(client)
+        for kind in ('all', 'archives', 'videos', 'media', 'images'):
+            job, _ = run_search(provider, 'IMG_', kind=kind)
+            check(job['status'] == 'completed' and job['compressed_overview_requests'] > 0, job)
+        check(provider.commands('CAPABILITIES', 'COMPRESS') == ['CAPABILITIES'], provider.log)
+        provider.log.clear()
+        with patch.object(S, 'HEADER_COMPRESSION_ENABLED', False):
+            large_page(client, 8)
+            job, _ = run_search(provider, 'IMG_')
+        check(job['status'] == 'completed' and provider.commands('OVER'), job)
+        check(not provider.commands('CAPABILITIES', 'XZVER', 'COMPRESS'), provider.log)
+
+
+@test
+def d3_bad_xzver_turns_off_compression_for_provider():
+    for mode in ('binary', 'yenc'):
+        provider = fx.FakeProvider(high=6000, capabilities=('XZVER',), xzver=mode, bad_xzver=True)
+        client = fx.Client(S, provider)
+        large_page(client)
+        check(provider.commands('XZVER') == ['XZVER'] and provider.commands('OVER'), provider.log)
+        check(S._compression_disabled(('127.0.0.1', provider.port)))
+        provider.log.clear()
+        large_page(client, 8)
+        check(provider.commands('OVER') and not provider.commands('XZVER', 'CAPABILITIES'), provider.log)
+        S.save_providers([provider.record()])
+        check(not S._COMPRESSION_DISABLED and not S._PROVIDER_HEADER_CAPS)
+
+
+@test
+def d3_compress_deflate_works_and_disables_on_bad_reply():
+    provider = fx.FakeProvider(high=6000, capabilities=('COMPRESS DEFLATE',))
+    client = fx.Client(S, provider)
+    large_page(client)
+    job, _ = run_search(provider, 'IMG_')
+    check(job['status'] == 'completed' and job['match_headers'] == 6000 and job['compressed_overview_requests'], job)
+    # Use a fresh pool entry to exercise corruption immediately after 206.
+    client = fx.Client(S, provider, username='bad-deflate')
+    provider.bad_deflate = True
+    provider.log.clear()
+    large_page(client, 8)
+    check(provider.commands('COMPRESS', 'CONNECT') == ['CONNECT', 'COMPRESS', 'CONNECT'], provider.log)
+    check(S._compression_disabled(('127.0.0.1', provider.port)))
+    provider.log.clear()
+    job, _ = run_search(provider, 'IMG_')
+    check(job['status'] == 'completed' and job['match_headers'] == 6000 and not provider.commands('COMPRESS'), job)
+    for reject in (False, True):
+        broken = fx.FakeProvider(high=4000, capabilities=('COMPRESS DEFLATE',), bad_deflate=True)
+        broken.reject_deflate = reject
+        job, _ = run_search(broken, 'IMG_')
+        check(job['status'] == 'completed' and job['match_headers'] == 4000 and not job['retry_count'], job)
+        check(broken.commands('COMPRESS') == ['COMPRESS'] and S._compression_disabled(('127.0.0.1', broken.port)))
 
 
 @test
