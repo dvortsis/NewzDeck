@@ -4,7 +4,212 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { runBrowserFixture } = require('./validate-browse-stability.js');
 
-async function designFixture() {
+async function layoutFixture() {
+  const check = (ok, message) => { if (!ok) throw Error(`${innerWidth}x${innerHeight}: ${message}`); };
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const metrics = {};
+  // Only scroll containers a user can scroll. scrollIntoView() can also move
+  // overflow:hidden ancestors, masking the very regression this checks for.
+  function reachable(target, { scroll = true } = {}) {
+    const el = typeof target === 'string' ? $(target) : target;
+    const label = el.id || el.textContent.trim();
+    check(el.getClientRects().length && !el.matches(':disabled'), label + ' hidden or disabled');
+    const clip = /^(auto|scroll|clip|hidden|overlay)$/;
+    let left = 0, top = 0, right = innerWidth, bottom = innerHeight;
+    const parents = [];
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const css = getComputedStyle(p);
+      parents.push([p, css]);
+      if (!scroll) continue;
+      const r = el.getBoundingClientRect(), b = p.getBoundingClientRect();
+      const y = b.top + p.clientTop, x = b.left + p.clientLeft;
+      if (/^(auto|scroll|overlay)$/.test(css.overflowY) && (r.top < y || r.bottom > y + p.clientHeight))
+        p.scrollTop += (r.top + r.bottom - p.clientHeight) / 2 - y;
+      if (/^(auto|scroll|overlay)$/.test(css.overflowX) && (r.left < x || r.right > x + p.clientWidth))
+        p.scrollLeft += (r.left + r.right - p.clientWidth) / 2 - x;
+    }
+    for (const [p, css] of parents) {
+      const b = p.getBoundingClientRect();
+      if (clip.test(css.overflowX)) {
+        left = Math.max(left, b.left + p.clientLeft);
+        right = Math.min(right, b.left + p.clientLeft + p.clientWidth);
+      }
+      if (clip.test(css.overflowY)) {
+        top = Math.max(top, b.top + p.clientTop);
+        bottom = Math.min(bottom, b.top + p.clientTop + p.clientHeight);
+      }
+    }
+    const r = el.getBoundingClientRect();
+    check(r.width && r.height && r.left >= left - 1 && r.right <= right + 1 &&
+      r.top >= top - 1 && r.bottom <= bottom + 1, label + ' clipped');
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    check(el.contains(hit), label + ' covered by ' + (hit?.id || hit?.className));
+    return r;
+  }
+  const pinned = id => reachable(id, { scroll: false });
+  const provider = { id: 'layout', name: 'Layout test', host: 'example.invalid', connections: 5 };
+  const calls = [];
+  window.fetch = async (url, options = {}) => {
+    const route = new URL(url, 'http://localhost').pathname;
+    calls.push([route, JSON.parse(options.body || '{}')]);
+    const data = route === '/api/providers/test' ? { latency_ms: 12, capabilities: ['OVER', 'LIST'] } :
+      route === '/api/providers/save' ? { provider } : route === '/api/providers' ? { providers: [provider] } :
+      route === '/api/update/status' ? { installed: !PORTABLE_EDITION, latest_version: '99.0.0',
+        verified_download: true, release_notes: 'Changes in this release.\n'.repeat(20) } : {};
+    return new Response(JSON.stringify(data));
+  };
+  const settle = async modal => {
+    await frame();
+    await Promise.all(modal.getAnimations({ subtree: true }).filter(a =>
+      a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
+  };
+  if (PORTABLE_EDITION) {
+    const about = $('aboutModal');
+    about.querySelector('[data-installed-only]').classList.add('hidden');
+    const instructions = about.querySelector('[data-portable-only]');
+    instructions.classList.remove('hidden');
+    await openAboutModal();
+    await settle(about);
+    reachable('openDataFolderBtn');
+    reachable(instructions);
+    pinned('aboutCloseBtn');
+    return { portableAbout: true };
+  }
+  $('toastStack').replaceChildren();
+  for (const entry of ['manageProvidersBtn', 'welcomeProviderBtn']) {
+    if (entry === 'welcomeProviderBtn') showWelcomeStep('intro');
+    $(entry).click();
+    await settle($('providerModal'));
+    reachable('providerHost');
+    $('providerName').value = provider.name;
+    $('providerHost').value = provider.host;
+    pinned('testProviderBtn');
+    pinned('saveProviderBtn');
+    $('testProviderBtn').click();
+    for (let i = 0; i < 60 && $('providerTestResult').textContent.startsWith('Testing'); i++) await frame();
+    check($('providerTestResult').textContent.includes('12 ms'), 'Test handler response: ' + $('providerTestResult').textContent);
+    pinned('providerTestResult');
+    pinned('testProviderBtn');
+    const after = pinned('saveProviderBtn').bottom;
+    metrics.providerFooterClearance = $('providerModal').firstElementChild.getBoundingClientRect().bottom - after;
+
+    const previous = calls.length;
+    $('saveProviderBtn').click();
+    for (let i = 0; i < 60 && $('saveProviderBtn').disabled; i++) await frame();
+    check(calls.slice(previous).some(([url, body]) => url === '/api/providers/save' && body.host === provider.host),
+      'Save submitted provider form from ' + entry);
+    closeProviderModal();
+    closeWelcome();
+    $('toastStack').replaceChildren();
+  }
+
+  openAutomationAdd();
+  $('automationMetadataResults').innerHTML = '<div class="metadata-result"><div class="metadata-thumb"></div>Example title</div>'.repeat(25);
+  await settle($('automationAddModal'));
+  for (const id of ['automationManualTitle', 'automationManualYear', 'automationManualAddBtn']) reachable(id);
+  closeAutomationAdd();
+
+  $('groupSearchModal').classList.remove('hidden');
+  for (const id of ['entireGroupSearchProgress', 'resumeEntireGroupSearchBtn']) $(id).classList.remove('hidden');
+  $('entireGroupSearchStats').textContent = 'Paused after searching 240,000 headers.';
+  await settle($('groupSearchModal'));
+  reachable('entireGroupSearchStats');
+  pinned('resumeEntireGroupSearchBtn');
+  closeEntireGroupSearch();
+
+  await openAboutModal();
+  await settle($('aboutModal'));
+  const files = new DataTransfer();
+  files.items.add(new File(['fixture'], 'setup.exe'));
+  $('updatePackageInput').files = files.files;
+  $('updatePackageInput').dispatchEvent(new Event('change'));
+  check($('onlineReleaseNotes').getClientRects().length, 'Release notes visible');
+  for (const id of ['checkUpdatesBtn', 'installOnlineUpdateBtn', 'installUpdateBtn']) reachable(id);
+  closeAboutModal();
+
+  if (innerWidth === 910) {
+    $('settingsModal').classList.remove('hidden');
+    $('settingsMore').open = true;
+    await settle($('settingsModal'));
+    reachable(document.querySelector('[data-settings-tab="advanced"]'));
+    closeSettingsModal();
+  }
+  state.automation.indexers = [{ id: 'fixture-indexer', name: 'Layout indexer' }];
+  openIndexerModal('fixture-indexer');
+  $('indexerTestResult').classList.remove('hidden');
+  $('indexerTestResult').textContent = 'Connection test response. '.repeat(40);
+  await settle($('indexerModal'));
+  pinned('indexerDelete');
+  pinned('indexerTest');
+  pinned('indexerSave');
+  $('indexerModalClose').click();
+
+  if (innerWidth === 880) {
+    const nzb = $('nzbImportModal');
+    nzb.classList.remove('hidden');
+    $('nzbArchiveReview').classList.remove('hidden');
+    $('nzbArchiveReview').textContent = 'Already present in this collection. '.repeat(80);
+    $('nzbReviewReplacement').classList.remove('hidden');
+    await settle(nzb);
+    reachable('nzbReviewReplacement');
+    reachable('nzbSelectAllBtn');
+    pinned('nzbImportCancelBtn');
+    nzb.classList.add('hidden');
+
+    for (const [dialog, button] of [['photoGroupDialog', 'photoGroupApply'], ['easynewsSearchDialog', 'easynewsCompareNzbBtn']]) {
+      $(dialog).showModal();
+      $('easynewsSearchStatus').textContent = 'Search status details. '.repeat(100);
+      $('easynewsAlternateLink').classList.remove('hidden');
+      $('easynewsResumeRow').classList.remove('hidden');
+      await settle($(dialog));
+      reachable(button);
+      $(dialog).close();
+    }
+    const answer = askUser({ title: 'Confirm selection', message: 'A long confirmation paragraph.\n'.repeat(40) });
+    const ask = document.querySelector('.ask-dialog');
+    await settle(ask);
+    check(document.activeElement === ask.querySelector('button'), 'Cancel receives initial focus');
+    reachable(ask.querySelector('[type=submit]'));
+    reachable(ask.querySelector('button'));
+    ask.querySelector('button').click();
+    check(await answer === false, 'Cancel dismissed the native dialog');
+  }
+  if (innerWidth === 1024) {
+    setMainView('browse');
+    state.selectedGroup = 'alt.layout';
+    state.browserTabs = ['alt.layout', 'alt.second'].map(group => ({ id: group, group }));
+    state.activeBrowserTabId = state.selectedGroup;
+    state.continuousMode = false;
+    state.groupRelatedMedia = true;
+    state.viewMode = 'list';
+    els.contentFilter.value = 'images';
+    state.articles = Array.from({ length: 24 }, (_, i) => ({
+      article: i + 1, message_id: '<layout-' + i + '@test>', subject: 'Photo ' + i,
+      media: { kind: 'image', filename: i + '.jpg' }, complete: true, bytes: 123456
+    }));
+    renderBrowserTabs();
+    renderArticles({ preserveScroll: false });
+    for (const a of state.articles.slice(0, 2)) state.selectedItems.set(articleKey(a), a);
+    updateSelectionBar();
+    state.searchMode = true;
+    state.groupSearchJob = { status: 'scanning', query: 'Photo', scanned_headers: 3000, total_headers: 10000, percent: 30 };
+    state.articlePaging = { mode: 'search', page: 2, page_count: 4, result_count: 96, start: 25, end: 48, has_previous: true };
+    updateArticlePaging();
+    renderSearchModeSummary();
+    await frame();
+    for (const selector of ['.browser-tab', '.media-browser-toolbar', '#articlePagingBar', '#articleSummary',
+      '#selectionBar', '.preview-pane[aria-hidden=false]', '#articlesList [data-index]'])
+      check(document.querySelector(selector)?.getBoundingClientRect().height > 0, selector + ' visible');
+    const list = $('articlesList').getBoundingClientRect();
+    pinned('articlesList');
+    metrics.articleListHeight = list.height;
+    metrics.previewHeight = document.querySelector('.preview-pane').getBoundingClientRect().height;
+    check(list.height >= 150, 'Article list height ' + list.height);
+  }
+  return metrics;
+}
+
+async function designFixture(runLayout) {
   const check = (condition, message) => { if (!condition) throw Error(message); };
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   const root = document.documentElement, settings = $('settingsModal'), picker = $('themePicker');
@@ -170,6 +375,7 @@ async function designFixture() {
     await frame();
     await new Promise(resolve => setTimeout(resolve, 260));
   };
+  if (innerWidth >= 760) record.layout = await runLayout();
   record.issues = [...problems];
   return record;
 }
@@ -178,7 +384,7 @@ async function designFixture() {
   const executable = process.env.NEWZDECK_BENCH_BROWSER;
   const output = process.env.NEWZDECK_DESIGN_SCREENSHOTS;
   const checks = [];
-  for (const viewport of [[1920, 1080], [1366, 768], [768, 720], [390, 700], [320, 568]]) {
+  for (const viewport of [[1920, 1080], [1366, 768], [1280, 720], [1280, 640], [1024, 600], [910, 512], [880, 457], [760, 600], [768, 720], [390, 700], [320, 568]]) {
     const screenshots = output && [1366, 390].includes(viewport[0]) ? {
       directory: path.join(output, String(viewport[0])),
       labels: ['settings-black', 'settings-light', 'browse-night', 'discover-light', 'downloads-black', 'automation-light', 'diagnostics-night'],
@@ -188,9 +394,13 @@ async function designFixture() {
       named: [['dialog', 'Settings'], ['radio', 'Black'], ['radio', 'Sea Glass'], ['button', 'Save settings']],
       radios: 30,
     } : undefined;
-    checks.push(await runBrowserFixture(executable, `(${designFixture})()`, {
+    checks.push(await runBrowserFixture(executable, `(${designFixture})(${layoutFixture})`, {
       viewport, screenshots, accessibility, blockedStorage: true,
     }));
+    if (viewport[0] >= 910 && viewport[1] <= 768) {
+      const portable = await runBrowserFixture(executable, `(${layoutFixture})()`, { viewport, portable: true });
+      checks.at(-1).layout.portableAbout = portable.portableAbout;
+    }
   }
   for (const check of checks) console.log(JSON.stringify(check));
   assert(!checks.some(check => check.issues.length), 'Interface audit found contrast or layout issues');

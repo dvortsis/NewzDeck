@@ -140,7 +140,7 @@ body.groups-pane-resizing *{cursor:col-resize!important}
 .nzb-import-toolbar>label{display:flex;flex-direction:column;gap:8px;flex:1;font-size:14px;color:var(--muted)}
 .nzb-import-toolbar input{width:100%;box-sizing:border-box}
 .nzb-import-actions{display:flex;gap:8px;flex-wrap:wrap}
-.nzb-import-files{margin:0 24px;min-height:180px;max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--nz-accent-2-soft-a350,rgba(3,8,18,.35))}
+.nzb-import-files{margin:0 24px;min-height:clamp(80px,20vh,180px);max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--nz-accent-2-soft-a350,rgba(3,8,18,.35))}
 .nzb-file-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--border);cursor:pointer}
 .nzb-file-row:last-child{border-bottom:0}.nzb-file-row:hover{background:var(--nz-active-a035,rgba(255,255,255,.035))}
 .nzb-file-main{min-width:0;display:flex;flex-direction:column;gap:4px}.nzb-file-main b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}.nzb-file-main small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nzb-file-size{font-variant-numeric:tabular-nums;color:var(--muted);font-size:14px}
@@ -461,7 +461,7 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{min-height:38px;bor
 .modal{animation:modalBackdropIn 160ms ease both}.modal-card{max-height:calc(100vh - 44px);animation:modalCardIn 280ms var(--ease-out) both}.modal-head>div{padding-top:1px}.close-btn{min-width:36px;display:grid;place-items:center;border-radius:var(--radius-sm);line-height:1;padding:0;transition:transform 160ms var(--ease-out),background 160ms ease,border-color 160ms ease,color 160ms ease}.close-btn:hover{transform:rotate(3deg) scale(1.03)}
 @keyframes modalBackdropIn{from{background-color:transparent}to{background-color:color-mix(in srgb,var(--nz-scrim) 64%,transparent)}}
 @keyframes modalCardIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}.settings-nav{width:auto;}.settings-nav button{display:flex;align-items:center;text-align:left}.settings-grid>label:not(.settings-check){display:flex;flex-direction:column;gap:8px}.settings-check{align-items:center}
-.provider-layout{min-height:460px}.provider-form{gap:12px}.automation-add-options select{height:40px}.automation-monitoring-field small{min-height:28px;line-height:1.4}.automation-search{height:40px;align-items:center}.automation-search input{height:40px!important}.automation-search button{height:32px;min-height:32px}
+.provider-form{gap:12px}.automation-add-options select{height:40px}.automation-monitoring-field small{min-height:28px;line-height:1.4}.automation-search{height:40px;align-items:center}.automation-search input{height:40px!important}.automation-search button{height:32px;min-height:32px}
 .discover-detail-card{border-radius:var(--radius-lg)}.discover-detail-body{padding:0 24px 24px}.discover-detail-main{grid-template-columns:190px minmax(0,1fr);gap:24px}.discover-detail-poster{width:190px;height:auto;aspect-ratio:2/3;border-radius:var(--radius-md)}.discover-detail-actions{gap:8px}.discover-add-controls{gap:8px}.discover-add-controls select{height:40px;min-height:40px}.discover-detail-section{margin-top:24px;padding-top:16px}
 .view-enter{animation:viewEnter 280ms var(--ease-out) both}.content-enter{animation:contentEnter 280ms var(--ease-out) both}
 @keyframes viewEnter{from{opacity:.35;transform:translateY(5px)}to{opacity:1;transform:none}}
@@ -2899,8 +2899,8 @@ textarea { line-height: 1.45; }
 .ask-dialog .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 16px 0 0; padding: 0; border: 0; background: transparent; }
 .ask-dialog button { flex: none; }
 .danger-btn.solid { background: var(--nz-danger); border-color: var(--nz-danger); color: var(--nz-bg); }
-.welcome-step-actions, .provider-form .form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.welcome-step-actions button, .provider-form .form-actions button { flex: 0 0 auto; width: auto; }
+.welcome-step-actions, .provider-footer .form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.welcome-step-actions button, .provider-footer .form-actions button { flex: 0 0 auto; width: auto; }
 .service-transition-mark { background: transparent; color: var(--nz-text); opacity: 1; }
 #viewerPosition, .media-viewer-footer * { color: var(--nz-scrim-text) !important; }
 
@@ -3261,4 +3261,60 @@ input[type=search]::-webkit-search-cancel-button { display: none; }
 }
 @media (pointer: coarse) {
   #app :is(.favorite-star, .recent-remove, .discover-icon-btn, .calendar-open-button, .browser-tab-close, .history-open) { min-width: 44px; min-height: 44px; }
+}
+
+/* Keep modal chrome in view while long forms and results scroll together. */
+.provider-modal-card, .group-search-modal-card, .nzb-import-modal-card,
+#indexerModal .modal-card {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.about-modal-card, #automationAddModal .modal-card {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.modal-scroll-body, .group-search-body, .provider-layout, #settingsNav {
+  min-height: 0;
+  overflow-y: auto;
+}
+.provider-footer, #indexerModal .modal-card > .form-actions {
+  padding: 12px 24px;
+  border-top: 1px solid var(--line);
+}
+.provider-footer .form-actions {
+  padding: 0;
+  margin: 0;
+}
+.provider-footer #deleteProviderBtn { margin-right: auto; }
+.provider-footer .test-result {
+  max-height: 16vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+}
+:is(#photoGroupDialog, #easynewsSearchDialog, .ask-dialog) { overflow-y: auto; }
+
+@media (max-height: 680px) {
+  #browseView .pane-head { min-height: 36px; padding-block: 4px; }
+  #browseView .media-browser-toolbar { padding-bottom: 4px; }
+  #browseView .browser-toolbar-primary { gap: 4px; }
+  #browseView .article-paging-bar { gap: 4px; padding-block: 2px; }
+  #browseView .article-page-info { min-width: 0; flex: 0 1 auto; }
+  #browseView :is(.summary-bar, .selection-bar) { min-height: 0 !important; padding-block: 4px !important; }
+  #browseView .selection-hint { display: none; }
+  #browseView .articles-list { padding-block: 4px; }
+}
+@media (max-height: 680px) and (max-width: 760px) {
+  #browseView:not(.all-posts-wide):has(.preview-pane[aria-hidden=false]) {
+    grid-template-rows: minmax(0, 1fr) min(18vh, 112px);
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1420px) and (max-height: 680px) {
+  #browseView:not(.all-posts-wide):has(.preview-pane[aria-hidden=false]) {
+    grid-template-rows: minmax(0, 1fr) minmax(120px, 32%);
+  }
+  #browseView:has(.preview-pane[aria-hidden=false]) > .groups-pane { grid-area: 1 / 1; }
+  #browseView:has(.preview-pane[aria-hidden=false]) > .articles-pane { grid-area: 1 / 2 / -1 / 3; }
+  #browseView > .preview-pane[aria-hidden=false] { grid-area: 2 / 1; border-left: 0; }
 }
