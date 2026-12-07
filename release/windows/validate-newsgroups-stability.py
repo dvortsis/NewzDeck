@@ -2564,8 +2564,8 @@ def rar_sample(version, sizes, *, file_flags=0, later=False, declared=None):
     return archive
 
 
-def rar_fixture(data, *, part_size=100000, later_part_size=None, name='sample.rar'):
-    provider, inspect = archive_fixture()
+def rar_fixture(data, *, part_size=100000, later_part_size=None, name='sample.rar', fixture=None):
+    provider, inspect = fixture or archive_fixture()
     cuts = [0, *range(part_size, len(data), later_part_size or part_size), len(data)]
     total = len(cuts) - 1
     fetched = []
@@ -2606,6 +2606,33 @@ def a2_rar4_header_hopping():
 @test
 def a2_rar5_header_hopping():
     check_rar_hops(5)
+
+
+@test
+def a2_rar_hop_slow_connect_completes_and_caches():
+    sizes = [200000] * 5
+    # Greeting, AUTHINFO and GROUP each incur the fake provider's delay.
+    provider, inspect = archive_fixture(delay=0.07)
+    _, hints, fetched = rar_fixture(rar_sample(4, sizes), fixture=(provider, inspect))
+    with patch.object(S, 'ARCHIVE_INSPECTION_READ_TIMEOUT', 0.8):
+        with patch.object(S, 'ARCHIVE_RAR_HOP_TOTAL_TIMEOUT', 0.1):
+            status, partial = inspect(1, rar_segments=hints)
+            check(status == 200 and partial['coverage'] == 'partial' and not partial['cached'], partial)
+            check(fetched == [1] and provider.log.count('CONNECT') == 2, provider.log)
+
+        fetched.clear()
+        with patch.object(S, 'ARCHIVE_RAR_HOP_TOTAL_TIMEOUT', 10.0):
+            status, full = inspect(1, rar_segments=hints)
+            check(status == 200 and full['coverage'] == 'complete' and not full['cached'], full)
+            check([(e['name'], e['size']) for e in full['entries']] ==
+                  [(f'file{i}.bin', size) for i, size in enumerate(sizes)], full)
+            check(fetched == [1, 3, 5, 7, 9, 11], fetched)
+            S._save_archive_contents_cache(force=True)
+            reload_archive_cache()
+            provider.log.clear()
+            status, repeat = inspect(1, rar_segments=hints)
+            check(status == 200 and repeat == {**full, 'cached': True}, repeat)
+            check(not provider.log, provider.log)
 
 
 @test

@@ -314,6 +314,7 @@ def _release_archive_inspection(*, background=False):
         _ARCHIVE_INSPECTION_GATE.notify_all()
 
 ARCHIVE_RAR_MAX_HOPS = 10
+ARCHIVE_RAR_HOP_TOTAL_TIMEOUT = 30.0
 ARCHIVE_RAR_HOP_WIRE_LIMIT = 4 * 1024 * 1024
 ARCHIVE_HEADER_WIRE_LIMIT = 64 * 1024
 ARCHIVE_CONTENTS_POSITIVE_TTL_SECONDS = 90 * 24 * 3600
@@ -19142,7 +19143,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 cacheable = cacheable and raw is not None
                 meta = getattr(client, '_archive_sample_meta', {})
                 part_size, volume_size = meta.get('end', 0), meta.get('size', 0)
-                deadline = time.monotonic() + ARCHIVE_INSPECTION_READ_TIMEOUT
+                hop_deadline = time.monotonic() + ARCHIVE_RAR_HOP_TOTAL_TIMEOUT
                 wire_left = ARCHIVE_RAR_HOP_WIRE_LIMIT
                 hops = 0
 
@@ -19152,17 +19153,24 @@ class AppHandler(SimpleHTTPRequestHandler):
                         return None
                     part = offset // part_size + 1
                     for attempt in range(2):
+                        check()
                         if part not in rar_segments or hops >= ARCHIVE_RAR_MAX_HOPS or wire_left <= 0:
                             return None
-                        if time.monotonic() >= deadline:
+                        if time.monotonic() >= hop_deadline:
                             cacheable = False
                             return None
                         hops += 1
                         try:
                             with inspection_client() as hop:
+                                check()
+                                remaining = hop_deadline - time.monotonic()
+                                if remaining <= 0:
+                                    cacheable = False
+                                    return None
                                 chunk, start, _end = hop.archive_offset_sample(
                                     *rar_segments[part], offset, expected_part=part, expected_size=volume_size,
-                                    wire_limit=wire_left, read_timeout=deadline - time.monotonic(), cancel_check=check)
+                                    wire_limit=wire_left, read_timeout=min(ARCHIVE_INSPECTION_READ_TIMEOUT, remaining),
+                                    cancel_check=check)
                                 wire_left = hop._archive_wire_remaining
                         except ConnectionSlotBusy:
                             raise
