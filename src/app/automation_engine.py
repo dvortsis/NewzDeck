@@ -7263,19 +7263,40 @@ class MediaAutomationEngine:
             out.append({k:v for k,v in x.items() if k!='api_key_protected'}|{'api_key_configured':bool(x.get('api_key_protected'))})
         return out
 
+    @staticmethod
+    def _indexer_identity(url):
+        parts = urllib.parse.urlsplit(str(url or "").strip())
+        if (parts.scheme not in {"https", "http"} or not parts.hostname or
+                parts.username is not None or parts.query or parts.fragment or "\\\\" in url):
+            raise ValueError("Enter an HTTP or HTTPS indexer base URL without credentials, query, or fragment.")
+        port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+        return parts.scheme, parts.hostname.lower().rstrip("."), port, parts.path.rstrip("/")
+
+    def same_indexer_endpoint(self, left, right):
+        try:
+            return self._indexer_identity(left.get("url", "")) == self._indexer_identity(right.get("url", ""))
+        except (TypeError, ValueError):
+            return False
+
+    def _indexer_credentials(self, existing, url, key):
+        self._indexer_identity(url)
+        if key:
+            return self.protect_secret(key)
+        if existing and not self.same_indexer_endpoint(existing, {"url": url}):
+            raise ValueError("Re-enter the indexer API key when changing the URL or scheme.")
+        return existing.get("api_key_protected", "")
+
     def save_indexer(self,data):
         with self.lock:
             items=self._indexers();ident=str(data.get('id') or secrets.token_hex(8));url=str(data.get('url') or '').strip().rstrip('/')
-            if not url.startswith(('http://','https://')): raise ValueError('Indexer URL must start with http:// or https://')
             rec=next((dict(x) for x in items if str(x.get('id'))==ident),{})
+            rec['api_key_protected'] = self._indexer_credentials(rec, url, str(data.get('api_key') or '').strip())
             rec.update({'id':ident,'name':str(data.get('name') or '').strip() or urllib.parse.urlparse(url).netloc,'url':url,'enabled':bool(data.get('enabled',True)),'categories_tv':str(data.get('categories_tv') or '5000'),'categories_movies':str(data.get('categories_movies') or '2000')})
-            key=str(data.get('api_key') or '').strip()
-            if key: rec['api_key_protected']=self.protect_secret(key)
             if not rec.get('api_key_protected') and not data.get('allow_empty_key'): raise ValueError('Indexer API key is required')
             pos=next((i for i,x in enumerate(items) if str(x.get('id'))==ident),None)
             if pos is None: items.append(rec)
             else: items[pos]=rec
-            _write(self.indexers_file,items);return {k:v for k,v in rec.items() if k!='api_key_protected'}|{'api_key_configured':True}
+            _write(self.indexers_file,items);return {k:v for k,v in rec.items() if k!='api_key_protected'}|{'api_key_configured':bool(rec.get('api_key_protected'))}
 
     def delete_indexer(self,ident):
         with self.lock:
@@ -7288,10 +7309,13 @@ class MediaAutomationEngine:
         if key: q['apikey']=key
         return base+'?'+urllib.parse.urlencode(q)
 
-    def test_indexer(self,ident):
+    def test_indexer(self,ident,data=None):
         idx=next((x for x in self._indexers() if str(x.get('id'))==str(ident)),None)
         if not idx: raise ValueError('Indexer was not found')
-        url=self._indexer_url(idx,{'t':'caps'})
+        data = data or {}
+        url = str(data.get("url", idx.get("url")) or "").strip().rstrip("/")
+        key = self._indexer_credentials(idx, url, str(data.get("api_key") or "").strip())
+        url=self._indexer_url(dict(idx, url=url, api_key_protected=key),{'t':'caps'})
         started=time.perf_counter()
         raw=self._http_bytes_deadline(url,7.0,{'User-Agent':f'NewzDeck/{self.version}','Accept':'application/xml,text/xml,*/*'},2*1024*1024)
         root=ET.fromstring(raw)

@@ -110,16 +110,35 @@ else {
 }
 $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
 
-$compilerArguments = @(
-    "/DAppVersion=$Version",
-    "/DPayloadDir=$PayloadDirectory",
-    "/DOutputDir=$OutputDirectory",
-    $scriptPath
-)
+# Bundle the same pinned CPython distribution used by the desktop launcher.
+# Setup must never elevate a runtime copied from a desktop user's profile.
+$runtimeStage = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+try {
+    $runtimeZip = Join-Path $runtimeStage.FullName 'python.zip'
+    Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip' -OutFile $runtimeZip
+    if ((Get-FileHash -LiteralPath $runtimeZip).Hash -ne '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3') {
+        throw 'Embedded CPython failed SHA-256 verification.'
+    }
+    $runtimeDirectory = Join-Path $runtimeStage.FullName 'runtime'
+    Expand-Archive -LiteralPath $runtimeZip -DestinationPath $runtimeDirectory
+    $compilerArguments = @(
+        "/DAppVersion=$Version",
+        "/DRuntimeDir=$runtimeDirectory",
+        "/DPayloadDir=$PayloadDirectory",
+        "/DOutputDir=$OutputDirectory",
+        $scriptPath
+    )
 
-& $IsccPath @compilerArguments
-if ($LASTEXITCODE -ne 0) {
-    throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
+    & $IsccPath @compilerArguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
+    }
+}
+finally {
+    $stagePath = $runtimeStage.FullName
+    if ([IO.Path]::GetDirectoryName($stagePath) -eq [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') -and [IO.Path]::GetFileName($stagePath) -match '^[0-9a-f-]{36}$') {
+        Remove-Item -LiteralPath $stagePath -Recurse -Force
+    }
 }
 
 $installerName = "NewzDeck_v${Version}_Setup.exe"

@@ -151,10 +151,184 @@ func withEnv(base []string, vals map[string]string) []string {
 	}
 	return out
 }
+
+const serviceSID = "S-1-5-80-3440036889-2097701975-3454342796-3277902848-934701993"
+const serviceAccount = "NT SERVICE\\NewzDeckService"
+
+func protectedDir() (string, error) {
+	var buf [260]uint16
+	hr, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("SHGetFolderPathW").Call(0, 0x26, 0, 0, uintptr(unsafe.Pointer(&buf[0])))
+	if hr != 0 {
+		return "", fmt.Errorf("cannot locate Program Files: HRESULT %x", hr)
+	}
+	return filepath.Join(syscall.UTF16ToString(buf[:]), "NewzDeck", "Service"), nil
+}
+
+func isServiceIdentity() bool {
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return false
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return false
+	}
+	sid, err := user.User.Sid.String()
+	return err == nil && sid == serviceSID
+}
+
+func trustedSID(s string) bool {
+	return s == "S-1-5-18" || s == "S-1-5-32-544" ||
+		s == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+}
+
+func verifyACL(path string, volumeRoot bool) error {
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	attrs, err := syscall.GetFileAttributes(name)
+	if err != nil {
+		return err
+	}
+	if attrs&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return fmt.Errorf("reparse point: %s", path)
+	}
+
+	var owner *syscall.SID
+	var acl unsafe.Pointer
+	var descriptor uintptr
+	code, _, _ := advapi32.NewProc("GetNamedSecurityInfoW").Call(uintptr(unsafe.Pointer(name)), 1, 5,
+		uintptr(unsafe.Pointer(&owner)), 0, uintptr(unsafe.Pointer(&acl)), 0, uintptr(unsafe.Pointer(&descriptor)))
+	if code != 0 {
+		return syscall.Errno(code)
+	}
+	defer syscall.LocalFree(syscall.Handle(descriptor))
+	return verifyDACL(path, volumeRoot, owner, acl)
+}
+
+func verifyDACL(path string, volumeRoot bool, owner *syscall.SID, acl unsafe.Pointer) error {
+	if owner == nil || acl == nil {
+		return fmt.Errorf("missing owner or DACL: %s", path)
+	}
+	sid, err := owner.String()
+	if err != nil || !trustedSID(sid) {
+		return fmt.Errorf("untrusted owner on %s", path)
+	}
+	count := *(*uint16)(unsafe.Add(acl, 4))
+	// The system drive permits users to create sibling directories. Replacing
+	// an existing ancestor requires delete-child, delete, or ACL control.
+	mask := uint32(0x500d0156)
+	if volumeRoot {
+		mask &^= 6
+	}
+	for i := uint16(0); i < count; i++ {
+		var ace unsafe.Pointer
+		ok, _, err := advapi32.NewProc("GetAce").Call(uintptr(acl), uintptr(i), uintptr(unsafe.Pointer(&ace)))
+		if ok == 0 {
+			return err
+		}
+		kind := *(*byte)(ace)
+		flags := *(*byte)(unsafe.Add(ace, 1))
+		if (volumeRoot && flags&8 != 0) || kind == 1 {
+			continue
+		} // inherit-only or deny
+		if kind != 0 {
+			return fmt.Errorf("unsupported DACL entry on %s", path)
+		}
+		rights := *(*uint32)(unsafe.Add(ace, 4))
+		sid, err := (*syscall.SID)(unsafe.Add(ace, 8)).String()
+		if err != nil || (rights&mask != 0 && !trustedSID(sid) && !(flags&8 != 0 && sid == "S-1-3-0")) {
+			return fmt.Errorf("untrusted write permission on %s", path)
+		}
+	}
+	return nil
+}
+
+func verifyTree(root string, installing bool) error {
+	dir, err := protectedDir()
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(dir, root) {
+		return fmt.Errorf("service requires the all-users Setup installation at %s", dir)
+	}
+	for p := filepath.Dir(root); ; p = filepath.Dir(p) {
+		err := verifyACL(p, p == filepath.Dir(p))
+		if err != nil && !(installing && os.IsNotExist(err) && p == filepath.Dir(root)) {
+			return err
+		}
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	if _, err := os.Lstat(root); installing && os.IsNotExist(err) {
+		return nil
+	}
+	if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return verifyACL(path, false)
+	}); err != nil {
+		return err
+	}
+	if !installing {
+		for _, name := range []string{"NewzDeckService.exe", "server.py", filepath.Join("runtime", "python.exe")} {
+			if st, err := os.Stat(filepath.Join(root, name)); err != nil || !st.Mode().IsRegular() {
+				return fmt.Errorf("repair the all-users installation: missing %s", name)
+			}
+		}
+	}
+	return nil
+}
+
+// Called only by the embedded Setup helper, before Inno writes any payload.
+func prepareInstallTarget() error {
+	root, err := protectedDir()
+	if err != nil {
+		return err
+	}
+	if err := verifyTree(root, true); err != nil {
+		return err
+	}
+	sddl := "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)(A;OICI;GRGX;;;" + serviceSID + ")"
+	var descriptor uintptr
+	ok, _, err := advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW").Call(
+		uintptr(unsafe.Pointer(p16(sddl))), 1, uintptr(unsafe.Pointer(&descriptor)), 0)
+	if ok == 0 {
+		return err
+	}
+	defer syscall.LocalFree(syscall.Handle(descriptor))
+	attrs := syscall.SecurityAttributes{SecurityDescriptor: descriptor}
+	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	for _, path := range []string{filepath.Dir(root), root} {
+		err := syscall.CreateDirectory(p16(path), &attrs)
+		if err != nil && err != syscall.ERROR_ALREADY_EXISTS {
+			return err
+		}
+		if err := verifyACL(path, false); err != nil {
+			return err
+		}
+	}
+	ok, _, err = advapi32.NewProc("SetFileSecurityW").Call(uintptr(unsafe.Pointer(p16(root))), 0x80000004, descriptor)
+	if ok == 0 {
+		return err
+	}
+	return verifyTree(root, true)
+}
+
 func startBackend(root, defaultDownload string) (*exec.Cmd, error) {
+	if !isServiceIdentity() {
+		return nil, fmt.Errorf("backend requires %s", serviceAccount)
+	}
+	if err := verifyTree(appDir(), false); err != nil {
+		return nil, err
+	}
 	py := runtimePython()
 	if py == "" {
-		return nil, fmt.Errorf("private CPython runtime is missing; launch NewzDeck once in desktop mode before starting the service")
+		return nil, fmt.Errorf("private CPython runtime is missing; repair the all-users installation")
 	}
 	server := filepath.Join(appDir(), "server.py")
 	if _, e := os.Stat(server); e != nil {
@@ -261,6 +435,10 @@ func serviceMain(argc, argv uintptr) uintptr {
 	setStatus(serviceStartPending, 0, 1, 12000)
 	root := argValue("--user-root", defaultUserRoot())
 	dd := argValue("--default-download-dir", filepath.Join(os.Getenv("USERPROFILE"), "Downloads", "NewzDeck"))
+	if !isServiceIdentity() || verifyRegistration() != nil {
+		setStatus(serviceStopped, 0, 0, 0)
+		return 0
+	}
 	setStatus(serviceRunning, serviceAcceptStop, 0, 0)
 	runWorker(root, dd)
 	setStatus(serviceStopped, 0, 0, 0)
@@ -279,7 +457,12 @@ func runAsService() error {
 }
 
 func sc(args ...string) (string, error) {
-	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "sc.exe"), args...)
+	var buf [260]uint16
+	n, _, err := syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemDirectoryW").Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 || n >= uintptr(len(buf)) {
+		return "", fmt.Errorf("Windows system directory unavailable: %v", err)
+	}
+	cmd := exec.Command(filepath.Join(syscall.UTF16ToString(buf[:]), "sc.exe"), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	b, e := cmd.CombinedOutput()
 	return string(b), e
@@ -297,23 +480,64 @@ func serviceStatusText() string {
 	}
 	return "installed"
 }
-func quoteBinArg(s string) string { return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"` }
 func configuredBinPath(root, dd string) string {
-	exe, _ := os.Executable()
-	return quoteBinArg(exe) + " --service --user-root " + quoteBinArg(root) + " --default-download-dir " + quoteBinArg(dd)
+	return syscall.EscapeArg(filepath.Join(appDir(), "NewzDeckService.exe")) + " --service --user-root " + syscall.EscapeArg(root) + " --default-download-dir " + syscall.EscapeArg(dd)
+}
+func registrationArgs(action, bin string) []string {
+	return []string{action, serviceName, "binPath=", bin, "obj=", serviceAccount, "type=", "own", "start=", "auto", "DisplayName=", "NewzDeck Background Service"}
 }
 func ensureRegistration(root, dd string) error {
-	bin := configuredBinPath(root, dd)
-	if serviceStatusText() == "not_installed" {
-		if out, e := sc("create", serviceName, "binPath=", bin, "start=", "auto", "DisplayName=", "NewzDeck Background Service"); e != nil {
-			return fmt.Errorf("sc create failed: %v (%s)", e, strings.TrimSpace(out))
-		}
-	} else {
-		if out, e := sc("config", serviceName, "binPath=", bin, "start=", "auto", "DisplayName=", "NewzDeck Background Service"); e != nil {
-			return fmt.Errorf("sc config failed: %v (%s)", e, strings.TrimSpace(out))
-		}
+	if err := verifyTree(appDir(), false); err != nil {
+		return err
 	}
-	_, _ = sc("description", serviceName, "Runs NewzDeck downloads and automation continuously in the background.")
+	action := "create"
+	if serviceStatusText() != "not_installed" {
+		if err := stopService(); err != nil {
+			return err
+		}
+		action = "config"
+	}
+	if out, err := sc(registrationArgs(action, configuredBinPath(root, dd))...); err != nil {
+		return fmt.Errorf("service registration failed: %w (%s)", err, out)
+	}
+	if out, err := sc("sidtype", serviceName, "unrestricted"); err != nil {
+		return fmt.Errorf("service SID setup failed: %w (%s)", err, out)
+	}
+	return nil
+}
+
+func verifyRegistration() error {
+	if err := verifyTree(appDir(), false); err != nil {
+		return err
+	}
+	path := p16("SYSTEM\\CurrentControlSet\\Services\\" + serviceName)
+	var k syscall.Handle
+	if err := syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE, path, 0, syscall.KEY_READ, &k); err != nil {
+		return err
+	}
+	defer syscall.RegCloseKey(k)
+	read := func(name string) string {
+		var buf [32768]uint16
+		size := uint32(len(buf) * 2)
+		var typ uint32
+		if syscall.RegQueryValueEx(k, p16(name), nil, &typ, (*byte)(unsafe.Pointer(&buf[0])), &size) != nil || (typ != 1 && typ != 2) {
+			return ""
+		}
+		return syscall.UTF16ToString(buf[:])
+	}
+	checkDWORD := func(name string, want uint32) bool {
+		var value, typ uint32
+		size := uint32(4)
+		err := syscall.RegQueryValueEx(k, p16(name), nil, &typ, (*byte)(unsafe.Pointer(&value)), &size)
+		return err == nil && typ == 4 && size == 4 && value == want
+	}
+	if !checkDWORD("ServiceSidType", 1) || !checkDWORD("Type", serviceWin32OwnProcess) {
+		return fmt.Errorf("repair the NewzDeck service process and SID configuration")
+	}
+	prefix := syscall.EscapeArg(filepath.Join(appDir(), "NewzDeckService.exe")) + " --service --user-root "
+	if !strings.EqualFold(read("ObjectName"), serviceAccount) || !strings.HasPrefix(strings.ToLower(read("ImagePath")), strings.ToLower(prefix)) {
+		return fmt.Errorf("unsafe service registration; repair from the all-users installation")
+	}
 	return nil
 }
 func waitStatus(want string, timeout time.Duration) bool {
@@ -327,6 +551,9 @@ func waitStatus(want string, timeout time.Duration) bool {
 	return serviceStatusText() == want
 }
 func startService() error {
+	if err := verifyRegistration(); err != nil {
+		return err
+	}
 	st := serviceStatusText()
 	if st == "running" {
 		return nil
@@ -358,7 +585,9 @@ func uninstallService() error {
 	if serviceStatusText() == "not_installed" {
 		return nil
 	}
-	_ = stopService()
+	if err := stopService(); err != nil {
+		return err
+	}
 	out, e := sc("delete", serviceName)
 	if e != nil {
 		return fmt.Errorf("sc delete failed: %v (%s)", e, strings.TrimSpace(out))
@@ -366,20 +595,6 @@ func uninstallService() error {
 	return nil
 }
 
-type helperResult struct {
-	OK     bool   `json:"ok"`
-	Action string `json:"action"`
-	Status string `json:"status,omitempty"`
-	Error  string `json:"error,omitempty"`
-}
-
-func writeResult(path, action string, err error) {
-	r := helperResult{OK: err == nil, Action: action, Status: serviceStatusText()}
-	if err != nil {
-		r.Error = err.Error()
-	}
-	writeJSONAtomic(path, r)
-}
 func runHelper(action string) error {
 	delay, _ := strconv.Atoi(argValue("--delay-ms", "0"))
 	if delay > 0 {
@@ -406,6 +621,21 @@ func runHelper(action string) error {
 		return startService()
 	case "uninstall", "remove":
 		return uninstallService()
+	case "verify-backend":
+		if !isServiceIdentity() {
+			return fmt.Errorf("service backend requires %s", serviceAccount)
+		}
+		return verifyRegistration()
+	case "verify-registration":
+		return verifyRegistration()
+	case "verify-install-target":
+		root, err := protectedDir()
+		if err != nil {
+			return err
+		}
+		return verifyTree(root, false)
+	case "prepare-install-target":
+		return prepareInstallTarget()
 	case "status":
 		return nil
 	default:
@@ -432,8 +662,9 @@ func main() {
 		return
 	}
 	err := runHelper(strings.ToLower(action))
-	result := argValue("--result-file", "")
-	writeResult(result, action, err)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
 	if err != nil {
 		os.Exit(1)
 	}

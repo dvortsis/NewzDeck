@@ -168,6 +168,7 @@ async function api(path, body=null, options={}){
   if(controller&&timeoutMs)timer=setTimeout(()=>controller.abort('timeout'),timeoutMs);
   if(controller&&externalSignal){abortListener=()=>controller.abort('superseded');if(externalSignal.aborted)abortListener();else externalSignal.addEventListener('abort',abortListener,{once:true})}
   const opts = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {};
+  if(options.backupAuthorization)opts.headers['X-NewzDeck-Secret-Token']=options.backupAuthorization;
   if(options.keepalive)opts.keepalive=true;
   if(controller)opts.signal=controller.signal;
   const browseSignal=externalSignal&&externalSignal===state.browseAbortController?.signal;
@@ -890,12 +891,18 @@ function renderServiceSettings(info={}){
     if(detail)detail.textContent='Install it once so downloads and future TV/movie monitoring can run 24/7 without the main window.';
     if(badge){badge.textContent='OFF';badge.className='service-status-badge off'}
   }
+  if(info.security_error){
+    if(detail)detail.textContent=info.security_error;
+    if(badge){badge.textContent='SETUP REQUIRED';badge.className='service-status-badge warning'}
+  }else if(info.service_mode&&detail){
+    detail.textContent+=' Use Windows Services to stop or restart the restricted service.';
+  }
   if(install){install.textContent=info.installed?'Service Installed':'Install Background Service';install.disabled=!!info.installed}
   const running=status==='running'||status==='starting';
-  if(startBtn)startBtn.disabled=!info.installed||running||status==='stopping';
-  if(stopBtn)stopBtn.disabled=!info.installed||!running||status==='stopping';
-  if(restart)restart.disabled=!info.installed||status==='starting'||status==='stopping';
-  if(repair)repair.disabled=!info.installed||status==='starting'||status==='stopping';
+  if(startBtn)startBtn.disabled=info.service_mode||!info.installed||running||status==='stopping';
+  if(stopBtn)stopBtn.disabled=info.service_mode||!info.installed||!running||status==='stopping';
+  if(restart)restart.disabled=info.service_mode||!info.installed||status==='starting'||status==='stopping';
+  if(repair)repair.disabled=info.service_mode||!info.installed||status==='starting'||status==='stopping';
 }
 async function refreshServiceSettings(){try{const info=await api('/api/service/status');renderServiceSettings(info);return info}catch(e){renderServiceSettings({status:'unavailable'});return null}}
 async function installBackgroundService(){
@@ -1038,7 +1045,23 @@ async function decryptCompleteBackup(wrapper,password){if(wrapper?.format!==NEWZ
 function setBackupStatus(message='',tone=''){const el=$('settingsBackupStatus');if(!el)return;el.textContent=message;el.classList.toggle('hidden',!message);el.dataset.tone=tone||''}
 function backupSummaryText(payload){const media=payload?.media_automation||{},tv=(media.library||[]).filter(x=>x?.kind==='tv').length,movies=(media.library||[]).filter(x=>x?.kind==='movie').length;return `${payload?.kind==='complete'?'Complete':'Configuration'} backup • ${Number((payload?.providers||[]).length)} provider${(payload?.providers||[]).length===1?'':'s'} • ${tv} TV • ${movies} movie${movies===1?'':'s'} • ${Number((media.profiles||[]).length)} quality profile${(media.profiles||[]).length===1?'':'s'}`}
 async function createConfigurationBackup(){const button=$('settingsConfigBackupBtn'),done=beginButtonActivity(button,'Creating…');try{const payload=backupWithPresentation(await api('/api/config/backup'));downloadBackupObject(payload,backupFilename('configuration'));setBackupStatus('Configuration backup created. Secrets were excluded.','success');toast('Configuration backup created.','success')}catch(e){setBackupStatus(e.message,'error');toast(`Backup failed: ${e.message}`,'error')}finally{done()}}
-async function createCompleteBackup(){const password=$('settingsBackupPassword')?.value||'',confirm=$('settingsBackupPasswordConfirm')?.value||'',button=$('settingsCompleteBackupBtn'),done=beginButtonActivity(button,'Encrypting…');try{if(password.length<8)throw new Error('Enter a backup password with at least 8 characters.');if(password!==confirm)throw new Error('Backup passwords do not match.');const payload=backupWithPresentation(await api('/api/config/backup/complete',{})),wrapper=await encryptCompleteBackup(payload,password);downloadBackupObject(wrapper,backupFilename('complete'));$('settingsBackupPassword').value='';$('settingsBackupPasswordConfirm').value='';setBackupStatus('Encrypted Complete Backup created. Keep its password somewhere safe.','success');toast('Encrypted Complete Backup created.','success')}catch(e){setBackupStatus(e.message,'error');toast(`Backup failed: ${e.message}`,'error')}finally{done()}}
+let backupAuthorization = '';
+if (/^#ndtoken=[0-9a-f]{64}$/.test(location.hash)) {
+  backupAuthorization = location.hash.slice(9);
+  history.replaceState(history.state, '', location.pathname + location.search);
+}
+async function authorizedCompleteBackup() {
+  const request = () => api('/api/config/backup/complete', {}, {backupAuthorization});
+  try { return await request(); }
+  catch (error) {
+    if (error.status !== 403 || !error.data?.authorization_file) throw error;
+    const token = window.prompt('To authorize this export, open the following file and paste its contents:\n' + error.data.authorization_file);
+    if (!token) throw new Error('Backup authorization cancelled.');
+    backupAuthorization = token.trim();
+    return request();
+  }
+}
+async function createCompleteBackup(){const password=$('settingsBackupPassword')?.value||'',confirm=$('settingsBackupPasswordConfirm')?.value||'',button=$('settingsCompleteBackupBtn'),done=beginButtonActivity(button,'Encrypting…');try{if(password.length<8)throw new Error('Enter a backup password with at least 8 characters.');if(password!==confirm)throw new Error('Backup passwords do not match.');const payload=backupWithPresentation(await authorizedCompleteBackup()),wrapper=await encryptCompleteBackup(payload,password);downloadBackupObject(wrapper,backupFilename('complete'));$('settingsBackupPassword').value='';$('settingsBackupPasswordConfirm').value='';setBackupStatus('Encrypted Complete Backup created. Keep its password somewhere safe.','success');toast('Encrypted Complete Backup created.','success')}catch(e){setBackupStatus(e.message,'error');toast(`Backup failed: ${e.message}`,'error')}finally{done()}}
 async function inspectRestoreBackupFile(file){if(!file)return;const status=$('settingsRestoreSummary');try{const parsed=JSON.parse(await file.text());state.pendingRestoreBackup={file,parsed,payload:null};const encrypted=parsed?.format===NEWZDECK_BACKUP_FILE_FORMAT&&parsed?.encrypted===true;$('settingsRestorePasswordWrap')?.classList.toggle('hidden',!encrypted);if($('settingsRestorePassword'))$('settingsRestorePassword').value='';if(encrypted){status.textContent=`Encrypted Complete Backup • created ${parsed.created||'unknown'} • enter its password to restore.`;$('settingsApplyRestoreBtn').textContent='Decrypt & Restore'}else{const payload=parsed;state.pendingRestoreBackup.payload=payload;status.textContent=backupSummaryText(payload);$('settingsApplyRestoreBtn').textContent='Restore Backup'}$('settingsRestoreReady')?.classList.remove('hidden');setBackupStatus('Backup file loaded and ready for validation.','')}catch(e){state.pendingRestoreBackup=null;$('settingsRestoreReady')?.classList.add('hidden');setBackupStatus(`Could not read backup: ${e.message}`,'error')}}
 async function applyRestoreBackup(){const pending=state.pendingRestoreBackup;if(!pending)return;const button=$('settingsApplyRestoreBtn'),done=beginButtonActivity(button,'Restoring…');try{let payload=pending.payload;if(!payload){payload=await decryptCompleteBackup(pending.parsed,$('settingsRestorePassword')?.value||'')}if(payload?.format!=='NewzDeckBackup'&&payload?.format!=='NewzDeckConfigBackup')throw new Error('This is not a NewzDeck backup.');const summary=backupSummaryText(payload);setBackupStatus(`Restoring ${summary}…`,'');const result=await api('/api/config/restore',payload,{timeoutMs:120000,timeoutMessage:'Backup restore took too long to respond.'});if(payload?.presentation?.theme)applyTheme(payload.presentation.theme,{persist:true});await loadProviders();const saved=result.settings||await api('/api/settings');populateSettingsForm(saved,await api('/api/health'));state.pendingRestoreBackup=null;$('settingsRestoreInput').value='';$('settingsRestoreReady')?.classList.add('hidden');setBackupStatus(`Restore complete.${result.warnings?.length?' '+result.warnings.join(' '):''}`,'success');toast(`Backup restored.${result.warnings?.length?' '+result.warnings[0]:''}`,'success')}catch(e){setBackupStatus(`Restore failed: ${e.message}`,'error');toast(`Restore failed: ${e.message}`,'error')}finally{done()}}
 function clearRestoreBackupSelection(){state.pendingRestoreBackup=null;if($('settingsRestoreInput'))$('settingsRestoreInput').value='';$('settingsRestoreReady')?.classList.add('hidden');if($('settingsRestorePassword'))$('settingsRestorePassword').value='';setBackupStatus('','')}
@@ -7354,7 +7377,7 @@ async function testIndexer(){
   if(button){button.disabled=true;button.textContent='Testing…'}
   result.className='test-result';result.textContent='Testing Newznab capabilities…';
   try{
-    const d=await api('/api/automation/indexer/test',{id});
+    const d=await api('/api/automation/indexer/test',indexerEditorPayload());
     result.className='test-result success';result.textContent=`Connected${d?.latency_ms?` • ${Math.round(Number(d.latency_ms))} ms`:''}${d?.server?` • ${d.server}`:''}`;
   }catch(e){result.className='test-result error';result.textContent=e.message}
   finally{if(button?.isConnected){button.disabled=false;button.textContent=old}}

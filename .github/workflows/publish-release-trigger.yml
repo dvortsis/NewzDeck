@@ -156,6 +156,8 @@ jobs:
           python -m py_compile src/app/portable_runtime.py src/app/spam_filter.py src/app/header_index.py release/windows/validate-portable-isolation.py release/windows/validate-browse-stability.py release/windows/validate-spam-filter.py release/windows/validate-header-index.py release/windows/validate-browser-choice.py
           python release/windows/validate-portable-isolation.py
           python release/windows/validate-browse-stability.py
+          python release/windows/validate-v3699-regressions.py
+          go test ./src/windows/NewzDeckService.go ./src/windows/NewzDeckService_test.go
           python release/windows/validate-newsgroups-stability.py
           python release/windows/validate-import-reliability.py
           python release/windows/validate-spam-filter.py

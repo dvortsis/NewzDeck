@@ -1024,8 +1024,17 @@ func openEasynews() error {
 	return launchDetached(browser, environment, easynewsBrowserArguments(browser, profile, private)...)
 }
 
+func backupLaunchURL(root string, port int) string {
+	url := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	b, err := os.ReadFile(filepath.Join(root, "data", fmt.Sprintf("backup-authorization-%d.txt", port)))
+	if err == nil && len(b) == 64 && strings.Trim(string(b), "0123456789abcdef") == "" {
+		url += "#ndtoken=" + string(b)
+	}
+	return url
+}
+
 func openDesktopApp(start time.Time, port int) error {
-	return openDesktopBrowserURL(start, fmt.Sprintf("http://127.0.0.1:%d/", port))
+	return openDesktopBrowserURL(start, backupLaunchURL(userRoot(), port))
 }
 
 func openDesktopBrowserURL(start time.Time, url string) error {
@@ -1580,7 +1589,7 @@ func runPortable(start time.Time, p *portablePaths) error {
 			time.Sleep(125 * time.Millisecond)
 		}
 	}
-	url := fmt.Sprintf("http://127.0.0.1:%d/", rec.Port)
+	url := backupLaunchURL(p.storage, rec.Port)
 	if err := launchDetached(browser, p.childEnv(map[string]string{}), desktopBrowserArguments(browser, url, profile, private)...); err != nil {
 		return fmt.Errorf("NewzDeck Portable could not open its browser window: %w", err)
 	}

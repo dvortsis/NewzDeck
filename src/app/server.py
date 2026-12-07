@@ -62,6 +62,89 @@ def safe_print(*args, **kwargs):
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
 
+SERVICE_ACCOUNT_SID = "S-1-5-80-3440036889-2097701975-3454342796-3277902848-934701993"
+
+
+def _shell_folder(csidl):
+    path = ctypes.create_unicode_buffer(260)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, path):
+        raise OSError("Windows could not locate the required system folder.")
+    return Path(path.value)
+
+
+SERVICE_HELPER_EXE = ((_shell_folder(0x26) / "NewzDeck" / "Service") if os.name == "nt"
+                      else APP_DIR) / "NewzDeckService.exe"
+
+
+def _verify_service_acl(path):
+    from ctypes import wintypes as w
+    if path.lstat().st_file_attributes & 0x400:
+        raise ValueError(f"Reparse point in service runtime: {path}")
+    advapi = ctypes.windll.advapi32
+    kernel = ctypes.windll.kernel32
+    owner, acl, descriptor = w.LPVOID(), w.LPVOID(), w.LPVOID()
+    rc = advapi.GetNamedSecurityInfoW(str(path), 1, 5, ctypes.byref(owner), None,
+                                      ctypes.byref(acl), None, ctypes.byref(descriptor))
+    if rc:
+        raise ctypes.WinError(rc)
+
+    def trusted(sid):
+        value = w.LPWSTR()
+        if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(value)):
+            raise ctypes.WinError()
+        try:
+            return value.value in {"S-1-5-18", "S-1-5-32-544",
+                                   "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"}
+        finally:
+            kernel.LocalFree(value)
+
+    try:
+        if not owner or not acl or not trusted(owner):
+            raise ValueError(f"Missing DACL or untrusted owner on {path}")
+        count = ctypes.c_uint16.from_address(acl.value + 4).value
+        mask = 0x500D0156 if path.parent != path else 0x500D0150
+        for index in range(count):
+            ace = w.LPVOID()
+            if not advapi.GetAce(acl, index, ctypes.byref(ace)):
+                raise ctypes.WinError()
+            kind, flags = ctypes.string_at(ace, 2)
+            if flags & 8 or kind == 1:
+                continue
+            if kind != 0 or (w.DWORD.from_address(ace.value + 4).value & mask
+                             and not trusted(w.LPVOID(ace.value + 8))):
+                raise ValueError(f"Unsafe service runtime permissions on {path}")
+    finally:
+        kernel.LocalFree(descriptor)
+
+
+def _service_preflight():
+    root = _shell_folder(0x26) / "NewzDeck" / "Service"
+    if SERVICE_HELPER_EXE.parent != root or not SERVICE_HELPER_EXE.is_file():
+        raise ValueError("Run NewzDeck Setup for all users to install the protected service runtime.")
+    for path in reversed(root.parents):
+        _verify_service_acl(path)
+
+    def verify(path):
+        _verify_service_acl(path)
+        if path.is_dir():
+            for child in path.iterdir():
+                verify(child)
+    verify(root)
+    if not all((root / name).is_file() for name in ("server.py", "runtime/python.exe")):
+        raise ValueError("Repair the all-users installation to restore the service runtime.")
+
+
+# A service-mode interpreter must belong to the same protected installation.
+# Check before importing sibling modules or touching the interactive user's data.
+if os.name == "nt" and os.environ.get("NEWZDECK_SERVICE") == "1" and not os.path.lexists(APP_DIR / "NewzDeck.portable"):
+    runtime = SERVICE_HELPER_EXE.parent / "runtime"
+    if APP_DIR != SERVICE_HELPER_EXE.parent or Path(sys.executable) not in (runtime / "python.exe", runtime / "pythonw.exe"):
+        raise RuntimeError("Service mode requires the protected all-users Python runtime.")
+    _service_preflight()
+    subprocess.run([str(SERVICE_HELPER_EXE), "verify-backend"], cwd=SERVICE_HELPER_EXE.parent,
+                   check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 # v3.6.10 source-freshness rule: NewzDeck ships deterministic source timestamps,
 # so an adjacent timestamp-based .pyc from an older same-size source file can
 # otherwise survive an in-place upgrade and be accepted as current. The main
@@ -223,7 +306,6 @@ TRAY_HEARTBEAT_FILE = USER_ROOT / "tray-heartbeat.txt"
 TRAY_AUTOSTART_FILE = USER_ROOT / "tray-autostart.enabled"
 SERVICE_STATE_FILE = DATA_DIR / "service-state.json"
 SERVICE_NAME = "NewzDeckService"
-SERVICE_HELPER_EXE = APP_DIR / "NewzDeckService.exe"
 TRAY_HELPER_EXE = APP_DIR / "NewzDeckTray.exe"
 PICKER_HELPER_EXE = APP_DIR / "NewzDeckPicker.exe"
 PICKER_REPLY_DIR = USER_ROOT / "picker-replies"
@@ -1208,6 +1290,17 @@ PREVIEW_CACHE_MAX_FILES = 10_000  # more only slows cleanup down
 PREVIEW_CACHE_LOW_DISK_BYTES = 2 * 1024 ** 3
 PREVIEW_CACHE_IN_USE_SECONDS = 600
 
+def _provider_identity(record):
+    return (str(record.get("host", "")).strip().lower().rstrip("."),
+            int(record.get("port", 563)), bool(record.get("ssl", True)),
+            str(record.get("username", "")).strip())
+
+
+def _check_provider_credentials(existing, candidate, password):
+    if existing and not password and _provider_identity(existing) != _provider_identity(candidate):
+        raise ValueError("Re-enter the provider password when changing host, port, TLS, or username.")
+
+
 def _provider_group_cache_signature(provider: dict[str, Any]) -> str:
     raw = json.dumps({
         "host": str(provider.get("host", "")).casefold(),
@@ -1921,7 +2014,7 @@ def _service_query_status() -> str:
     if sys.platform != 'win32':
         return 'unsupported'
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    proc = subprocess.run(['sc.exe','query',SERVICE_NAME], capture_output=True, text=True, creationflags=flags)
+    proc = subprocess.run([str(_shell_folder(0x25) / 'sc.exe'),'query',SERVICE_NAME], capture_output=True, text=True, creationflags=flags)
     if proc.returncode != 0:
         return 'not_installed'
     text = (proc.stdout or '').upper()
@@ -2141,48 +2234,63 @@ def _ensure_tray_running(timeout: float = 8.0) -> None:
         time.sleep(0.2)
     raise ValueError('The NewzDeck tray helper did not become ready.')
 
-def _service_helper_args(action: str, result_file: Path | None = None, delay_ms: int = 0) -> list[str]:
-    args = [str(action)]
-    if action in {'install', 'repair'}:
-        args += ['--user-root', str(USER_ROOT), '--default-download-dir', str(DEFAULT_DOWNLOAD_DIR)]
-    if result_file is not None:
-        args += ['--result-file', str(result_file)]
-    if delay_ms > 0:
-        args += ['--delay-ms', str(int(delay_ms))]
-    return args
+def _check_service_data_root():
+    if USER_ROOT != _shell_folder(0x1c) / "NewzDeck" or USER_ROOT.lstat().st_file_attributes & 0x400:
+        raise ValueError("Service mode requires the desktop user's local NewzDeck data directory.")
 
-def _run_service_helper(action: str, *, elevated: bool, wait: bool = True, delay_ms: int = 0, timeout: float = 65.0) -> dict[str, Any]:
+
+def _grant_service_data_access():
+    _check_service_data_root()
+    subprocess.run([str(_shell_folder(0x25) / "icacls.exe"), str(USER_ROOT), "/grant",
+                    f"*{SERVICE_ACCOUNT_SID}:(OI)(CI)M"], check=True, capture_output=True,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def _run_service_helper(action: str, *, timeout: float = 65.0):
     if sys.platform != 'win32':
         raise ValueError('Background service controls are only available on Windows')
-    if not SERVICE_HELPER_EXE.exists():
-        raise ValueError('NewzDeckService.exe is missing. Reinstall NewzDeck to repair the background service files.')
-    result_file = DATA_DIR / f'service-helper-{uuid.uuid4().hex}.json' if wait else None
-    args = _service_helper_args(action, result_file, delay_ms)
-    if elevated:
-        params = subprocess.list2cmdline(args)
-        result = ctypes.windll.shell32.ShellExecuteW(None, 'runas', str(SERVICE_HELPER_EXE), params, str(APP_DIR), 0)
-        if int(result) <= 32:
-            raise ValueError('Windows did not start the elevated NewzDeck service helper. The UAC prompt may have been cancelled.')
-    else:
-        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        subprocess.Popen([str(SERVICE_HELPER_EXE)] + args, cwd=str(APP_DIR), creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if not wait or result_file is None:
-        return {'ok': True, 'elevation_started': bool(elevated)}
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if result_file.exists():
-            try:
-                data = json.loads(result_file.read_text(encoding='utf-8'))
-            finally:
-                result_file.unlink(missing_ok=True)
-            if not data.get('ok'):
-                raise ValueError(str(data.get('error') or f'Background service {action} failed.'))
-            return data
-        time.sleep(0.2)
-    raise ValueError(f'Timed out waiting for Windows to {action} the NewzDeck service.')
+    _service_preflight()
+    args = [action]
+    if action == 'repair':
+        _check_service_data_root()
+        args += ['--user-root', str(USER_ROOT), '--default-download-dir', str(USER_ROOT / 'downloads')]
+    from ctypes import wintypes as w
+    class ExecuteInfo(ctypes.Structure):
+        _fields_ = [('cbSize', w.DWORD), ('fMask', w.ULONG), ('hwnd', w.HWND),
+                    ('lpVerb', w.LPCWSTR), ('lpFile', w.LPCWSTR), ('lpParameters', w.LPCWSTR),
+                    ('lpDirectory', w.LPCWSTR), ('nShow', ctypes.c_int), ('hInstApp', w.HANDLE),
+                    ('lpIDList', w.LPVOID), ('lpClass', w.LPCWSTR), ('hkeyClass', w.HANDLE),
+                    ('dwHotKey', w.DWORD), ('hIcon', w.HANDLE), ('hProcess', w.HANDLE)]
+    info = ExecuteInfo(cbSize=ctypes.sizeof(ExecuteInfo), fMask=0x40, lpVerb='runas',
+                       lpFile=str(SERVICE_HELPER_EXE), lpDirectory=str(SERVICE_HELPER_EXE.parent),
+                       lpParameters=subprocess.list2cmdline(args))
+    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):
+        raise ValueError("Windows did not authorize the protected background service helper.")
+    handle = w.HANDLE(info.hProcess)
+    try:
+        code = w.DWORD()
+        if (ctypes.windll.kernel32.WaitForSingleObject(handle, int(timeout * 1000)) != 0
+                or not ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value):
+            raise ValueError(f"Service {action} failed. Repair the all-users installation and check its permissions.")
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+    return {'ok': True}
+
 
 def service_status_snapshot() -> dict[str, Any]:
     status = _service_query_status()
+    security_error = ""
+    if sys.platform == "win32" and not SERVICE_HELPER_EXE.is_file():
+        security_error = "Run NewzDeck Setup for all users to install the protected service runtime."
+    elif sys.platform == "win32" and status != "not_installed":
+        try:
+            _service_preflight()
+            verified = subprocess.run([str(SERVICE_HELPER_EXE), "verify-registration"], capture_output=True,
+                                      cwd=SERVICE_HELPER_EXE.parent, creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
+            if verified.returncode:
+                raise ValueError("Repair the restricted service account and protected SCM image path.")
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            security_error = str(exc)
     state = json_read(SERVICE_STATE_FILE, {})
     if not isinstance(state, dict): state = {}
     port = 0
@@ -2190,7 +2298,7 @@ def service_status_snapshot() -> dict[str, Any]:
     try: port = int(port_file.read_text(encoding='utf-8').strip())
     except Exception: port = 0
     service_ready = False
-    if sys.platform == 'win32' and status == 'running' and port:
+    if sys.platform == 'win32' and status == 'running' and port and not security_error:
         if SERVICE_MODE:
             service_ready = True
         else:
@@ -2206,7 +2314,7 @@ def service_status_snapshot() -> dict[str, Any]:
         'status': status, 'service_mode': SERVICE_MODE, 'service_ready': service_ready,
         'service_url': f'http://127.0.0.1:{port}' if service_ready and port else '',
         'tray_autostart': _tray_autostart_enabled(), 'port': port,
-        'worker_status': str(state.get('status') or ''), 'worker_detail': str(state.get('detail') or ''),
+        'worker_status': str(state.get('status') or ''), 'worker_detail': security_error or str(state.get('detail') or ''), 'security_error': security_error,
         'worker_pid': int(state.get('pid') or 0), 'restarts': int(state.get('restarts') or 0),
     }
 
@@ -17663,7 +17771,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         fetch_site = str(self.headers.get("Sec-Fetch-Site", "") or "").strip().casefold()
         if fetch_site == "cross-site":
             return False
-        origin = str(self.headers.get("Origin", "") or "").strip()
+        origin = str(self.headers.get("Origin") or self.headers.get("Referer") or "").strip()
         if not origin:
             return True
         try:
@@ -18263,7 +18371,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/automation/indexer/delete":
                 return self._json(200, MEDIA_AUTOMATION.delete_indexer(str(data.get("id") or "")))
             if parsed.path == "/api/automation/indexer/test":
-                return self._json(200, MEDIA_AUTOMATION.test_indexer(str(data.get("id") or "")))
+                return self._json(200, MEDIA_AUTOMATION.test_indexer(str(data.get("id") or ""), data))
             if parsed.path == "/api/automation/releases/search":
                 return self._json(200, MEDIA_AUTOMATION.search_releases(str(data.get("item_id") or ""), data.get("season"), data.get("episode")))
             if parsed.path == "/api/automation/releases/grab":
@@ -18361,6 +18469,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             "use_downloads": bool(data.get("use_downloads", existing.get("use_downloads", True) if existing else True)),
             "use_recovery": bool(data.get("use_recovery", existing.get("use_recovery", True) if existing else True)),
         }
+        _check_provider_credentials(existing, record, password)
         connection_changed = not existing or _provider_group_cache_signature(existing) != _provider_group_cache_signature(record)
         verify_credentials = bool(data.get("verify_credentials"))
         if verify_credentials:
@@ -18486,18 +18595,18 @@ class AppHandler(SimpleHTTPRequestHandler):
         return self._json(200, HEADER_INDEX_WRITER.settled().rebuild())
 
     def _provider_from_payload(self, data: dict[str, Any]) -> dict[str, Any]:
-        if data.get("provider_id"):
-            return provider_by_id(str(data["provider_id"]))
-        host = str(data.get("host", "")).strip()
-        if not host:
-            raise ValueError("Server hostname is required")
-        return {
-            "host": host,
-            "port": int(data.get("port", 563)),
-            "ssl": bool(data.get("ssl", True)),
-            "username": str(data.get("username", "")),
-            "password_protected": "",
-        }
+        ident = data.get("provider_id") or data.get("id")
+        existing = provider_by_id(str(ident)) if ident else {}
+        record = dict(existing)
+        for key in ("host", "port", "ssl", "username"):
+            if key in data:
+                record[key] = data[key]
+        host, port, tls, username = _provider_identity(record)
+        if not host or not 1 <= port <= 65535:
+            raise ValueError("A valid provider host and port are required")
+        record.update(host=host, port=port, ssl=tls, username=username)
+        _check_provider_credentials(existing, record, data.get("password"))
+        return record
 
     def test_provider_api(self, data: dict[str, Any]):
         provider = self._provider_from_payload(data)
@@ -19842,6 +19951,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         if SERVICE_MODE:
             return self._json(200, {**service_status_snapshot(), 'already_running': True})
 
+        _service_preflight()
         # A queued or retry-wait item is safe to hand over as long as no worker is
         # actively transferring/post-processing.  Older builds blocked installation
         # merely because a queue existed, making the Install button appear broken.
@@ -19857,20 +19967,14 @@ class AppHandler(SimpleHTTPRequestHandler):
             handoff_paused = True
 
         try:
+            # Register stopped first. A cancelled UAC prompt must not change the
+            # data ACL or convert the desktop credentials to machine scope.
+            _run_service_helper('repair', timeout=70)
+            _grant_service_data_access()
             migrated = migrate_provider_secrets_machine_scope()
-            try: migrated += MEDIA_AUTOMATION.migrate_secrets_machine_scope()
-            except Exception: pass
+            migrated += MEDIA_AUTOMATION.migrate_secrets_machine_scope()
             _set_tray_autostart(True)
-            # Repair is deliberately accepted here too: a stale/partial service
-            # registration from an interrupted upgrade should not strand the user.
-            helper_action = 'repair' if _service_query_status() != 'not_installed' else 'install'
-            _run_service_helper(helper_action, elevated=True, wait=True, timeout=70)
-            # v3.5.33 service "repair" intentionally preserves a stopped service so
-            # installer upgrades do not enable background mode behind the user's back.
-            # The explicit Install Background Service action, however, means take
-            # ownership now; start an existing repaired registration here.
-            if helper_action == 'repair':
-                _run_service_helper('start', elevated=True, wait=True, timeout=40)
+            _run_service_helper('start', timeout=40)
             deadline = time.monotonic() + 45.0
             service_url = ''
             stable_health = 0
@@ -19946,18 +20050,13 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self._json(200, service_status_snapshot())
         if action in {'restart','remove','repair','stop','start'}:
             helper_action = {'remove':'uninstall'}.get(action, action)
-            if action == 'repair':
-                migrate_provider_secrets_machine_scope()
-                try: MEDIA_AUTOMATION.migrate_secrets_machine_scope()
-                except Exception: pass
-            if SERVICE_MODE and action in {'stop','restart','remove'}:
-
-                _run_service_helper(helper_action, elevated=False, wait=False, delay_ms=2500)
-                return self._json(200, {**service_status_snapshot(), 'control_scheduled': True})
             if SERVICE_MODE:
-                _run_service_helper(helper_action, elevated=False, wait=True)
-            else:
-                _run_service_helper(helper_action, elevated=True, wait=True)
+                raise ValueError('Manage this restricted service from the Windows Services console or desktop mode.')
+            _run_service_helper(helper_action)
+            if action == 'repair':
+                _grant_service_data_access()
+                migrate_provider_secrets_machine_scope()
+                MEDIA_AUTOMATION.migrate_secrets_machine_scope()
             snap = service_status_snapshot()
             if action == 'start':
                 deadline = time.monotonic() + 35
@@ -20117,8 +20216,15 @@ class AppHandler(SimpleHTTPRequestHandler):
         return self._json(200,self._build_portable_backup(False))
 
     def config_backup_complete_api(self):
-        # Complete Backup is POST-only so normal same-origin mutation protection
-        # applies before decrypted local secrets are returned to the NewzDeck UI.
+        if SERVICE_MODE:
+            return self._json(403, {"error": "Stop the service and open the desktop app to export credentials."})
+        expected = getattr(self.server, "backup_token", "")
+        supplied = self.headers.get("X-NewzDeck-Secret-Token", "")
+        if not expected:
+            return self._json(403, {"error": "Complete backup requires owner-only storage for authorization."})
+        if not secrets.compare_digest(expected.encode(), supplied.encode()):
+            return self._json(403, {"error": "Complete backup requires desktop authorization.",
+                                    "authorization_file": str(self.server.backup_token_path)})
         return self._json(200,self._build_portable_backup(True))
 
     def _raw_config_snapshot(self) -> dict[str, Any]:
@@ -20176,22 +20282,23 @@ class AppHandler(SimpleHTTPRequestHandler):
         except Exception: pass
 
     def _restore_match_provider_secret(self, rec: dict[str, Any], current: list[dict[str, Any]]) -> str:
-        ident=str(rec.get('id') or '')
-        if ident:
-            hit=next((x for x in current if str(x.get('id') or '')==ident),None)
-            if hit: return str(hit.get('password_protected') or '')
-        host=str(rec.get('host') or '').strip().casefold(); port=str(rec.get('port') or ''); user=str(rec.get('username') or '').strip().casefold()
-        hit=next((x for x in current if str(x.get('host') or '').strip().casefold()==host and str(x.get('port') or '')==port and str(x.get('username') or '').strip().casefold()==user),None)
-        return str((hit or {}).get('password_protected') or '')
+        for local in current:
+            if rec.get("id") and rec["id"] != local.get("id"):
+                continue
+            try:
+                if _provider_identity(rec) == _provider_identity(local):
+                    return str(local.get("password_protected") or "")
+            except (TypeError, ValueError):
+                continue
+        return ""
 
-    def _restore_match_indexer_secret(self, rec: dict[str, Any], current: list[dict[str, Any]]) -> str:
-        ident=str(rec.get('id') or '')
-        if ident:
-            hit=next((x for x in current if str(x.get('id') or '')==ident),None)
-            if hit: return str(hit.get('api_key_protected') or '')
-        url=str(rec.get('url') or '').strip().rstrip('/').casefold()
-        hit=next((x for x in current if str(x.get('url') or '').strip().rstrip('/').casefold()==url),None) if url else None
-        return str((hit or {}).get('api_key_protected') or '')
+    def _restore_match_indexer_secret(self, rec, current):
+        for local in current:
+            if rec.get("id") and rec["id"] != local.get("id"):
+                continue
+            if MEDIA_AUTOMATION.same_indexer_endpoint(rec, local):
+                return str(local.get("api_key_protected") or "")
+        return ""
 
     def _protect_restored_secret(self, value: str) -> str:
         return protect_secret(str(value or ''),machine_scope=True if sys.platform=='win32' else None) if str(value or '') else ''
@@ -20771,7 +20878,7 @@ def _deferred_thumbnail_maintenance() -> None:
     except Exception:
         pass
 
-class PortableHTTPServer(ThreadingHTTPServer):
+class ExclusiveLoopbackServer(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
 
@@ -20781,13 +20888,70 @@ class PortableHTTPServer(ThreadingHTTPServer):
         super().server_bind()
 
 
+def _owner_only_token_fd(path):
+    if os.name != "nt":
+        return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    import msvcrt
+    from ctypes import wintypes as w
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("length", w.DWORD), ("descriptor", w.LPVOID), ("inherit", w.BOOL)]
+
+    descriptor = w.LPVOID()
+    advapi = ctypes.windll.advapi32
+    kernel = ctypes.windll.kernel32
+    # Protected DACL, owner rights only, applied atomically at CREATE_NEW.
+    if not advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            "D:P(A;;FA;;;OW)", 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError()
+    try:
+        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        create = kernel.CreateFileW
+        create.restype = w.HANDLE
+        handle = create(str(path), 0x40000000, 0, ctypes.byref(attrs), 1, 0x80, None)
+        if handle == w.HANDLE(-1).value:
+            raise ctypes.WinError()
+    finally:
+        kernel.LocalFree(descriptor)
+    try:
+        flags = w.DWORD()
+        if not kernel.GetVolumeInformationByHandleW(w.HANDLE(handle), None, 0, None, None,
+                                                     ctypes.byref(flags), None, 0):
+            raise ctypes.WinError()
+        if not flags.value & 8:  # FILE_PERSISTENT_ACLS
+            raise OSError("The backup authorization file requires a volume supporting Windows ACLs.")
+        return msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+    except BaseException:
+        kernel.CloseHandle(w.HANDLE(handle))
+        raise
+
+
+def _initialize_backup_authorization(httpd):
+    if SERVICE_MODE:
+        return
+    token = secrets.token_hex(32)
+    path = DATA_DIR / f"backup-authorization-{httpd.server_port}.txt"
+    temporary = path.with_suffix("." + secrets.token_hex(12))
+    try:
+        with os.fdopen(_owner_only_token_fd(temporary), "wb") as stream:
+            stream.write(token.encode("ascii"))
+        temporary.replace(path)
+    except OSError as exc:
+        safe_print(f"Complete backup unavailable: {exc}")
+        return
+    finally:
+        temporary.unlink(missing_ok=True)
+    httpd.backup_token = token
+    httpd.backup_token_path = path
+
+
 def main():
     preferred_port = int(os.environ.get('NEWZDECK_PORT', str(DEFAULT_PORT)) or DEFAULT_PORT)
     if PORTABLE:
         try:
-            httpd = PortableHTTPServer((HOST, preferred_port if 49152 <= preferred_port <= 65535 else 0), AppHandler)
+            httpd = ExclusiveLoopbackServer((HOST, preferred_port if 49152 <= preferred_port <= 65535 else 0), AppHandler)
         except OSError:
-            httpd = PortableHTTPServer((HOST, 0), AppHandler)
+            httpd = ExclusiveLoopbackServer((HOST, 0), AppHandler)
         port = httpd.server_port
         try:
             json_write(PORTABLE.port_record, {"port": port, "package_id": PORTABLE.package_id,
@@ -20797,7 +20961,8 @@ def main():
             raise
     else:
         port = find_available_port(start=max(1, min(65510, preferred_port)))
-        httpd = ThreadingHTTPServer((HOST, port), AppHandler)
+        httpd = ExclusiveLoopbackServer((HOST, port), AppHandler)
+    _initialize_backup_authorization(httpd)
     url = f"http://{HOST}:{port}"
     threading.Thread(target=_deferred_backend_managers_start, name="backend-managers-start", daemon=True).start()
     threading.Thread(target=_deferred_preview_maintenance, name="preview-maintenance", daemon=True).start()
@@ -20827,12 +20992,14 @@ def main():
     safe_print(f"Local app: {url}")
     safe_print("Press Ctrl+C to stop.\n")
     if not PORTABLE and os.environ.get("NEWZDECK_NO_OPEN", os.environ.get("USENET_BROWSER_NO_OPEN", "0")) != "1":
-        threading.Timer(0.7, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.7, lambda: webbrowser.open(url + ("#ndtoken=" + httpd.backup_token if hasattr(httpd, "backup_token") else ""))).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         safe_print("\nStopping...")
     finally:
+        if hasattr(httpd, "backup_token_path"):
+            httpd.backup_token_path.unlink(missing_ok=True)
         FAVORITES_WATCH.stop()
         DOWNLOAD_MANAGER.stop()
         httpd.server_close()

@@ -23,11 +23,12 @@ AppPublisher={#MyPublisher}
 AppPublisherURL={#MyURL}
 AppSupportURL={#MyURL}
 AppUpdatesURL={#MyURL}
-DefaultDirName={localappdata}\Programs\NewzDeck
+DefaultDirName={code:InstallDirectory}
 DefaultGroupName=NewzDeck
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupArchitecture=x64
@@ -67,6 +68,13 @@ Type: files; Name: "{app}\NewzDeckCore.exe"
 ; directory are deliberately not purged during upgrades.
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\NewzDeck.portable"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+Source: "{#RuntimeDir}\*"; DestDir: "{app}\runtime"; Check: IsAdminInstallMode; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\NewzDeckService.exe"; DestName: "NewzDeckSetupService.exe"; Flags: dontcopy
+
+[UninstallDelete]
+Type: dirifempty; Name: "{app}"; Check: IsAdminInstallMode
+Type: dirifempty; Name: "{commonpf64}\NewzDeck"; Check: IsAdminInstallMode
+
 [Icons]
 Name: "{group}\NewzDeck"; Filename: "{app}\NewzDeck.exe"; WorkingDir: "{app}"; IconFilename: "{app}\NewzDeck.ico"
 Name: "{autodesktop}\NewzDeck"; Filename: "{app}\NewzDeck.exe"; WorkingDir: "{app}"; IconFilename: "{app}\NewzDeck.ico"; Tasks: desktopicon
@@ -102,6 +110,14 @@ function TerminateProcess(Handle: THandle; ExitCode: DWORD): Integer;
   external 'TerminateProcess@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Integer;
   external 'CloseHandle@kernel32.dll stdcall';
+
+function InstallDirectory(Param: String): String;
+begin
+  if IsAdminInstallMode then
+    Result := ExpandConstant('{commonpf64}\NewzDeck\Service')
+  else
+    Result := ExpandConstant('{localappdata}\Programs\NewzDeck');
+end;
 
 function ServiceInstalled(): Boolean;
 begin
@@ -140,17 +156,6 @@ begin
       Exit;
     end;
   end;
-end;
-
-function RunElevatedAndWait(const FileName, Parameters, WorkingDir: String; var ResultCode: Integer): Boolean;
-begin
-  { Avoid an unnecessary runas/UAC hop when Setup already has administrative
-    rights (for example on managed or CI systems). Normal per-user installs
-    still request elevation only for the service maintenance helper. }
-  if IsAdmin then
-    Result := Exec(FileName, Parameters, WorkingDir, SW_HIDE, ewWaitUntilTerminated, ResultCode)
-  else
-    Result := ShellExec('runas', FileName, Parameters, WorkingDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 function QuoteArg(const S: String): String;
@@ -254,19 +259,10 @@ begin
   if not ServiceWasInstalled then
     Exit;
 
-  Helper := ExpandConstant('{app}\NewzDeckService.exe');
-  if not FileExists(Helper) then
+  Helper := ExpandConstant('{tmp}\NewzDeckSetupService.exe');
+  if not Exec(Helper, 'stop', ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
-    Result := 'The existing NewzDeck background service is installed, but its service helper is missing. Setup stopped before replacing any application files. Repair or remove the background service, then run Setup again.';
-    Exit;
-  end;
-
-  { Use the installed helper rather than guessing how long Windows needs after
-    SC STOP. NewzDeckService.exe stop waits for the SCM state to reach STOPPED
-    (bounded by 25 seconds) and also allows the managed backend time to exit. }
-  if not RunElevatedAndWait(Helper, 'stop', ExpandConstant('{app}'), ResultCode) then
-  begin
-    Result := 'Windows did not allow NewzDeck Setup to stop the existing background service. Setup stopped before replacing any application files. Approve the elevation prompt and try again.';
+    Result := 'Setup could not stop the existing NewzDeck service.';
     Exit;
   end;
 
@@ -349,7 +345,7 @@ begin
     Exit;
   end;
 
-  if not Exec(AppExe, '--close-app-windows', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  if not ExecAsOriginalUser(AppExe, '--close-app-windows', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     Log('Setup could not launch NewzDeck.exe to close the browser-hosted app window.')
   else
     Log('NewzDeck browser-window close mode exit=' + IntToStr(ResultCode));
@@ -357,9 +353,34 @@ begin
   Sleep(300);
 end;
 
+function RegValueEqualsServiceAccount(): Boolean;
+var
+  Account: String;
+begin
+  Result := RegQueryStringValue(HKLM, ServiceRegKey, 'ObjectName', Account) and
+            (CompareText(Account, 'NT SERVICE\NewzDeckService') = 0);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
 begin
   Result := '';
+  if IsAdminInstallMode then
+  begin
+    if CompareText(ExpandConstant('{app}'), InstallDirectory('')) <> 0 then
+    begin
+      Result := 'The all-users installation requires ' + InstallDirectory('') + '.';
+      Exit;
+    end;
+    ExtractTemporaryFile('NewzDeckSetupService.exe');
+    if not Exec(ExpandConstant('{tmp}\NewzDeckSetupService.exe'), 'prepare-install-target',
+                ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    begin
+      Result := 'Unsafe Program Files installation directory. Ask an administrator to repair its ownership and permissions.';
+      Exit;
+    end;
+  end;
   if FileExists(ExpandConstant('{app}\NewzDeck.portable')) then
   begin
     Result := 'Choose a different installation folder. This folder contains NewzDeck Portable.';
@@ -368,12 +389,21 @@ begin
   UpdateMode := IsUpdateMode();
   ManagedSilentUpdate := IsManagedSilentUpdate();
   ServiceWasInstalled := ServiceInstalled();
+  if ServiceWasInstalled and not IsAdminInstallMode then
+  begin
+    if not RegValueEqualsServiceAccount() then
+    begin
+      Result := 'Run Setup for all users to replace the legacy background service.';
+      Exit;
+    end;
+    ServiceWasInstalled := False;
+  end;
   TrayWasRunning := FindWindowByClassName('NewzDeckTrayWindow') <> 0;
   TrayAutostartWasEnabled := RegValueExists(HKCU, TrayRunKey, TrayRunValue);
 
   { The one-click About & Updates path closes the browser-hosted UI before
     any application file is overlaid. }
-  if ManagedSilentUpdate then
+  if ManagedSilentUpdate and not IsAdminInstallMode then
     CloseInstalledAppWindowForUpdate();
 
   { Close the signed-in-user tray companion and wait for the real process to
@@ -389,34 +419,38 @@ begin
       Exit;
   end;
 
+  if ServiceWasInstalled and not RegValueEqualsServiceAccount() then
+  begin
+    if not Exec(ExpandConstant('{tmp}\NewzDeckSetupService.exe'), 'uninstall',
+                ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    begin
+      Result := 'Could not remove the legacy service registration.';
+      Exit;
+    end;
+    ServiceWasInstalled := False;
+    MsgBox('After Setup, open Settings as your desktop user and install the protected background service.', mbInformation, MB_OK);
+  end;
   StopUpgradeNativeHelpers();
 end;
 
 procedure RepairAndStartExistingService();
 var
-  Helper, Params, UserRoot, DefaultDownload, UserProfile: String;
+  Helper: String;
   ResultCode: Integer;
 begin
-  if not ServiceWasInstalled then
-    Exit;
-
+  if not ServiceWasInstalled then Exit;
   Helper := ExpandConstant('{app}\NewzDeckService.exe');
-  UserRoot := ExpandConstant('{localappdata}\NewzDeck');
-
-  { Inno Setup has no user-profile shell-folder constant. Resolve the Windows
-    USERPROFILE environment variable at install time, with a safe fallback. }
-  UserProfile := GetEnv('USERPROFILE');
-  if UserProfile = '' then
-    UserProfile := ExpandConstant('{localappdata}');
-  DefaultDownload := PathCombine(UserProfile, 'Downloads\NewzDeck');
-
-  Params := 'install --user-root ' + QuoteArg(UserRoot) +
-            ' --default-download-dir ' + QuoteArg(DefaultDownload);
-
-  if not RunElevatedAndWait(Helper, Params, ExpandConstant('{app}'), ResultCode) then
-    MsgBox('NewzDeck was installed, but Windows did not allow the existing background service to be repaired and started. Open NewzDeck > Settings > Background Service and choose Repair.', mbError, MB_OK)
-  else if ResultCode <> 0 then
-    MsgBox('NewzDeck was installed, but background-service repair/start returned error code ' + IntToStr(ResultCode) + '. Open NewzDeck > Settings > Background Service and choose Repair.', mbError, MB_OK);
+  if Exec(Helper, 'verify-registration', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+  begin
+    if not Exec(Helper, 'start', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      MsgBox('The protected service could not start. Open Background Service settings to repair it.', mbError, MB_OK);
+  end
+  else
+  begin
+    if not Exec(Helper, 'uninstall', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      RaiseException('Could not remove the unsafe legacy service registration.');
+    MsgBox('The legacy service was removed. Open NewzDeck as the desktop user and install the background service in Settings to authorize access to that profile.', mbInformation, MB_OK);
+  end;
 end;
 
 procedure RefreshTrayAutostart();
@@ -449,7 +483,7 @@ begin
             ' --user-root ' + QuoteArg(ExpandConstant('{localappdata}\NewzDeck')) +
             ' --version {#AppVersion}';
 
-  if not Exec(Tray, Params, ExpandConstant('{app}'), SW_HIDE, ewNoWait, ResultCode) then
+  if not ExecAsOriginalUser(Tray, Params, ExpandConstant('{app}'), SW_HIDE, ewNoWait, ResultCode) then
     Log('Setup could not restore the NewzDeck tray companion.')
   else
     Log('Setup restored the NewzDeck tray companion.');
@@ -469,17 +503,26 @@ begin
   if not FileExists(AppExe) then
     Exit;
 
-  if not Exec(AppExe, '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode) then
+  if not ExecAsOriginalUser(AppExe, '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode) then
     MsgBox('NewzDeck was updated successfully, but Setup could not reopen the application. Start NewzDeck from the Start menu.', mbInformation, MB_OK)
   else
     Log('Setup relaunched NewzDeck after the successful update.');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then
   begin
-    CloseInstalledAppWindowForUpdate();
+    if IsAdminInstallMode then
+    begin
+      if not Exec(ExpandConstant('{tmp}\NewzDeckSetupService.exe'), 'verify-install-target',
+                  ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+        RaiseException('The installed service runtime failed its ownership and permissions check. Repair the protected installation before starting the service.');
+    end
+    else
+      CloseInstalledAppWindowForUpdate();
     RepairAndStartExistingService();
     RefreshTrayAutostart();
     RestoreTrayAfterInstall();
@@ -498,27 +541,23 @@ end;
 
 function InitializeUninstall(): Boolean;
 var
-  Helper: String;
+  Helper, ImagePath: String;
+  OwnsService: Boolean;
   ResultCode: Integer;
 begin
   Result := True;
-  if ServiceInstalled() then
+  OwnsService := IsAdminInstallMode;
+  if not OwnsService and RegQueryStringValue(HKLM, ServiceRegKey, 'ImagePath', ImagePath) then
+    OwnsService := Pos(Lowercase(QuoteArg(ExpandConstant('{app}\NewzDeckService.exe')) + ' '), Lowercase(ImagePath)) = 1;
+  if OwnsService and ServiceInstalled() then
   begin
-    Helper := ExpandConstant('{app}\NewzDeckService.exe');
-    if FileExists(Helper) then
+    Helper := ExpandConstant('{sys}\sc.exe');
+    ShellExec('runas', Helper, 'stop NewzDeckService', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if not ShellExec('runas', Helper, 'delete NewzDeckService', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
     begin
-      if not RunElevatedAndWait(Helper, 'uninstall', ExpandConstant('{app}'), ResultCode) then
-      begin
-        MsgBox('Windows did not allow the NewzDeck background service to be removed. Uninstall was cancelled so the service is not orphaned.', mbError, MB_OK);
-        Result := False;
-        Exit;
-      end;
-      if ResultCode <> 0 then
-      begin
-        MsgBox('The NewzDeck background service could not be removed (error ' + IntToStr(ResultCode) + '). Uninstall was cancelled so the service is not orphaned.', mbError, MB_OK);
-        Result := False;
-        Exit;
-      end;
+      Result := False;
+      MsgBox('Windows could not remove the service. Uninstall was cancelled.', mbError, MB_OK);
+      Exit;
     end;
   end;
 
