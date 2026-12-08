@@ -36,6 +36,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import copy
 import uuid
 import webbrowser
 import weakref
@@ -1704,7 +1705,7 @@ def migrate_provider_secrets_machine_scope() -> int:
     """Reprotect existing provider passwords so the Windows service can decrypt them."""
     if sys.platform != "win32":
         return 0
-    providers = get_providers()
+    providers = get_providers(for_update=True)
     changed = 0
     for provider in providers:
         value = str(provider.get("password_protected") or "")
@@ -2319,13 +2320,13 @@ def service_status_snapshot() -> dict[str, Any]:
     }
 
 _PROVIDERS_CACHE_LOCK = threading.RLock()
-_PROVIDERS_CACHE_MTIME_NS = -1
+_PROVIDERS_CACHE_MTIME_NS = None
 _PROVIDERS_CACHE: list[dict[str, Any]] = []
 
 def _provider_file_mtime_ns() -> int:
     try:
         return int(PROVIDERS_FILE.stat().st_mtime_ns)
-    except OSError:
+    except FileNotFoundError:
         return -1
 
 def _normalize_provider_records(raw: Any) -> tuple[list[dict[str, Any]], bool]:
@@ -2346,41 +2347,51 @@ def _normalize_provider_records(raw: Any) -> tuple[list[dict[str, Any]], bool]:
         source = [raw]
         migrated = True
     else:
-        source = []
-    return [dict(p) for p in source if isinstance(p, dict) and str(p.get("host") or "").strip()], migrated
+        raise ValueError("expected an array of providers")
+    if any(not isinstance(p, dict) or not str(p.get("host") or "").strip() for p in source):
+        raise ValueError("invalid provider record")
+    return [dict(p) for p in source], migrated
 
-def get_providers() -> list[dict[str, Any]]:
-    """Return provider settings without reparsing providers.json on every request."""
+def _read_provider_records():
+    try:
+        raw = json.loads(PROVIDERS_FILE.read_text(encoding="utf-8-sig"))
+        return _normalize_provider_records(raw)
+    except FileNotFoundError:
+        return [], False
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"Cannot read {PROVIDERS_FILE.name}: {exc}") from exc
+
+def get_providers(*, for_update=False) -> list[dict[str, Any]]:
     global _PROVIDERS_CACHE_MTIME_NS, _PROVIDERS_CACHE
-    mtime_ns = _provider_file_mtime_ns()
     with _PROVIDERS_CACHE_LOCK:
-        if mtime_ns != _PROVIDERS_CACHE_MTIME_NS:
-            raw = json_read(PROVIDERS_FILE, [])
-            normalized, migrated = _normalize_provider_records(raw)
-            _PROVIDERS_CACHE = normalized
-            if migrated and normalized:
-                try:
-                    # Canonicalize in place without changing any provider fields or secrets.
+        try:
+            stamp = _provider_file_mtime_ns()
+            if for_update or stamp != _PROVIDERS_CACHE_MTIME_NS:
+                normalized, migrated = _read_provider_records()
+                if migrated:
                     json_write(PROVIDERS_FILE, normalized)
-                    mtime_ns = _provider_file_mtime_ns()
-                except Exception:
-                    pass
-            _PROVIDERS_CACHE_MTIME_NS = mtime_ns
-        return [dict(p) for p in _PROVIDERS_CACHE]
+                    stamp = _provider_file_mtime_ns()
+                _PROVIDERS_CACHE = normalized
+                _PROVIDERS_CACHE_MTIME_NS = stamp
+        except (ValueError, OSError):
+            if for_update or _PROVIDERS_CACHE_MTIME_NS is None:
+                raise
+        return copy.deepcopy(_PROVIDERS_CACHE)
 
 def save_providers(providers: list[dict[str, Any]]) -> None:
     global _PROVIDERS_CACHE_MTIME_NS, _PROVIDERS_CACHE
-    normalized = [dict(p) for p in providers if isinstance(p, dict)]
-    json_write(PROVIDERS_FILE, normalized)
+    normalized, _ = _normalize_provider_records(providers)
+    with _PROVIDERS_CACHE_LOCK:
+        _read_provider_records()
+        json_write(PROVIDERS_FILE, normalized)
+        _PROVIDERS_CACHE = copy.deepcopy(normalized)
+        _PROVIDERS_CACHE_MTIME_NS = _provider_file_mtime_ns()
     with _PREVIEW_BACKUP_LOCK:
         _PREVIEW_BACKUP_COOLDOWN.clear()
     _OVER_UNSUPPORTED.clear()
     _COMPRESSION_DISABLED.clear()
     _PROVIDER_HEADER_CAPS.clear()
     _HEADER_CAP_LOCKS.clear()
-    with _PROVIDERS_CACHE_LOCK:
-        _PROVIDERS_CACHE = [dict(p) for p in normalized]
-        _PROVIDERS_CACHE_MTIME_NS = _provider_file_mtime_ns()
 
 PROVIDER_ROLE_ORDER = {"primary": 0, "backup": 1, "recovery": 2}
 
@@ -18445,7 +18456,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not (1 <= port <= 65535):
             raise ValueError("Port must be between 1 and 65535")
         provider_id = str(data.get("id") or secrets.token_hex(8))
-        providers = get_providers()
+        providers = get_providers(for_update=True)
         existing = next((p for p in providers if p.get("id") == provider_id), None)
         password = data.get("password")
         password_protected = existing.get("password_protected", "") if existing else ""
@@ -18505,7 +18516,7 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def delete_provider_api(self, data: dict[str, Any]):
         provider_id = str(data.get("id", ""))
-        all_providers = get_providers()
+        all_providers = get_providers(for_update=True)
         removed_provider = next((p for p in all_providers if p.get("id") == provider_id), None)
         providers = [p for p in all_providers if p.get("id") != provider_id]
         save_providers(providers)
@@ -19016,7 +19027,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             # automatic loading runs, that could take seconds. No saved posts gives None.
             if _is_offline_index_network_error(exc) and not bool(data.get("require_online")):
                 offline = HEADER_INDEX.browse_offline(
-                    acct, group, limit=limit, page=requested_page, direction=direction
+                    acct, group, limit=limit, page=requested_page, direction=direction, anchor=anchor, since_article=since_article
                 )
                 if offline:
                     visible_offline = annotate_cached_thumbnail_urls(
@@ -19028,7 +19039,6 @@ class AppHandler(SimpleHTTPRequestHandler):
                     paging_off = dict(offline.get("paging") or {})
                     paging_off["smart_binary_scan"] = False
                     paging_off["video_discovery_scan"] = False
-                    paging_off.update(since_article=0, new_since_active=False)
                     cancel_check()
                     return self._json(200, {
                         "group": {
@@ -20230,9 +20240,9 @@ class AppHandler(SimpleHTTPRequestHandler):
     def _raw_config_snapshot(self) -> dict[str, Any]:
         return {
             'settings':json_read(SETTINGS_FILE,{}),
-            'providers':json_read(PROVIDERS_FILE,[]),
+            'providers':_read_provider_records()[0],
             'saved_searches':json_read(SAVED_SEARCHES_FILE,[]),
-            'library':json_read(MEDIA_AUTOMATION.library_file,[]),
+            'library':MEDIA_AUTOMATION._read_library_records(),
             'automation_config':json_read(MEDIA_AUTOMATION.config_file,{}),
             'indexers':json_read(MEDIA_AUTOMATION.indexers_file,[]),
             'profiles':json_read(MEDIA_AUTOMATION.profiles_file,[]),
@@ -20264,9 +20274,9 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def _restore_raw_snapshot(self, snapshot: dict[str, Any]):
         global DOWNLOAD_DIR
-        json_write(PROVIDERS_FILE,snapshot.get('providers') if isinstance(snapshot.get('providers'),list) else [])
+        save_providers(snapshot.get('providers') if isinstance(snapshot.get('providers'),list) else [])
         json_write(SAVED_SEARCHES_FILE,snapshot.get('saved_searches') if isinstance(snapshot.get('saved_searches'),list) else [])
-        json_write(MEDIA_AUTOMATION.library_file,snapshot.get('library') if isinstance(snapshot.get('library'),list) else [])
+        MEDIA_AUTOMATION._write_library_records(snapshot.get('library') if isinstance(snapshot.get('library'),list) else [])
         json_write(MEDIA_AUTOMATION.config_file,snapshot.get('automation_config') if isinstance(snapshot.get('automation_config'),dict) else {})
         json_write(MEDIA_AUTOMATION.indexers_file,snapshot.get('indexers') if isinstance(snapshot.get('indexers'),list) else [])
         json_write(MEDIA_AUTOMATION.profiles_file,snapshot.get('profiles') if isinstance(snapshot.get('profiles'),list) else [])
@@ -20382,9 +20392,9 @@ class AppHandler(SimpleHTTPRequestHandler):
             with MEDIA_AUTOMATION.lock:
                 safety_path=self._write_pre_restore_safety_backup(current)
                 try:
-                    json_write(PROVIDERS_FILE,restored_providers)
+                    save_providers(restored_providers)
                     json_write(SAVED_SEARCHES_FILE,searches)
-                    json_write(MEDIA_AUTOMATION.library_file,library)
+                    MEDIA_AUTOMATION._write_library_records(library)
                     json_write(MEDIA_AUTOMATION.config_file,restored_config)
                     json_write(MEDIA_AUTOMATION.indexers_file,restored_indexers)
                     json_write(MEDIA_AUTOMATION.profiles_file,profiles)

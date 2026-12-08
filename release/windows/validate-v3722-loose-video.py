@@ -2,6 +2,8 @@
 """v3.7.22 video filename-restoration behavior: single-job identity and collision safety."""
 from __future__ import annotations
 import importlib.util
+import json
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import tempfile
@@ -91,4 +93,50 @@ case('leave real decoded name', ['Authentic Title.mkv'], [VIDEO], result_names=[
 case('different token', [TOKEN + '.mkv'], [VIDEO], stage_name='NewzDeck Loose abcdef123456', result_names=[TOKEN + '.mkv'])
 case('keep other formats', [TOKEN + '.zip'], ['Archive.zip'], result_names=[TOKEN + '.zip'])
 case('leave 2-file job intact', ['One.mkv','Two.mkv'], ['One.mkv','Two.mkv'], result_names=['One.mkv','Two.mkv'])
+with tempfile.TemporaryDirectory(prefix='newzdeck-flat-ownership-') as temporary:
+    root = Path(temporary)
+    obj = object.__new__(sab.SabDownloadManager)
+    obj.download_dir_getter = lambda: root
+    obj._event = lambda *args, **kw: None
+    meta = {'browser_flat_images': True, 'browser_flat_filenames': ['one.jpg', 'two.jpg'],
+            'name': 'one.jpg', 'browser_flat_staging_name': TOKEN}
+    for job in ('other-a', 'other-b'):
+        folder = root / job
+        folder.mkdir()
+        for name in meta['browser_flat_filenames']:
+            (folder / name).write_bytes((job + name).encode())
+
+    def snapshot():
+        return {p.relative_to(root): p.read_bytes() if p.is_file() else None for p in root.rglob('*')}
+
+    before = snapshot()
+    for storage in (root, root / 'other-a', root / 'other-b'):
+        check(not obj._flatten_completed_browser_images('mine', meta, {'storage': str(storage)}), str(storage))
+        check(snapshot() == before, 'unrelated job changed')
+
+    stage = root / TOKEN
+    stage.mkdir()
+    for name in meta['browser_flat_filenames']:
+        (stage / name).write_bytes(name.encode())
+    rename = Path.rename
+
+    def locked(path, target):
+        if path.parent.name.startswith('.newzdeck-flat-') and Path(target).name == 'two.jpg':
+            raise PermissionError('sharing violation')
+        return rename(path, target)
+
+    with patch.object(Path, 'rename', locked):
+        check(not obj._flatten_completed_browser_images('mine', meta, {'storage': str(root)}), 'rollback expected')
+    after_failure = snapshot()
+    check(not obj._flatten_completed_browser_images('mine', meta, {'storage': str(root)}), 'partial retry accepted')
+    check(snapshot() == after_failure, 'retry disturbed pending recovery')
+    manifest, = root.glob('.newzdeck-flat-*/recovery.json')
+    journal = json.loads(manifest.read_text(encoding='utf-8'))
+    check(journal['job'] == 'mine', 'wrong job in recovery manifest')
+    for entry in journal['files']:
+        original = Path(entry['original'])
+        surviving = original if original.exists() else Path(entry['temp'])
+        check(surviving.read_bytes() == original.name.encode(), 'lost payload during rollback')
+    check(all(snapshot()[name] == value for name, value in before.items()), 'rollback changed another job')
+
 print('validate-v3722-loose-video.py: PASS (video/image, staged/root, collision, Completed, mismatch, packages)')

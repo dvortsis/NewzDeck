@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import ast
+import os
+import sys
+from contextlib import nullcontext
 import json
 import re
 import threading
@@ -150,8 +153,99 @@ def sab_handoff(root):
     assert not list(root.glob('*.nzb'))
 
 
+def import_and_state_faults(root):
+    sys.path.insert(0, str(APP))
+    from automation_engine import MediaAutomationEngine
+
+    engine = object.__new__(MediaAutomationEngine)
+    engine.lock = threading.RLock()
+    engine.portable_runtime = None
+    engine._storage_reserve_bytes = lambda _: 0
+    engine._disk_free = lambda _: 10**9
+
+    for fault in ('stage', 'install', 'backup-cleanup'):
+        folder = root / fault
+        folder.mkdir()
+        entries = []
+        for i in range(2):
+            src, dest = folder / f'source-{i}', folder / f'library-{i}'
+            src.write_bytes(f'new-{i}'.encode())
+            dest.write_bytes(f'old-{i}'.encode())
+            entries.append(dict(action='UPGRADE', source=src, dest=dest, existing_path=dest))
+        replace, unlink = os.replace, Path.unlink
+        injected = []
+
+        def move(source, destination):
+            if fault == 'stage' and source == entries[1]['source']:
+                replace(source, destination)
+                injected.append(True)
+                raise PermissionError('after staging rename')
+            if fault == 'install' and source.suffix == '.tmp' and destination == entries[1]['dest']:
+                injected.append(True)
+                raise PermissionError('before final rename')
+            return replace(source, destination)
+
+        def cleanup(path, **kwargs):
+            if fault == 'backup-cleanup' and path.name.startswith('library-1.newzdeck-backup-'):
+                injected.append(True)
+                raise PermissionError('backup sharing violation')
+            return unlink(path, **kwargs)
+
+        with patch.object(os, 'replace', move), patch.object(Path, 'unlink', cleanup):
+            try:
+                engine._commit_import_plan(entries, folder)
+                assert fault == 'backup-cleanup'
+            except PermissionError:
+                assert fault != 'backup-cleanup'
+        assert injected
+        for i, entry in enumerate(entries):
+            if fault == 'backup-cleanup':
+                assert entry['dest'].read_bytes() == f'new-{i}'.encode()
+            else:
+                assert entry['dest'].read_bytes() == f'old-{i}'.encode()
+                assert entry['source'].read_bytes() == f'new-{i}'.encode()
+        if fault == 'backup-cleanup':
+            backup, = folder.glob('*.newzdeck-backup-*')
+            assert backup.read_bytes() == b'old-1'
+            engine._cleanup_import_backups([])
+            assert not backup.exists()
+
+    engine.library_file = root / 'media-library.json'
+    engine._profile_id = lambda _: ''
+    records = [{'id': 'retained', 'title': 'Keep'}]
+    engine.library_file.write_bytes(b'{unfinished')
+    try:
+        engine._library()
+    except ValueError as exc:
+        assert 'media-library.json' in str(exc)
+    else:
+        raise AssertionError('Cold read accepted corrupt library')
+    for fault in ('corrupt', 'locked'):
+        engine.library_file.write_text(json.dumps(records), encoding='utf-8-sig')
+        assert engine._library() == records
+        if fault == 'corrupt':
+            engine.library_file.write_bytes(b'{unfinished')
+        before = engine.library_file.read_bytes()
+        lock = patch.object(Path, 'open', side_effect=PermissionError('locked')) if fault == 'locked' else nullcontext()
+        with lock:
+            visible = engine._library()
+            visible.clear()
+            assert engine._library() == records
+            for mutate in (lambda: engine._save_library([]), lambda: engine.add_media({'title': 'New'})):
+                try:
+                    mutate()
+                except ValueError as exc:
+                    assert 'media-library.json' in str(exc)
+                else:
+                    raise AssertionError('Mutation accepted unreadable library')
+        assert engine.library_file.read_bytes() == before
+    engine.library_file.write_text(json.dumps(records), encoding='utf-8-sig')
+    engine._save_library(records)
+    assert engine._library() == records
+
 with TemporaryDirectory(prefix='newzdeck-import-audit-') as temp:
     root = Path(temp)
     watch_retry(root)
     sab_handoff(root)
-print('PASS: Watch Folder cleanup retry/restart and SAB pending cancellation, ambiguity and failed staging cleanup')
+    import_and_state_faults(root)
+print('PASS: watch retry, SAB handoff, 3 import faults and 2 library read faults')

@@ -9,7 +9,8 @@ import os
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
+from contextlib import closing, nullcontext
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -70,6 +71,70 @@ def sample_article(num: int, name: str, *, kind: str = "image", ext: str = "jpg"
     }
 
 
+def legacy_reposts(root):
+    from header_index import LocalHeaderIndex
+    scope = ('legacy', 'photos')
+    idx = LocalHeaderIndex(root)
+    idx.set_group_enabled(*scope, True)
+
+    def part(number, ordinal):
+        item = sample_article(number, 'camera.jpg')
+        item.update(segment_total=2, complete=False)
+        item['segments'][0]['part'] = ordinal
+        return item
+
+    # Seed two pre-migration rows as a legacy index would have stored them.
+    idx.ingest_articles(*scope, [sample_article(n, 'camera.jpg') for n in (102, 101)])
+    with closing(sqlite3.connect(idx._db_path())) as db, db:
+        for number in (102, 101):
+            db.execute('UPDATE headers SET raw_json=? WHERE article=?',
+                       (json.dumps(part(number, number - 100)), number))
+        db.execute('PRAGMA user_version=0')
+
+    idx = LocalHeaderIndex(root)
+    original, = idx.search(scope[0])['articles']
+    assert original['complete']
+    idx.ingest_articles(*scope, [part(201, 1), part(102, 2)])
+    posts = sorted(idx.search(scope[0])['articles'], key=lambda post: post['article'])
+    assert [post['complete'] for post in posts] == [True, False]
+    assert [[(seg['part'], seg['article'], seg['message_id']) for seg in p['segments']] for p in posts] == [
+        [(1, 101, part(101, 1)['message_id']), (2, 102, part(102, 2)['message_id'])], [(1, 201, part(201, 1)['message_id'])]]
+
+
+def provider_read_faults(app):
+    records = [{'id': 'keep', 'host': 'fixture.invalid'}]
+    app.PROVIDERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    app.PROVIDERS_FILE.write_bytes(b'{unfinished')
+    with patch.object(app, '_PROVIDERS_CACHE_MTIME_NS', None):
+        try:
+            app.get_providers()
+        except ValueError as exc:
+            assert 'providers.json' in str(exc)
+        else:
+            raise AssertionError('Cold read accepted corrupt providers')
+    for fault in ('corrupt', 'locked'):
+        app.PROVIDERS_FILE.write_text(json.dumps(records), encoding='utf-8-sig')
+        assert app.get_providers(for_update=True) == records
+        if fault == 'corrupt':
+            app.PROVIDERS_FILE.write_bytes(b'{unfinished')
+        before = app.PROVIDERS_FILE.read_bytes()
+        stamp = app._PROVIDERS_CACHE_MTIME_NS
+        lock = patch.object(Path, 'read_text', side_effect=PermissionError('locked')) if fault == 'locked' else nullcontext()
+        with lock:
+            with patch.object(app, '_provider_file_mtime_ns', return_value=stamp + 1):
+                assert app.get_providers() == records and app._PROVIDERS_CACHE_MTIME_NS == stamp
+            try:
+                app.save_providers([])
+            except ValueError as exc:
+                assert 'providers.json' in str(exc)
+            else:
+                raise AssertionError('Mutation accepted unreadable providers')
+        assert app.PROVIDERS_FILE.read_bytes() == before
+    app.PROVIDERS_FILE.write_text(json.dumps(records), encoding='utf-8-sig')
+    app.save_providers(records)
+    assert app.get_providers() == records
+
+
 def main():
     from header_index import LocalHeaderIndex, build_fts_query, merge_ranges, range_gaps
     from portable_runtime import PortableRuntime
@@ -93,6 +158,7 @@ def main():
 
     with TemporaryDirectory(prefix="newzdeck-header-index-") as td:
         root = Path(td)
+        legacy_reposts(root / "legacy")
         # 3. Direct LocalHeaderIndex unit checks: default-off opt-in, reset detection, storage cap with WAL/SHM, rebuild, clear
         idx = LocalHeaderIndex(root / "unit-data")
         assert idx.ingest_articles("acct1", "alt.idx.photos", [sample_article(10, "ignored.jpg")], range_start=1, range_end=10)["skipped"] is True
@@ -121,11 +187,17 @@ def main():
 
         # Cross-group FTS5 search across both opted-in groups
         cross = idx.search("acct1", "Poster OR Trailer")
-        # OR stripped as keyword -> both aren't required if we query specific terms
+        # Operator words are ignored. All trailers, and only trailers, also match the poster address.
+        assert {row['article'] for row in cross['articles']} == set(range(200, 210))
         cross_trailer = idx.search("acct1", "Trailer")
         assert cross_trailer["total"] == 10 and "alt.idx.videos" in cross_trailer["groups_searched"]
         cross_all = idx.search("acct1", "", kind="media")
         assert cross_all["total"] == 30 and set(cross_all["groups_searched"]) == {"alt.idx.photos", "alt.idx.videos"}
+
+        oldest = idx.browse_offline("acct1", "alt.idx.photos", direction="oldest", anchor=118, page=4)
+        assert [a["article"] for a in oldest["articles"]] == [118, 119] and oldest["paging"]["page"] == 1
+        empty = idx.browse_offline("acct1", "alt.idx.photos", since_article=119)
+        assert empty["articles"] == [] and empty["paging"]["page_count"] == 0
 
         # Disabling stops future ingestion immediately
         idx.set_group_enabled("acct1", "alt.idx.photos", False)
@@ -135,16 +207,30 @@ def main():
         # Provider article-number reset detection clears stale rows cleanly
         reset_res = idx.ingest_articles(
             "acct1", "alt.idx.photos",
-            [sample_article(5, "ResetPoster_5.jpg")],
+            [sample_article(5, "東京 camera ResetPoster_5.jpg")],
             range_start=1, range_end=10, group_low=1, group_high=20,
         )
         assert reset_res["reset_detected"] is True
         after_reset = idx.search("acct1", "", group="alt.idx.photos")
         assert after_reset["total"] == 1 and after_reset["articles"][0]["article"] == 5
 
+        idx.ingest_articles("acct1", "alt.idx.photos", [sample_article(6, "camera.jpg")])
+        unicode_page = idx.search("acct1", "東京 camera", page=4)
+        assert (unicode_page["page"], unicode_page["total"], [a["article"] for a in unicode_page["articles"]]) == (1, 1, [5])
+
         # Cap enforcement including DB+WAL/SHM/journal bytes
         many = [sample_article(1000 + n, f"Cap_{n}_" + ("x" * 120) + ".jpg") for n in range(600)]
-        cap_res = idx.ingest_articles("acct1", "alt.idx.photos", many, range_start=1000, range_end=1600, group_low=1, group_high=2000, limit_mb=-300000)
+        with idx._read_connect() as reader:
+            count_before = reader.execute("SELECT COUNT(*) FROM headers").fetchone()[0]
+            cap_res = idx.ingest_articles("acct1", "alt.idx.photos", many, range_start=1000, range_end=1600,
+                                          group_low=1, group_high=2000, limit_mb=-300000)
+            assert reader.execute("SELECT COUNT(*) FROM headers").fetchone()[0] == count_before
+            survivors = {a["article"] for a in idx.search("acct1", group="alt.idx.photos", limit=1000)["articles"]}
+            covered = {n for lo, hi in cap_res["ranges"] for n in range(lo, hi + 1) if n >= 1000}
+            assert covered == survivors.intersection(range(1000, 1600)), (covered, survivors)
+            assert any(min(covered) < n < max(covered) for n in set(range(1000, 1600)) - covered)
+            assert idx.status("acct1", "alt.idx.photos")["group"]["ranges"] == cap_res["ranges"]
+        idx.ingest_articles("acct1", "alt.idx.photos", [], limit_mb=-300000)
         assert cap_res["evicted"] > 0 and idx.disk_usage_bytes() <= 350000, (cap_res, idx.disk_usage_bytes())
         photos_status = idx.status("acct1", "alt.idx.photos")["groups"][0]
         if photos_status["total_articles"] > 0:
@@ -185,6 +271,7 @@ def main():
             rt._lock = None
 
         app = load_isolated_app(root, portable=False)
+        provider_read_faults(app)
         # Seed a bookmark & saved search to verify clearing the header index preserves user settings
         with app._SETTINGS_SAVE_WRITE_LOCK:
             app.json_write(app.SETTINGS_FILE, {

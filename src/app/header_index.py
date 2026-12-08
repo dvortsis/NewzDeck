@@ -1,6 +1,7 @@
 """Opt-in bounded SQLite FTS5 local header index for repeat search and offline read-only browse."""
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 import email.utils
 import json
 import re
@@ -8,7 +9,7 @@ import sqlite3
 import threading
 import time
 from contextlib import closing, contextmanager
-from itertools import chain
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -54,13 +55,19 @@ def _article_timestamp(date_raw: str) -> float:
 
 
 def build_fts_query(raw: str) -> str:
-    tokens = re.findall(r"[A-Za-z0-9_@.-]+", str(raw or "").strip())
-    parts: list[str] = []
-    for token in tokens[:16]:
-        cleaned = token.replace('"', "").strip("-.")
-        if not cleaned or cleaned.upper() in {"AND", "OR", "NOT", "NEAR"}:
-            continue
-        parts.append(f'"{cleaned}"*')
+    # unicode61 treats letters, numbers and private-use characters as tokens.
+    def searchable(c):
+        category = unicodedata.category(c)
+        return category[0] in "LNM" or category == "Co"
+
+    text = unicodedata.normalize("NFC", str(raw or ""))
+    terms = "".join(c if searchable(c) or c in "@.-_" else " " for c in text)
+    parts = []
+    for term in terms.split():
+        if any(searchable(c) for c in term) and term.upper() not in {"AND", "OR", "NOT", "NEAR"}:
+            parts.append(f'"{term}"*')
+            if len(parts) == 16:
+                break
     return " AND ".join(parts)
 
 
@@ -79,6 +86,22 @@ def _multipart_post_key(article: dict[str, Any]) -> str:
     subject = " ".join(subject.split()).strip(" -_[]()")
     poster = str(article.get("from") or article.get("poster") or "").strip().casefold()
     return json.dumps([poster, subject, total], separators=(",", ":"))
+
+
+def _compatible_segments(left, right):
+    old = {int(part["part"]): part for part in left["segments"]}
+    new = {int(part["part"]): part for part in right["segments"]}
+    shared = old.keys() & new.keys()
+    for number in shared:
+        a, b = old[number], new[number]
+        if int(a["article"]) != int(b["article"]):
+            return False
+        if a.get("message_id") and b.get("message_id") and a["message_id"] != b["message_id"]:
+            return False
+    if shared:
+        return True
+    # Without an overlapping segment, require the same contiguous numbering origin.
+    return len({int(seg["article"]) - int(seg["part"]) for seg in [*old.values(), *new.values()]}) == 1
 
 
 def _merge_multipart_article(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
@@ -121,6 +144,12 @@ class LocalHeaderIndex:
         self.portable = portable
         self._lock = threading.RLock()
         self._fts5_checked: bool | None = None
+        if self.exists():
+            with self._read_connect() as reader:
+                version = reader.execute("PRAGMA user_version").fetchone()[0] if reader else 1
+            if version != 1:
+                with self._connect(create=False):
+                    pass
 
     def _db_path(self) -> Path:
         path = self.data_dir / self.DB_NAME
@@ -177,7 +206,15 @@ class LocalHeaderIndex:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA busy_timeout=4000")
-            self._ensure_schema(conn)
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+                        self._ensure_schema(conn)
+                        conn.execute("PRAGMA user_version=1")
+            elif version != 1:
+                raise sqlite3.DatabaseError(f"Unsupported header index schema {version}")
             yield conn
 
     @contextmanager
@@ -187,13 +224,25 @@ class LocalHeaderIndex:
         Saves can hold the lock for seconds while automatic loading runs. In WAL mode
         plain reads never wait for a save, so no setup that writes is done here.
         """
-        with closing(sqlite3.connect(self._db_path(), timeout=0.5)) as conn:
+        path = self._db_path()
+        if not path.is_file():
+            yield None
+            return
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA busy_timeout=500")
+            conn.execute("BEGIN")
             yield conn
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
-        conn.executescript(
+        def execute_schema(script):
+            statement = ""
+            for line in script.splitlines(keepends=True):
+                statement += line
+                if sqlite3.complete_statement(statement):
+                    conn.execute(statement)
+                    statement = ""
+
+        execute_schema(
             """
             CREATE TABLE IF NOT EXISTS index_groups (
                 account_key TEXT NOT NULL,
@@ -237,7 +286,8 @@ class LocalHeaderIndex:
             conn.execute("ALTER TABLE headers ADD COLUMN post_key TEXT NOT NULL DEFAULT ''")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_headers_scope_post_key ON headers (account_key, group_name, post_key)")
         if self.fts5_available():
-            conn.executescript(
+            has_fts = conn.execute("SELECT 1 FROM sqlite_master WHERE name='headers_fts'").fetchone()
+            execute_schema(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS headers_fts USING fts5(
                     subject, filename, poster, message_id, group_name,
@@ -259,6 +309,27 @@ class LocalHeaderIndex:
                 END;
                 """
             )
+
+            if not has_fts:
+                conn.execute("INSERT INTO headers_fts(headers_fts) VALUES('rebuild')")
+
+        # Reuse the ingest identity rules for existing fragments, including disabled groups.
+        last_id = 0
+        touched = set()
+        while True:
+            rows = conn.execute("SELECT id, account_key, group_name, raw_json FROM headers WHERE id > ? ORDER BY id LIMIT 256",
+                                (last_id,)).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                last_id = row["id"]
+                item = json.loads(row["raw_json"])
+                if _multipart_post_key(item):
+                    scope = (row["account_key"], row["group_name"])
+                    self._store_article(conn, *scope, item, legacy_id=last_id)
+                    touched.add(scope)
+        for scope in touched:
+            self._refresh_group_aggregates(conn, *scope)
 
     def _group_payload(self, row: sqlite3.Row) -> dict[str, Any]:
         try:
@@ -287,6 +358,8 @@ class LocalHeaderIndex:
             return False
         try:
             with self._read_connect() as conn:
+                if conn is None:
+                    return False
                 row = conn.execute(
                     "SELECT enabled FROM index_groups WHERE account_key = ? AND group_name = ?",
                     (str(account_key), str(group_name)),
@@ -298,7 +371,7 @@ class LocalHeaderIndex:
     def has_group_data(self, account_key: str, group_name: str) -> bool:
         if not account_key or not group_name or not self.exists():
             return False
-        with self._lock, self._connect(create=False) as conn:
+        with self._read_connect() as conn:
             if conn is None:
                 return False
             row = conn.execute(
@@ -341,7 +414,7 @@ class LocalHeaderIndex:
         nums = [int(seg.get("article", 0) or 0) for seg in (article.get("segments") or []) if isinstance(seg, dict)]
         return max(nums) if nums else int(article.get("article", 0) or 0)
 
-    def _refresh_group_aggregates(self, conn: sqlite3.Connection, account_key: str, group_name: str, *, clip_coverage: bool = False) -> None:
+    def _refresh_group_aggregates(self, conn: sqlite3.Connection, account_key: str, group_name: str, *, removed: set[int] | None = None) -> None:
         agg = conn.execute(
             "SELECT COUNT(*) AS cnt, COALESCE(MIN(article), 0) AS lo, COALESCE(MAX(article), 0) AS hi FROM headers WHERE account_key = ? AND group_name = ?",
             (account_key, group_name),
@@ -349,7 +422,7 @@ class LocalHeaderIndex:
         cnt = int(agg["cnt"] or 0)
         lo = int(agg["lo"] or 0)
         hi = int(agg["hi"] or 0)
-        if not clip_coverage:
+        if removed is None:
             conn.execute("UPDATE index_groups SET total_articles = ?, low_article = ?, high_article = ? WHERE account_key = ? AND group_name = ?",
                          (cnt, lo, hi, account_key, group_name))
             return
@@ -364,12 +437,17 @@ class LocalHeaderIndex:
                 existing = json.loads((meta["coverage_json"] if meta else "") or "[]")
             except Exception:
                 existing = []
+            holes = sorted(removed)
             clipped: list[list[int]] = []
             for span in existing:
                 if not isinstance(span, (list, tuple)) or len(span) < 2:
                     continue
                 a = max(lo, int(span[0]))
                 b = min(hi, int(span[1]))
+                for hole in holes[bisect_left(holes, a):bisect_right(holes, b)]:
+                    if a < hole:
+                        clipped.append([a, hole - 1])
+                    a = hole + 1
                 if a <= b:
                     clipped.append([a, b])
             clipped_json = json.dumps(merge_ranges(clipped), separators=(",", ":"))
@@ -392,7 +470,6 @@ class LocalHeaderIndex:
         cap = max(256 * 1024, int(limit_bytes))
         size, pages, free = self._page_stats(conn)
         if (pages - free) * size <= cap:
-            self._shrink_file(conn, cap)
             return 0
         target = cap * 0.9
         evicted = 0
@@ -406,19 +483,21 @@ class LocalHeaderIndex:
                 break
             share = min(0.5, (used - target) / used * 1.05)
             rows = conn.execute(
-                "SELECT id, account_key, group_name FROM headers ORDER BY date_ts ASC, article ASC LIMIT ?",
+                "SELECT id, account_key, group_name, article, raw_json FROM headers ORDER BY date_ts ASC, article ASC LIMIT ?",
                 (max(50, int(total_rows * share)),),
             ).fetchall()
-            touched = {(str(r["account_key"]), str(r["group_name"])) for r in rows}
-            with conn:
-                conn.executemany("DELETE FROM headers WHERE id = ?", [(int(r["id"]),) for r in rows])
-                for acct, grp in touched:
-                    self._refresh_group_aggregates(conn, acct, grp, clip_coverage=True)
-                if self.fts5_available():
-                    # Full-text search keeps removed words until they are merged away.
-                    conn.execute("INSERT INTO headers_fts(headers_fts, rank) VALUES('merge', -400)")
+            touched = {}
+            for row in rows:
+                removed = touched.setdefault((row["account_key"], row["group_name"]), set())
+                removed.add(row["article"])
+                removed.update(int(seg["article"]) for seg in json.loads(row["raw_json"]).get("segments") or [])
+            conn.executemany("DELETE FROM headers WHERE id = ?", [(int(r["id"]),) for r in rows])
+            for acct, grp in touched:
+                self._refresh_group_aggregates(conn, acct, grp, removed=touched[acct, grp])
+            if self.fts5_available():
+                # Full-text search keeps removed words until they are merged away.
+                conn.execute("INSERT INTO headers_fts(headers_fts, rank) VALUES('merge', -400)")
             evicted += len(rows)
-        self._shrink_file(conn, cap)
         return evicted
 
     def _shrink_file(self, conn: sqlite3.Connection, cap: int) -> None:
@@ -427,6 +506,9 @@ class LocalHeaderIndex:
             path = self._db_path()
             wal = path.with_name(path.name + "-wal")
             if wal.is_file() and wal.stat().st_size > min(cap // 8, 8 * 1024 * 1024):
+                _, frames, checkpointed = conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+                if frames != checkpointed:
+                    return  # An active snapshot still needs those frames. Retry on the next save.
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             size, pages, free = self._page_stats(conn)
             extra = min(free, (pages * size - cap) // size + 1) if pages * size > cap else 0
@@ -440,6 +522,74 @@ class LocalHeaderIndex:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except (OSError, sqlite3.Error):
             pass
+
+    def _store_article(self, conn, acct, grp, item, *, legacy_id=None):
+        key = _multipart_post_key(item)
+        if key:
+            item = _merge_multipart_article({}, item)
+            rows = conn.execute("SELECT id, article, raw_json FROM headers WHERE account_key=? AND group_name=? AND post_key=? ORDER BY article",
+                                (acct, grp, key)).fetchall()
+            candidates = []
+            for row in rows:
+                if legacy_id is not None and row["id"] >= legacy_id:
+                    continue
+                previous = _merge_multipart_article({}, json.loads(row["raw_json"]))
+                if _compatible_segments(previous, item):
+                    candidates.append((row["article"], previous))
+            if len(candidates) > 1:
+                numbers = {seg["article"] for seg in item["segments"]}
+                candidates = [(anchor, prev) for anchor, prev in candidates
+                              if any(seg["article"] in numbers for seg in prev["segments"])]
+            matched = [self._anchor_article_number(item)] if legacy_id else []
+            for anchor, previous in candidates:
+                if _compatible_segments(previous, item):
+                    item = _merge_multipart_article(previous, item)
+                    matched.append(anchor)
+            conn.executemany("DELETE FROM headers WHERE account_key=? AND group_name=? AND article=?",
+                             [(acct, grp, n) for n in matched if n != item["article"]])
+        art_num = self._anchor_article_number(item)
+        if art_num <= 0:
+            return False
+        media = item.get("media") if isinstance(item.get("media"), dict) else {}
+        date_raw = str(item.get("date") or "")
+        values = (
+            acct,
+            grp,
+            art_num,
+            key,
+            str(item.get("message_id") or ""),
+            str(item.get("subject") or ""),
+            str(item.get("from") or item.get("poster") or ""),
+            date_raw,
+            _article_timestamp(date_raw),
+            max(0, int(item.get("bytes", 0) or 0)),
+            str(media.get("kind") or "file"),
+            str(media.get("filename") or ""),
+            str(media.get("extension") or "").lower().lstrip("."),
+            self._compact_raw_article(item),
+        )
+        conn.execute(
+            """
+            INSERT INTO headers (
+                account_key, group_name, article, post_key, message_id, subject, poster,
+                date_raw, date_ts, bytes, kind, filename, extension, raw_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account_key, group_name, article) DO UPDATE SET
+                post_key = excluded.post_key,
+                message_id = excluded.message_id,
+                subject = excluded.subject,
+                poster = excluded.poster,
+                date_raw = excluded.date_raw,
+                date_ts = excluded.date_ts,
+                bytes = excluded.bytes,
+                kind = excluded.kind,
+                filename = excluded.filename,
+                extension = excluded.extension,
+                raw_json = excluded.raw_json
+            """,
+            values,
+        )
+        return True
 
     def ingest_articles(
         self,
@@ -487,83 +637,11 @@ class LocalHeaderIndex:
                 existing_ranges.append([lo_span, hi_span])
             merged = merge_ranges(existing_ranges)
 
-            singles = []
-            multipart = {}
-            for item in articles:
-                if not isinstance(item, dict):
-                    continue
-                key = _multipart_post_key(item)
-                if key:
-                    multipart[key] = _merge_multipart_article(multipart.get(key, {}), item)
-                else:
-                    singles.append(("", item))
-
-            batch: list[tuple[Any, ...]] = []
             now = time.time()
             with conn:
                 if reset_detected:
                     conn.execute("DELETE FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp))
-                for key, item in multipart.items():
-                    numbers = [int(seg["article"]) for seg in item["segments"]]
-                    rows = conn.execute("""
-                        SELECT article, raw_json FROM headers WHERE account_key = ? AND group_name = ? AND post_key = ?
-                        UNION ALL
-                        SELECT article, raw_json FROM headers INDEXED BY idx_headers_scope_article
-                        WHERE account_key = ? AND group_name = ?
-                        AND article IN (SELECT value FROM json_each(?)) AND post_key = ''
-                        ORDER BY article DESC
-                    """, (acct, grp, key, acct, grp, json.dumps(numbers))).fetchall()
-                    for row in rows:
-                        item = _merge_multipart_article(json.loads(row["raw_json"]), item)
-                    conn.executemany("DELETE FROM headers WHERE account_key = ? AND group_name = ? AND article = ?",
-                                     [(acct, grp, row["article"]) for row in rows if row["article"] != item["article"]])
-                    multipart[key] = item
-                for key, item in chain(singles, multipart.items()):
-                    art_num = self._anchor_article_number(item)
-                    if art_num <= 0:
-                        continue
-                    media = item.get("media") if isinstance(item.get("media"), dict) else {}
-                    date_raw = str(item.get("date") or "")
-                    batch.append(
-                        (
-                            acct,
-                            grp,
-                            art_num,
-                            key,
-                            str(item.get("message_id") or ""),
-                            str(item.get("subject") or ""),
-                            str(item.get("from") or item.get("poster") or ""),
-                            date_raw,
-                            _article_timestamp(date_raw),
-                            max(0, int(item.get("bytes", 0) or 0)),
-                            str(media.get("kind") or "file"),
-                            str(media.get("filename") or ""),
-                            str(media.get("extension") or "").lower().lstrip("."),
-                            self._compact_raw_article(item),
-                        )
-                    )
-                if batch:
-                    conn.executemany(
-                        """
-                        INSERT INTO headers (
-                            account_key, group_name, article, post_key, message_id, subject, poster,
-                            date_raw, date_ts, bytes, kind, filename, extension, raw_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(account_key, group_name, article) DO UPDATE SET
-                            post_key = excluded.post_key,
-                            message_id = excluded.message_id,
-                            subject = excluded.subject,
-                            poster = excluded.poster,
-                            date_raw = excluded.date_raw,
-                            date_ts = excluded.date_ts,
-                            bytes = excluded.bytes,
-                            kind = excluded.kind,
-                            filename = excluded.filename,
-                            extension = excluded.extension,
-                            raw_json = excluded.raw_json
-                        """,
-                        batch,
-                    )
+                indexed = sum(self._store_article(conn, acct, grp, item) for item in articles if isinstance(item, dict))
                 conn.execute(
                     """
                     UPDATE index_groups
@@ -581,10 +659,14 @@ class LocalHeaderIndex:
                 )
                 self._refresh_group_aggregates(conn, acct, grp)
 
-            cap_bytes = int(limit_mb) if limit_mb < 0 else max(32, min(4096, int(limit_mb or self.DEFAULT_LIMIT_MB))) * 1024 * 1024
-            evicted = self._enforce_storage_cap(conn, cap_bytes) if limit_mb >= 0 else self._enforce_storage_cap(conn, abs(int(limit_mb)))
+                cap_bytes = abs(int(limit_mb)) if limit_mb < 0 else max(32, min(4096, int(limit_mb or self.DEFAULT_LIMIT_MB))) * 1024 * 1024
+                cap_bytes = max(256 * 1024, cap_bytes)
+                evicted = self._enforce_storage_cap(conn, cap_bytes)
+                merged = json.loads(conn.execute("SELECT coverage_json FROM index_groups WHERE account_key=? AND group_name=?",
+                                                 (acct, grp)).fetchone()[0])
+            self._shrink_file(conn, cap_bytes)
             return {
-                "indexed": len(batch),
+                "indexed": indexed,
                 "reset_detected": reset_detected,
                 "evicted": evicted,
                 "ranges": merged,
@@ -612,7 +694,6 @@ class LocalHeaderIndex:
 
         limit = max(25, min(1000, int(limit or 300)))
         page = max(1, int(page or 1))
-        offset = (page - 1) * limit
         fts_query = build_fts_query(query)
         clauses: list[str] = ["h.account_key = ?"]
         params: list[Any] = [acct]
@@ -651,10 +732,13 @@ class LocalHeaderIndex:
             params.append(time.time() - int(age_days) * 86400)
 
         where_sql = " AND ".join(clauses)
-        with self._lock, self._connect(create=False) as conn:
+        with self._read_connect() as conn:
             if conn is None:
                 return {"articles": [], "total": 0, "page": 1, "page_count": 0, "groups_searched": [], "coverage": [], "source": "local_index"}
             total = int(conn.execute(f"SELECT COUNT(*) FROM headers h {join_sql} WHERE {where_sql}", params).fetchone()[0] or 0)
+            page_count = (total + limit - 1) // limit
+            page = min(page, page_count or 1)
+            offset = (page - 1) * limit
             rows = conn.execute(
                 f"SELECT h.raw_json, h.group_name FROM headers h {join_sql} WHERE {where_sql} ORDER BY h.date_ts DESC, h.article DESC LIMIT ? OFFSET ?",
                 [*params, limit, offset],
@@ -673,7 +757,6 @@ class LocalHeaderIndex:
                         articles.append(item)
                 except Exception:
                     continue
-            page_count = max(1, (total + limit - 1) // limit) if total else 0
             return {
                 "articles": articles,
                 "total": total,
@@ -692,6 +775,8 @@ class LocalHeaderIndex:
         limit: int = 300,
         page: int = 1,
         direction: str = "newest",
+        anchor: int = 0,
+        since_article: int = 0,
     ) -> dict[str, Any] | None:
         acct = str(account_key or "").strip()
         grp = str(group_name or "").strip()
@@ -700,29 +785,37 @@ class LocalHeaderIndex:
         # Shown when the provider is unreachable, so it must not wait behind a save.
         try:
             with self._read_connect() as conn:
-                return self._browse_offline(conn, acct, grp, limit=limit, page=page, direction=direction)
+                if conn is None:
+                    return None
+                return self._browse_offline(conn, acct, grp, limit=limit, page=page, direction=direction, anchor=anchor, since_article=since_article)
         except sqlite3.Error:
             return None
 
-    def _browse_offline(self, conn: sqlite3.Connection, acct: str, grp: str, *, limit: int, page: int, direction: str) -> dict[str, Any] | None:
+    def _browse_offline(self, conn: sqlite3.Connection, acct: str, grp: str, *, limit: int, page: int, direction: str, anchor: int, since_article: int) -> dict[str, Any] | None:
         meta = conn.execute(
             "SELECT * FROM index_groups WHERE account_key = ? AND group_name = ?",
             (acct, grp),
         ).fetchone()
-        total = int(
-            conn.execute("SELECT COUNT(*) FROM headers WHERE account_key = ? AND group_name = ?", (acct, grp)).fetchone()[0] or 0
-        )
-        if total <= 0:
+        if not meta or not meta["total_articles"]:
             return None
+        scope = "account_key = ? AND group_name = ?"
+        params = [acct, grp]
+        if anchor > 0:
+            scope += " AND article >= ?" if direction == "oldest" else " AND article <= ?"
+            params.append(anchor)
+        if since_article > 0:
+            scope += " AND article > ?"
+            params.append(since_article)
+        total, low, high = conn.execute(f"SELECT COUNT(*), MIN(article), MAX(article) FROM headers WHERE {scope}", params).fetchone()
         limit = max(25, min(2000, int(limit or 300)))
         page = max(1, int(page or 1))
-        page_count = max(1, (total + limit - 1) // limit)
-        page = min(page, page_count)
+        page_count = (total + limit - 1) // limit
+        page = min(page, page_count or 1)
         order = "ASC" if direction == "oldest" else "DESC"
         offset = (page - 1) * limit
         rows = conn.execute(
-            f"SELECT raw_json FROM headers WHERE account_key = ? AND group_name = ? ORDER BY article {order} LIMIT ? OFFSET ?",
-            (acct, grp, limit, offset),
+            f"SELECT raw_json FROM headers WHERE {scope} ORDER BY article {order} LIMIT ? OFFSET ?",
+            (*params, limit, offset),
         ).fetchall()
         articles: list[dict[str, Any]] = []
         for row in rows:
@@ -743,14 +836,15 @@ class LocalHeaderIndex:
                 "has_prev": page > 1,
                 "next_page": page + 1 if page < page_count else None,
                 "prev_page": page - 1 if page > 1 else None,
-                "low": cov.get("low_article", 0),
-                "high": cov.get("high_article", 0),
+                "low": low or 0, "high": high or 0,
+                "anchor": anchor, "since_article": since_article,
+                "new_since_active": since_article > 0, "new_since_count": total if since_article else 0,
             },
             "index_coverage": cov,
         }
 
     def status(self, account_key: str | None = None, group_name: str | None = None) -> dict[str, Any]:
-        with self._lock, self._connect(create=False) as conn:
+        with self._read_connect() as conn:
             if conn is None:
                 return {
                     "fts5_available": self.fts5_available(),

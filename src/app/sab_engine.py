@@ -5439,6 +5439,12 @@ class SabDownloadManager:
         expected = [Path(str(x)).name for x in (meta.get("browser_flat_filenames") or []) if Path(str(x)).name]
         if not expected:
             return False
+        job_key = hashlib.sha256(str(nzo_id).encode("utf-8")).hexdigest()
+        stage = root / f".newzdeck-flat-{job_key}"
+        if stage.exists():
+            self._event("warning", "Loose-media finalization pending recovery", nzo_id=nzo_id,
+                        manifest=str(stage / "recovery.json"))
+            return False
         expected_folded = {x.casefold() for x in expected}
         staging_name = str(meta.get("browser_flat_staging_name") or "").strip()
         raw_storage = str(slot.get("storage") or slot.get("path") or "").strip()
@@ -5453,8 +5459,6 @@ class SabDownloadManager:
         if raw_storage:
             source_candidates.append(Path(raw_storage).expanduser())
         legacy_name = _safe_name(str(meta.get("name") or ""), "")
-        if legacy_name:
-            source_candidates.append(root / legacy_name)
 
         source: Path | None = None
         seen_paths: set[str] = set()
@@ -5468,6 +5472,11 @@ class SabDownloadManager:
                 resolved.relative_to(root)
             except (OSError, ValueError):
                 continue
+            if resolved == root or resolved != candidate.absolute():
+                continue
+            if resolved.is_dir():
+                if resolved.parent != root or resolved.name != (staging_name or legacy_name):
+                    continue
             if resolved.exists():
                 source = resolved
                 break
@@ -5488,7 +5497,8 @@ class SabDownloadManager:
         # SAB can return a single completed file directly in the root. That is already
         # the desired layout; only normalize NewzDeck's bookkeeping.
         if source.is_file() and source.parent == root:
-            if source.name.casefold() not in expected_folded and source.suffix.casefold() not in image_suffixes and not (str(meta.get("browser_group") or "") and len(expected) == 1):
+            token_match = re.fullmatch(r"NewzDeck (?:Loose|Images) [0-9a-f]{12}", staging_name, re.I) and re.fullmatch(re.escape(staging_name) + r"(?: \(\d+\))?", source.stem, re.I)
+            if source.name.casefold() not in expected_folded and not token_match:
                 return False
             preferred = self._browser_final_loose_name(source.name, expected, staging_name)
             if preferred != source.name:
@@ -5503,13 +5513,14 @@ class SabDownloadManager:
         else:
             if not source.is_dir():
                 return False
-            all_files = [x for x in source.rglob("*") if x.is_file()]
+            owned_stage = source.name == staging_name and bool(re.fullmatch(
+                r"NewzDeck (?:Loose|Images) [0-9a-f]{12}", staging_name, re.I))
+            all_files = [x for x in source.rglob("*") if x.is_file() and x.resolve() == x]
             if not all_files:
                 return False
 
-            # Exact decoded/header names are preferred. If SAB normalized a decoded
-            # image filename, a fresh history storage directory is still job-specific,
-            # so image payloads in that directory are safe to flatten as a fallback.
+            # Legacy jobs must match both the history directory and recorded filenames.
+            # A token directory recorded at submission also owns renamed SAB payloads.
             by_name: dict[str, list[Path]] = {}
             for candidate in all_files:
                 by_name.setdefault(candidate.name.casefold(), []).append(candidate)
@@ -5526,6 +5537,8 @@ class SabDownloadManager:
                     break
                 selected.extend(matches[:count])
             if not exact_ok:
+                if not owned_stage:
+                    return False
                 selected = [x for x in all_files if x.suffix.casefold() in image_suffixes]
                 if not selected and len(all_files) == len(expected):
                     # Last-resort compatibility for an image format whose extension
@@ -5535,104 +5548,77 @@ class SabDownloadManager:
             if not selected:
                 return False
 
-            trusted_r2_staging = bool(
-                staging_name
-                and (staging_name.casefold().startswith("newzdeck images ") or staging_name.casefold().startswith("newzdeck loose "))
-                and source.parent == root
-                and source.name.casefold() == staging_name.casefold()
-            )
+            manifest = stage / "recovery.json"
+            plan = []
+            for index, original in enumerate(selected):
+                stat = original.stat()
+                plan.append({"original": str(original), "temp": str(stage / f"{index:06d}-{original.name}"),
+                             "size": stat.st_size, "inode": stat.st_ino, "dest": None})
 
-            # Stage before deleting/renaming anything. This handles the old r1 shape
-            # Download\photo.jpg\photo.jpg and the r2 internal staging directory while
-            # preserving collision-safe root naming.
-            stage = root / f".newzdeck-flat-{uuid.uuid4().hex}"
-            stage.mkdir(parents=False, exist_ok=False)
-            staged: list[tuple[Path, Path]] = []
+            def journal():
+                pending = manifest.with_suffix(".tmp")
+                pending.write_text(json.dumps({"job": nzo_id, "files": plan}), encoding="utf-8")
+                pending.replace(manifest)
+
             try:
-                for index, candidate in enumerate(selected):
-                    temp = stage / f"{index:06d}-{candidate.name}"
-                    shutil.move(str(candidate), str(temp))
-                    staged.append((candidate, temp))
-            except Exception as exc:
-                for original, temp in reversed(staged):
-                    if not temp.exists() or original.exists():
-                        continue
-                    try:
-                        original.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(temp), str(original))
-                    except Exception:
-                        pass
-                shutil.rmtree(stage, ignore_errors=True)
-                self._event("warning", "Could not stage completed loose-image job", nzo_id=nzo_id, error=str(exc))
+                stage.mkdir()
+            except FileExistsError:
                 return False
-
-            # r2's uniquely named directory is NewzDeck-owned staging for this exact
-            # image-only job. Once its payload has been staged, remove it completely so
-            # no empty/image-named/engine-residue folder is left behind. Legacy r1 jobs
-            # use conservative empty-directory cleanup only.
+            finalized = set()
             try:
-                if trusted_r2_staging:
-                    shutil.rmtree(source)
-                else:
-                    dirs = sorted((x for x in source.rglob("*") if x.is_dir()), key=lambda x: len(x.parts), reverse=True)
-                    for directory in dirs:
+                journal()
+                for entry in plan:
+                    Path(entry["original"]).rename(entry["temp"])
+                # Remove only empty ancestors of files promoted for this job.
+                for original in selected:
+                    directory = original.parent
+                    while directory.is_relative_to(source):
                         try:
                             directory.rmdir()
                         except OSError:
-                            pass
-                    try:
-                        source.rmdir()
-                    except OSError:
-                        pass
-            except OSError as exc:
-                # Files are still safely staged; continue to root finalization and let
-                # the next completion pass retry directory cleanup if needed.
-                self._event("warning", "Loose-image staging directory cleanup deferred", nzo_id=nzo_id, error=str(exc))
-
-            reserved: set[str] = set()
-            final_plan: list[tuple[Path, Path, Path]] = []
-            for original, temp in staged:
-                # Only a single verified synthetic SAB basename can be replaced.
-                # All ordinary decoded names and multi-file packages remain intact.
-                preferred = self._browser_final_loose_name(original.name, expected, staging_name) if len(staged) == 1 else original.name
-                final_plan.append((original, temp, self._browser_flat_destination(root, preferred, reserved)))
-
-            finalized: list[tuple[Path, Path, Path]] = []
-            try:
-                for original, temp, dest in final_plan:
-                    shutil.move(str(temp), str(dest))
-                    finalized.append((original, temp, dest))
+                            break
+                        directory = directory.parent
+                reserved = set()
+                for entry in plan:
+                    name = Path(entry["original"]).name
+                    preferred = self._browser_final_loose_name(name, expected, staging_name) if len(plan) == 1 else name
+                    entry["dest"] = str(self._browser_flat_destination(root, preferred, reserved))
+                journal()
+                for entry in plan:
+                    dest = Path(entry["dest"])
+                    Path(entry["temp"]).rename(dest)
+                    finalized.add(dest)
+                for entry in plan:
+                    dest = Path(entry["dest"])
+                    stat = dest.stat()
+                    if (stat.st_ino, stat.st_size) != (entry["inode"], entry["size"]):
+                        raise OSError(f"Size mismatch at {dest}")
             except Exception as exc:
-                for original, temp, dest in reversed(finalized):
-                    if not dest.exists() or original.exists():
-                        continue
+                recovery_errors = []
+                for entry in reversed(plan):
+                    original, temp = Path(entry["original"]), Path(entry["temp"])
+                    dest = Path(entry["dest"]) if entry["dest"] else None
                     try:
-                        original.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(dest), str(original))
-                    except Exception:
-                        pass
-                for original, temp in staged:
-                    if not temp.exists() or original.exists():
-                        continue
-                    try:
-                        original.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(temp), str(original))
-                    except Exception:
-                        pass
-                shutil.rmtree(stage, ignore_errors=True)
-                self._event("warning", "Could not flatten completed loose-image job", nzo_id=nzo_id, error=str(exc))
+                        surviving = dest if dest in finalized else temp
+                        if surviving.exists():
+                            if original.exists():
+                                raise FileExistsError(original)
+                            original.parent.mkdir(parents=True, exist_ok=True)
+                            surviving.rename(original)
+                        stat = original.stat()
+                        if (stat.st_ino, stat.st_size) != (entry["inode"], entry["size"]):
+                            raise OSError(f"Size mismatch at {original}")
+                    except OSError as recovery_error:
+                        recovery_errors.append(str(recovery_error))
+                self._event("warning", "Could not flatten completed loose-image job", nzo_id=nzo_id,
+                            error=str(exc), recovery_errors=recovery_errors, manifest=str(manifest))
+                if not recovery_errors:
+                    manifest.unlink(missing_ok=True)
+                    stage.rmdir()
                 return False
-            shutil.rmtree(stage, ignore_errors=True)
-            moved_names = [dest.name for _, _, dest in final_plan]
-
-            # If a transient Windows lock prevented deleting the r2 staging folder,
-            # don't mark the cleanup final yet. Files are already flat, and the next
-            # fresh Completed pass can remove the now-payload-free directory.
-            if trusted_r2_staging and source.exists():
-                try:
-                    shutil.rmtree(source)
-                except OSError:
-                    return False
+            manifest.unlink()
+            stage.rmdir()
+            moved_names = [Path(entry["dest"]).name for entry in plan]
 
         with self.lock:
             live = self._tracked().get(str(nzo_id))

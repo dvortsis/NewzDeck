@@ -80,12 +80,17 @@ def _json_io_lock(path: Path) -> threading.RLock:
             _JSON_IO_LOCKS[key] = lock
         return lock
 
-def _read(path: Path, default):
+def _read(path: Path, default, *, strict=False):
     with _json_io_lock(path):
         try:
-            if not path.exists(): return default
-            with path.open('r', encoding='utf-8') as f: return json.load(f)
-        except Exception: return default
+            with path.open('r', encoding='utf-8-sig') as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return default
+        except (ValueError, OSError) as exc:
+            if strict:
+                raise ValueError(f"Cannot read {path.name}: {exc}") from exc
+            return default
 
 def _replace_json_with_retry(tmp: Path, path: Path) -> None:
     deadline = time.monotonic() + 2.0
@@ -836,9 +841,19 @@ class MediaAutomationEngine:
             # Keep the cached snapshot isolated from those edits.
             return copy.deepcopy(value)
 
-    def _library(self):
-        x=_read(self.library_file,[])
-        if not isinstance(x,list): return []
+    def _read_library_records(self):
+        records = _read(self.library_file, [], strict=True)
+        if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+            raise ValueError(f"Cannot read {self.library_file.name}: expected an array of library items")
+        return records
+
+    def _library(self, *, for_update=False):
+        try:
+            x = self._read_library_records()
+        except ValueError:
+            if not for_update and hasattr(self, '_library_snapshot'):
+                return copy.deepcopy(self._library_snapshot)
+            raise
         if self.portable_runtime:
             x=self._portable_library_paths(x, encode=False)
         # v3.5.15: Automatic TV library naming means the canonical series title,
@@ -862,10 +877,18 @@ class MediaAutomationEngine:
             desired=self._tv_default_library_title(item)
             if current!=desired or source!='auto':
                 item['library_title']=desired; item['library_title_source']='auto'; changed=True
+        self._library_snapshot = copy.deepcopy(x)
         if changed: self._save_library(x)
         return x
     def _save_library(self,x):
-        _write(self.library_file,self.portable_library_for_restore(x) if self.portable_runtime else x)
+        self._write_library_records(self.portable_library_for_restore(x) if self.portable_runtime else x)
+
+    def _write_library_records(self, records):
+        with _json_io_lock(self.library_file):
+            self._read_library_records()
+            _write(self.library_file, records)
+            self._library_snapshot = (self._portable_library_paths(records, encode=False)
+                                      if self.portable_runtime else copy.deepcopy(records))
 
     def portable_library_for_restore(self, library):
         return self._portable_library_paths(library, encode=True)
@@ -1029,7 +1052,7 @@ class MediaAutomationEngine:
         try:
             if not self.library_file.exists():
                 return None,set()
-            parsed=json.loads(self.library_file.read_text(encoding='utf-8'))
+            parsed=json.loads(self.library_file.read_text(encoding='utf-8-sig'))
             if not isinstance(parsed,list):
                 return None,set()
             rows=[x for x in parsed if isinstance(x,dict)]
@@ -2135,7 +2158,7 @@ class MediaAutomationEngine:
         scheduled sweep consequently processed only its first monitored title.
         Preserve the requested filter independently and report every failure.
         """
-        lib=self._library(); now=time.time(); cfg=self.public_config()
+        lib=self._library(for_update=True); now=time.time(); cfg=self.public_config()
         max_age=max(1,int(cfg.get('automatic_metadata_refresh_hours') or 6))*3600
         requested_id=str(ident or '').strip()
         requested_ids={str(x) for x in only_ids if str(x)} if only_ids is not None else None
@@ -2201,7 +2224,7 @@ class MediaAutomationEngine:
         updated=0; added_episodes=0; discovered=[]; became_wanted=0; availability_changed=0
         changed=False; failure_by_id={str(x['item_id']):x['error'] for x in errors if x.get('item_id')}
         with self.lock:
-            fresh=self._library(); today=datetime.now().date().isoformat()
+            fresh=self._library(for_update=True); today=datetime.now().date().isoformat()
             for item in fresh:
                 item_id=str(item.get('id') or '').strip()
                 if item_id in failure_by_id:
@@ -3185,7 +3208,7 @@ class MediaAutomationEngine:
 
 
             if changed_root_keys:
-                lib=self._library(); adjusted=False
+                lib=self._library(for_update=True); adjusted=False
                 for item in lib:
                     key='tv_roots' if item.get('kind')=='tv' else 'movie_roots'
                     if key not in changed_root_keys: continue
@@ -4540,7 +4563,7 @@ class MediaAutomationEngine:
             item['library_title']=self._tv_default_library_title(item); item['library_title_source']='auto'
 
         with self.lock:
-            lib=self._library()
+            lib=self._library(for_update=True)
             for existing in lib:
                 if metadata_id and existing.get('kind')==kind and str(existing.get('metadata_provider') or '').lower()==provider and str(existing.get('metadata_id') or '')==metadata_id:
                     raise ValueError('That title is already in your NewzDeck library')
@@ -4554,7 +4577,7 @@ class MediaAutomationEngine:
     def update_media(self,data:dict[str,Any]):
         ident=str(data.get('id') or '')
         with self.lock:
-            lib=self._library(); item=next((x for x in lib if str(x.get('id'))==ident),None)
+            lib=self._library(for_update=True); item=next((x for x in lib if str(x.get('id'))==ident),None)
             if not item: raise ValueError('Library item was not found')
             for k in ('monitored','quality_profile_id','root_folder'):
                 if k in data: item[k]=data[k]
@@ -4635,7 +4658,7 @@ class MediaAutomationEngine:
 
     def delete_media(self,ident:str):
         with self.lock:
-            lib=self._library(); before=len(lib); lib=[x for x in lib if str(x.get('id'))!=str(ident)]
+            lib=self._library(for_update=True); before=len(lib); lib=[x for x in lib if str(x.get('id'))!=str(ident)]
             if len(lib)==before: raise ValueError('Library item was not found')
             self._save_library(lib); return {'ok':True}
 
@@ -5630,7 +5653,7 @@ class MediaAutomationEngine:
         replacement with a different fingerprint remains eligible normally.
         """
         with self.lock:
-            lib=self._library()
+            lib=self._library(for_update=True)
             item=next((x for x in lib if isinstance(x,dict) and str(x.get('id') or '')==str(item_id or '')),None)
             if not item:
                 raise ValueError('Automation library item was not found.')
@@ -5761,7 +5784,7 @@ class MediaAutomationEngine:
         last_emit=0.0
         try:
             with self.lock:
-                lib=copy.deepcopy(self._library())
+                lib=copy.deepcopy(self._library(for_update=True))
                 profiles_list=copy.deepcopy(self._profiles())
             targets=[x for x in lib if not ident or str(x.get('id'))==str(ident)]
             scan_baseline={str(x.get('id') or ''):copy.deepcopy(x) for x in targets if str(x.get('id') or '')}
@@ -5920,7 +5943,7 @@ class MediaAutomationEngine:
             emit(phase='reconciling',detail='Reconciling scan results with current Automation state…',determinate=True,progress_percent=94,items_done=total_items,items_total=total_items,files_discovered=len(scanned_paths),files_processed=files_processed_total,matched=matched,changes_found=len(changes),offline_roots=len(offline),eta_seconds=eta_for(94))
             scanned={str(x.get('id') or ''):x for x in targets if str(x.get('id') or '')}; conflict_keys=set()
             with self.lock:
-                fresh=self._library()
+                fresh=self._library(for_update=True)
                 for current in fresh:
                     item_id=str(current.get('id') or ''); source=scanned.get(item_id)
                     if not source: continue
@@ -6259,6 +6282,19 @@ class MediaAutomationEngine:
                     inspection['action']=entry['action']
                     inspection['reason']=entry['reason']
 
+    def _cleanup_import_backups(self, backups):
+        # Keep failed unlinks available for the next import cleanup pass.
+        with self.lock:
+            pending = getattr(self, '_pending_import_backups', set())
+            pending.update(backups)
+            self._pending_import_backups = pending
+            for path in tuple(pending):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    continue
+                pending.remove(path)
+
     def _commit_import_plan(self, entries:list[dict[str,Any]], root:Path, progress_callback:Callable[[float,str],None]|None=None) -> list[dict[str,Any]]:
         """Stage + verify every actionable file, then commit with rollback backups."""
         actionable=[e for e in entries if e.get('action') in {'IMPORT','UPGRADE'}]
@@ -6276,7 +6312,16 @@ class MediaAutomationEngine:
         required=copy_required + reserve
         if actionable and self._disk_free(root)<required:
             raise OSError(f'Not enough free space in Root Folder {root}. Need about {required/1024**3:.1f} GB including safety reserve.')
-        staged=[]; committed=[]
+        staged = []
+        journal = []
+        backups = []
+        copies = []
+        transaction = secrets.token_hex(12)
+
+        def move(source, destination):
+            journal.append((source, destination))
+            os.replace(source, destination)
+
         total_copy_bytes=sum(max(0,int(e['source'].stat().st_size)) for e in actionable if e.get('source') and e['source'].exists())
         copied_bytes=0
         last_emit=0.0
@@ -6292,7 +6337,7 @@ class MediaAutomationEngine:
             emit(2,'Smart Import • preparing media transaction')
             for i,e in enumerate(actionable):
                 src=Path(e['source']); dest=Path(e['dest'])
-                temp=dest.with_name(dest.name+f'.newzdeck-{os.getpid()}-{i}.tmp')
+                temp=dest.with_name(dest.name+f'.newzdeck-{transaction}-{i}.tmp')
                 if self.portable_runtime:
                     self.portable_runtime.path(src)
                     self.portable_runtime.path(temp, within='library')
@@ -6301,6 +6346,9 @@ class MediaAutomationEngine:
                         self.portable_runtime.path(e['existing_path'], within='library')
                 dest.parent.mkdir(parents=True,exist_ok=True)
                 src_size=max(0,int(src.stat().st_size))
+                source_fp = self._media_fingerprint(src)
+                if not source_fp:
+                    raise IOError(f'Cannot verify import source {src.name}')
                 moved_source=False
                 try:
                     same_fs = src.stat().st_dev == dest.parent.stat().st_dev
@@ -6308,11 +6356,12 @@ class MediaAutomationEngine:
                     same_fs = False
                 if same_fs:
                     emit(10 + (80 * copied_bytes / max(1,total_copy_bytes)), f'Smart Import • staging {src.name}')
-                    os.replace(src,temp)
+                    move(src, temp)
                     moved_source=True
                     copied_bytes += src_size
                 else:
-                    with src.open('rb') as inp,temp.open('wb') as out:
+                    copies.append(temp)
+                    with src.open('rb') as inp,temp.open('xb') as out:
                         while True:
                             chunk=inp.read(8*1024*1024)
                             if not chunk: break
@@ -6321,8 +6370,8 @@ class MediaAutomationEngine:
                             emit(pct,f'Smart Import • copying {src.name} • {copied_bytes/1024**3:.1f} / {total_copy_bytes/1024**3:.1f} GB')
                         out.flush(); os.fsync(out.fileno())
                 if temp.stat().st_size!=src_size: raise IOError(f'Imported media size verification failed for {src.name}')
-                sfp=(self._media_fingerprint(temp) if moved_source else self._media_fingerprint(src)); tfp=self._media_fingerprint(temp)
-                if sfp and tfp and sfp!=tfp: raise IOError(f'Imported media fingerprint verification failed for {src.name}')
+                tfp=self._media_fingerprint(temp)
+                if source_fp != tfp: raise IOError(f'Imported media fingerprint verification failed for {src.name}')
                 e['_temp']=temp; e['_source_moved']=moved_source; e['_expected_size']=src_size; e['_expected_fp']=tfp; staged.append(e)
             emit(92,'Smart Import • committing verified media')
             for i,e in enumerate(staged):
@@ -6333,61 +6382,52 @@ class MediaAutomationEngine:
                     try: same_existing=existing.resolve()==dest.resolve()
                     except OSError: same_existing=str(existing).casefold()==str(dest).casefold()
                 if dest.exists():
-                    backup=dest.with_name(dest.name+f'.newzdeck-backup-{os.getpid()}-{i}')
-                    os.replace(dest,backup)
+                    backup=dest.with_name(dest.name+f'.newzdeck-backup-{transaction}-{i}')
+                    move(dest, backup)
+                    backups.append(backup)
                 if e.get('action')=='UPGRADE' and existing is not None and existing.exists() and not same_existing:
-                    old_backup=existing.with_name(existing.name+f'.newzdeck-backup-{os.getpid()}-{i}')
-                    os.replace(existing,old_backup)
-                try:
-                    os.replace(temp,dest); e['_backup']=backup; e['_old_backup']=old_backup; e['_old_path']=existing; committed.append(e)
-                except Exception:
-                    if backup and backup.exists(): os.replace(backup,dest)
-                    if old_backup and old_backup.exists() and existing is not None: os.replace(old_backup,existing)
-                    raise
+                    old_backup=existing.with_name(existing.name+f'.newzdeck-backup-{transaction}-{i}')
+                    move(existing, old_backup)
+                    backups.append(old_backup)
+                move(temp, dest)
             # Verify the final library paths themselves before deleting either the
             # source copy or rollback backups. This makes cross-volume copy -> verify
             # -> commit semantics explicit and leaves the staging package recoverable
             # if storage returns a short write or the destination changes underneath us.
-            for e in committed:
+            for e in staged:
                 dest=Path(e['dest']); expected_size=max(0,int(e.get('_expected_size') or 0))
-                if not dest.exists() or (expected_size and int(dest.stat().st_size)!=expected_size):
+                if dest.stat().st_size != expected_size:
                     raise IOError(f'Final library verification failed for {dest.name}')
                 expected_fp=str(e.get('_expected_fp') or '')
                 final_fp=self._media_fingerprint(dest)
-                if expected_fp and final_fp and expected_fp!=final_fp:
+                if expected_fp != final_fp:
                     raise IOError(f'Final library fingerprint verification failed for {dest.name}')
-            for e in committed:
-                backup=e.get('_backup'); old_backup=e.get('_old_backup')
-                if isinstance(backup,Path): backup.unlink(missing_ok=True)
-                if isinstance(old_backup,Path): old_backup.unlink(missing_ok=True)
-            for e in actionable:
-                if e.get('_source_moved'):
-                    continue
-                try: Path(e['source']).unlink(missing_ok=True)
-                except OSError: pass
-            emit(100,'Smart Import • media committed')
-            return actionable
-        except Exception:
-            for e in reversed(committed):
-                dest=Path(e['dest']); backup=e.get('_backup'); old_backup=e.get('_old_backup'); old_path=e.get('_old_path'); src=Path(e['source'])
+        except Exception as error:
+            failures = []
+            for source, destination in reversed(journal):
                 try:
-                    if e.get('_source_moved') and dest.exists() and not src.exists():
-                        src.parent.mkdir(parents=True,exist_ok=True); os.replace(dest,src)
-                    else:
-                        dest.unlink(missing_ok=True)
-                    if isinstance(backup,Path) and backup.exists(): os.replace(backup,dest)
-                    if isinstance(old_backup,Path) and old_backup.exists() and isinstance(old_path,Path): os.replace(old_backup,old_path)
-                except OSError: pass
-            for e in staged:
-                if e in committed: continue
-                try:
-                    t=e.get('_temp'); src=Path(e['source'])
-                    if e.get('_source_moved') and isinstance(t,Path) and t.exists() and not src.exists():
-                        src.parent.mkdir(parents=True,exist_ok=True); os.replace(t,src)
-                    elif isinstance(t,Path):
-                        t.unlink(missing_ok=True)
-                except OSError: pass
+                    if destination.exists():
+                        if source.exists():
+                            raise FileExistsError(source)
+                        os.replace(destination, source)
+                except OSError as exc:
+                    failures.append(f"{destination} -> {source}: {exc}")
+            if failures:
+                raise OSError("Import rollback requires recovery: " + ", ".join(failures)) from error
+            for temp in copies:
+                temp.unlink(missing_ok=True)
             raise
+
+        # All destinations passed verification. Cleanup can no longer trigger rollback.
+        self._cleanup_import_backups(backups)
+        for entry in actionable:
+            if not entry.get('_source_moved'):
+                try:
+                    Path(entry['source']).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        emit(100, 'Smart Import • media committed')
+        return actionable
 
     def _one_time_import_item(self, context:dict[str,Any], root:Path, profile:dict[str,Any]) -> dict[str,Any]:
         """Build a non-persistent media item for a one-time Discover grab.
@@ -6530,7 +6570,7 @@ class MediaAutomationEngine:
         source_kind=str(context.get('source') or '')
         one_time=source_kind=='manual_media_grab'
         with self.lock:
-            lib=self._library()
+            lib=self._library(for_update=True)
             item=next((x for x in lib if str(x.get('id'))==str(context.get('item_id') or '')),None) if not one_time else None
             planned=str(context.get('planned_root_folder') or '').strip()
             if self.portable_runtime:

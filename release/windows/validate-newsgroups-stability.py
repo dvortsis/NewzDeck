@@ -677,15 +677,22 @@ def f4_multipart_index_merges_without_duplicates():
     singles = [{**a, 'subject': 'Same single'} for a in index_posts(10, 2)]
     store.ingest_articles(*scope, [first, *singles])
     with contextlib.closing(sqlite3.connect(store._db_path())) as db:
+        db.execute('PRAGMA user_version=0')
         db.execute('DROP INDEX idx_headers_scope_post_key')
         db.execute('ALTER TABLE headers DROP COLUMN post_key')
     store = S.LocalHeaderIndex(store.data_dir)
     check(store.search(scope[0], 'clip')['total'] == 1)
-    store.ingest_articles(*scope, [fragment([2, 3, 4], 'Album "clip.mp4" yEnc [4/4]')])
+    store.ingest_articles(*scope, [fragment([3, 4], 'Album "clip.mp4" yEnc [4/4]')])
     article, = store.search(scope[0], 'clip')['articles']
     check(article['complete'] and article['article'] == 104 and article['segment_count'] == 4, article)
+    repost = fragment([1], 'Album "clip.mp4" yEnc [1/4]')
+    repost.update(article=201, message_id='<repost@test>')
+    repost['segments'][0].update(article=201, message_id='<repost@test>')
+    store.ingest_articles(*scope, [repost, last])
+    posts = store.search(scope[0], 'clip')['articles']
+    check(sorted([[seg['article'] for seg in p['segments']] for p in posts]) == [[101, 102, 103, 104], [201]], posts)
     check(store.search(scope[0], 'single')['total'] == 2)
-    check(store.status(*scope)['group']['total_articles'] == 3)
+    check(store.status(*scope)['group']['total_articles'] == 4)
 
 
 @test
@@ -744,6 +751,10 @@ def f4_offline_fallback_only_for_network_errors():
     with patch.object(S.BROWSE_HEADER_POOL, 'lease', side_effect=ConnectionRefusedError()):
         status, page = client.page(1, refresh=True)
         check(status == 200 and page['offline_index'] and len(page['articles']) == 1, page)
+        S.HEADER_INDEX.ingest_articles(*scope, index_posts(2, 5))
+        status, page = client.page(4, refresh=True, anchor=4, since_article=2)
+        check(status == 200 and [a['article'] for a in page['articles']] == [4, 3], page)
+        check(page['paging']['page'] == 1 and page['paging']['since_article'] == 2, page)
     provider.password_ok = False
     status, page = client.page(1, refresh=True)
     check(status == 400 and page.get('code') == 'authentication' and not page.get('offline_index'), page)
