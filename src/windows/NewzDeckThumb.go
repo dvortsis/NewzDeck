@@ -6,11 +6,13 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
-	"image/gif"
+	_ "image/gif"
 	"image/jpeg"
-	"image/png"
+	_ "image/png"
+	"io"
 	"math"
 	"os"
 	"runtime"
@@ -64,26 +66,26 @@ const (
 )
 
 func failed(hr uintptr) bool { return int32(uint32(hr)) < 0 }
-func comMethod(obj uintptr, index int) uintptr {
-	if obj == 0 {
+func comMethod(obj unsafe.Pointer, index int) uintptr {
+	if obj == nil {
 		return 0
 	}
-	vt := *(*uintptr)(unsafe.Pointer(obj))
-	return *(*uintptr)(unsafe.Pointer(vt + uintptr(index)*unsafe.Sizeof(uintptr(0))))
+	vt := *(*unsafe.Pointer)(obj)
+	return *(*uintptr)(unsafe.Add(vt, uintptr(index)*unsafe.Sizeof(uintptr(0))))
 }
-func comCall(obj uintptr, index int, args ...uintptr) uintptr {
+func comCall(obj unsafe.Pointer, index int, args ...uintptr) uintptr {
 	fn := comMethod(obj, index)
 	if fn == 0 {
 		return ^uintptr(0)
 	}
 	all := make([]uintptr, 0, len(args)+1)
-	all = append(all, obj)
+	all = append(all, uintptr(obj))
 	all = append(all, args...)
 	r, _, _ := syscall.SyscallN(fn, all...)
 	return r
 }
-func release(obj uintptr) {
-	if obj != 0 {
+func release(obj unsafe.Pointer) {
+	if obj != nil {
 		comCall(obj, 2)
 	}
 }
@@ -93,7 +95,7 @@ func release(obj uintptr) {
 // request, while --worker reuses it until the backend closes stdin.
 type wicSession struct {
 	initialized bool
-	factory     uintptr
+	factory     unsafe.Pointer
 }
 
 func newWICSession() *wicSession {
@@ -103,9 +105,9 @@ func newWICSession() *wicSession {
 	// RPC_E_CHANGED_MODE is harmless for WIC usage; only balance CoUninitialize
 	// when this process performed the successful initialization itself.
 	s.initialized = !failed(hr)
-	var factory uintptr
+	var factory unsafe.Pointer
 	hr, _, _ = procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidWICImagingFactory)), 0, clsctxInprocServer, uintptr(unsafe.Pointer(&iidWICImagingFactory)), uintptr(unsafe.Pointer(&factory)))
-	if !failed(hr) && factory != 0 {
+	if !failed(hr) && factory != nil {
 		s.factory = factory
 	}
 	return s
@@ -114,9 +116,9 @@ func (s *wicSession) close() {
 	if s == nil {
 		return
 	}
-	if s.factory != 0 {
+	if s.factory != nil {
 		release(s.factory)
-		s.factory = 0
+		s.factory = nil
 	}
 	if s.initialized {
 		procCoUninitialize.Call()
@@ -125,23 +127,23 @@ func (s *wicSession) close() {
 	runtime.UnlockOSThread()
 }
 
-func wicThumbnail(factory uintptr, inPath string, maxDim int) (*image.RGBA, int, int, bool) {
-	if factory == 0 {
+func wicThumbnail(factory unsafe.Pointer, inPath string, maxDim int) (*image.RGBA, int, int, bool) {
+	if factory == nil {
 		return nil, 0, 0, false
 	}
 	p, err := syscall.UTF16PtrFromString(inPath)
 	if err != nil {
 		return nil, 0, 0, false
 	}
-	var decoder uintptr
+	var decoder unsafe.Pointer
 	hr := comCall(factory, 3, uintptr(unsafe.Pointer(p)), 0, genericRead, wicDecodeMetadataCacheOnDemand, uintptr(unsafe.Pointer(&decoder)))
-	if failed(hr) || decoder == 0 {
+	if failed(hr) || decoder == nil {
 		return nil, 0, 0, false
 	}
 	defer release(decoder)
-	var frame uintptr
+	var frame unsafe.Pointer
 	hr = comCall(decoder, 13, 0, uintptr(unsafe.Pointer(&frame)))
-	if failed(hr) || frame == 0 {
+	if failed(hr) || frame == nil {
 		return nil, 0, 0, false
 	}
 	defer release(frame)
@@ -166,23 +168,23 @@ func wicThumbnail(factory uintptr, inPath string, maxDim int) (*image.RGBA, int,
 			h = 1
 		}
 	}
-	var scaler uintptr
+	var scaler unsafe.Pointer
 	hr = comCall(factory, 11, uintptr(unsafe.Pointer(&scaler)))
-	if failed(hr) || scaler == 0 {
+	if failed(hr) || scaler == nil {
 		return nil, 0, 0, false
 	}
 	defer release(scaler)
-	hr = comCall(scaler, 8, frame, uintptr(uint32(w)), uintptr(uint32(h)), wicBitmapInterpolationModeFant)
+	hr = comCall(scaler, 8, uintptr(frame), uintptr(uint32(w)), uintptr(uint32(h)), wicBitmapInterpolationModeFant)
 	if failed(hr) {
 		return nil, 0, 0, false
 	}
-	var converter uintptr
+	var converter unsafe.Pointer
 	hr = comCall(factory, 10, uintptr(unsafe.Pointer(&converter)))
-	if failed(hr) || converter == 0 {
+	if failed(hr) || converter == nil {
 		return nil, 0, 0, false
 	}
 	defer release(converter)
-	hr = comCall(converter, 8, scaler, uintptr(unsafe.Pointer(&pixel32BGRA)), 0, 0, 0, 0)
+	hr = comCall(converter, 8, uintptr(scaler), uintptr(unsafe.Pointer(&pixel32BGRA)), 0, 0, 0, 0)
 	if failed(hr) {
 		return nil, 0, 0, false
 	}
@@ -327,13 +329,27 @@ func resizeBilinear(src image.Image, w, h int) *image.RGBA {
 	}
 	return dst
 }
+func checkSourceDimensions(f io.ReadSeeker) error {
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 16384 || cfg.Height > 16384 || int64(cfg.Width)*int64(cfg.Height) > 64_000_000 {
+		return fmt.Errorf("thumbnail source exceeds dimension limit: %dx%d", cfg.Width, cfg.Height)
+	}
+	_, err = f.Seek(0, io.SeekStart)
+	return err
+}
+
 func fallbackThumbnail(path string, maxDim int) (*image.RGBA, int, int, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, 0, 0, false
 	}
 	defer f.Close()
-	_, _ = gif.GIF{}, png.Encoder{}
+	if checkSourceDimensions(f) != nil {
+		return nil, 0, 0, false
+	}
 	src, _, err := image.Decode(f)
 	if err != nil {
 		return nil, 0, 0, false

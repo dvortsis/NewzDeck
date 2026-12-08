@@ -1,6 +1,6 @@
 from __future__ import annotations
 import hashlib, http.client, json, os, subprocess, sys, threading
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import newsgroups_fixture as fx
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]; APP=ROOT/'src'/'app'; STATIC=APP/'static'
@@ -78,6 +78,23 @@ def validate_boundaries():
         server._initialize_backup_authorization(httpd)
         token = httpd.backup_token_path.read_text()
         if os.name == 'nt':
+            for service_mode in (False, True):
+                process = Mock()
+                process.poll.return_value = 7
+                with (patch.object(server, 'SERVICE_MODE', service_mode),
+                      patch.object(server, 'PICKER_HELPER_EXE', Path(sys.executable)),
+                      patch.object(server, 'PICKER_REPLY_DIR', root / 'picker-test'),
+                      patch.object(server.subprocess, 'Popen', return_value=process),
+                      patch.object(server, '_launch_process_in_active_user_session', return_value=process),
+                      patch.object(server.time, 'sleep', side_effect=AssertionError('polled after picker exit'))):
+                    try:
+                        server._native_folder_picker('', 'test', timeout=120)
+                    except ValueError as exc:
+                        check('code 7' in str(exc), 'picker exit status lost')
+                    else:
+                        raise AssertionError('picker exit before publication was ignored')
+                    if service_mode:
+                        process.close.assert_called_once()
             acl = subprocess.check_output(['icacls', str(httpd.backup_token_path)], text=True)
             check('(I)' not in acl, 'authorization file inherited access rules')
             refused = subprocess.run([sys.executable, str(APP / "server.py")], timeout=10, capture_output=True,

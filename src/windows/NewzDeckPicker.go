@@ -75,41 +75,44 @@ func writeAtomic(path, text string) error {
 	if err := os.WriteFile(tmp, []byte(text), 0644); err != nil {
 		return err
 	}
-	r, _, _ := procMoveFileExW.Call(uintptr(unsafe.Pointer(p16(tmp))), uintptr(unsafe.Pointer(p16(path))), movefileReplaceExisting)
+	r, _, err := procMoveFileExW.Call(uintptr(unsafe.Pointer(p16(tmp))), uintptr(unsafe.Pointer(p16(path))), movefileReplaceExisting)
 	if r == 0 {
-		_ = os.Remove(path)
-		return os.Rename(tmp, path)
+		_ = os.Remove(tmp)
+		return err
 	}
 	return nil
 }
 
-func chooseFolder(resultFile, startedFile, initial, title string) {
+func chooseFolder(resultFile, startedFile, initial, title string, browse func(string, string) string) error {
+	if err := writeAtomic(startedFile, "started\n"); err != nil {
+		return err
+	}
+	return writeAtomic(resultFile, browse(initial, title))
+}
+
+func browseFolder(initial, title string) string {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	_, _, _ = procCoInitializeEx.Call(0, coinitApartmentThreaded)
 	defer procCoUninitialize.Call()
-	_ = writeAtomic(startedFile, "started\n")
 	browseInitial = initial
 	display := make([]uint16, 32768)
 	bi := browseInfo{pszDisplayName: &display[0], lpszTitle: p16(title), ulFlags: bifReturnOnlyFSDirs | bifEditBox | bifNewDialogStyle, lpfn: syscall.NewCallback(browseCallback)}
 	pidl, _, _ := procSHBrowseForFolderW.Call(uintptr(unsafe.Pointer(&bi)))
 	if pidl == 0 {
-		_ = writeAtomic(resultFile, "CANCEL\n")
-		return
+		return "CANCEL\n"
 	}
 	defer procCoTaskMemFree.Call(pidl)
 	path := make([]uint16, 32768)
 	ok, _, _ := procSHGetPathFromIDListW.Call(pidl, uintptr(unsafe.Pointer(&path[0])))
 	if ok == 0 {
-		_ = writeAtomic(resultFile, "ERROR\nWindows could not resolve the selected folder.\n")
-		return
+		return "ERROR\nWindows could not resolve the selected folder.\n"
 	}
 	folder := syscall.UTF16ToString(path)
 	if strings.TrimSpace(folder) == "" {
-		_ = writeAtomic(resultFile, "CANCEL\n")
-		return
+		return "CANCEL\n"
 	}
-	_ = writeAtomic(resultFile, "OK\n"+folder+"\n")
+	return "OK\n" + folder + "\n"
 }
 
 func argValue(name string) string {
@@ -121,16 +124,22 @@ func argValue(name string) string {
 	return ""
 }
 
-func main() {
+func runPicker(browse func(string, string) string) int {
 	result := argValue("--result-file")
 	started := argValue("--started-file")
 	if result == "" {
 		fmt.Fprintln(os.Stderr, "--result-file is required")
-		os.Exit(2)
+		return 2
 	}
 	title := argValue("--title")
 	if title == "" {
 		title = "Choose a NewzDeck folder"
 	}
-	chooseFolder(result, started, argValue("--initial"), title)
+	if err := chooseFolder(result, started, argValue("--initial"), title, browse); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
 }
+
+func main() { os.Exit(runPicker(browseFolder)) }

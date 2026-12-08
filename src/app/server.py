@@ -2021,15 +2021,15 @@ def download_verified_online_update() -> dict[str, Any]:
 def _service_query_status() -> str:
     if sys.platform != 'win32':
         return 'unsupported'
-    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    proc = subprocess.run([str(_shell_folder(0x25) / 'sc.exe'),'query',SERVICE_NAME], capture_output=True, text=True, creationflags=flags)
-    if proc.returncode != 0:
-        return 'not_installed'
-    text = (proc.stdout or '').upper()
-    for token, status in [('RUNNING','running'),('START_PENDING','starting'),('STOP_PENDING','stopping'),('STOPPED','stopped')]:
-        if token in text:
-            return status
-    return 'installed'
+    if not SERVICE_HELPER_EXE.is_file():
+        return 'runtime_missing'
+    try:
+        _service_preflight()
+        result = subprocess.run([str(SERVICE_HELPER_EXE), 'status'], capture_output=True,
+                                creationflags=subprocess.CREATE_NO_WINDOW, timeout=5, check=True)
+        return json.loads(result.stdout)['status']
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return 'unknown'
 
 def _tray_command_parts() -> tuple[str, list[str]]:
     if not TRAY_HELPER_EXE.exists():
@@ -2071,8 +2071,23 @@ def _set_tray_autostart(enabled: bool) -> None:
             except FileNotFoundError: pass
             TRAY_AUTOSTART_FILE.unlink(missing_ok=True)
 
-def _launch_process_in_active_user_session(executable: str, arguments: str = '') -> bool:
-    """Launch a GUI helper in the active interactive session from the LocalSystem service."""
+class _SessionProcess:
+    def __init__(self, handle):
+        self.handle = handle
+
+    def poll(self):
+        import _winapi
+        if _winapi.WaitForSingleObject(self.handle, 0) == _winapi.WAIT_TIMEOUT:
+            return None
+        return _winapi.GetExitCodeProcess(self.handle)
+
+    def close(self):
+        import _winapi
+        _winapi.CloseHandle(self.handle)
+
+
+def _launch_process_in_active_user_session(executable: str, arguments: str = '', *, monitor=False):
+    """Launch a GUI helper in the active interactive session from the Windows service."""
     if sys.platform != 'win32':
         return False
     try:
@@ -2115,7 +2130,10 @@ def _launch_process_in_active_user_session(executable: str, arguments: str = '')
             userenv.DestroyEnvironmentBlock(env)
         kernel32.CloseHandle(token)
         if ok:
-            kernel32.CloseHandle(pi.hThread); kernel32.CloseHandle(pi.hProcess)
+            kernel32.CloseHandle(ctypes.wintypes.HANDLE(pi.hThread))
+            if monitor:
+                return _SessionProcess(pi.hProcess)
+            kernel32.CloseHandle(ctypes.wintypes.HANDLE(pi.hProcess))
         return ok
     except Exception:
         return False
@@ -2163,31 +2181,24 @@ def _native_folder_picker(initial_path: str, title: str, timeout: float = 125.0)
         '--initial', str(initial_path or ''),
         '--title', str(title or 'Choose a NewzDeck folder'),
     ]
-    launched = False
     if SERVICE_MODE:
-        launched = _launch_process_in_active_user_session(str(PICKER_HELPER_EXE), subprocess.list2cmdline(args))
+        process = _launch_process_in_active_user_session(str(PICKER_HELPER_EXE), subprocess.list2cmdline(args), monitor=True)
     else:
         try:
-            subprocess.Popen([str(PICKER_HELPER_EXE)] + args, cwd=str(APP_DIR),
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            launched = True
-        except OSError:
-            launched = False
-    if not launched:
-        raise ValueError('Windows could not start NewzDeck\'s native folder picker.')
+            process = subprocess.Popen([str(PICKER_HELPER_EXE), *args], cwd=str(APP_DIR),
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except OSError as exc:
+            raise ValueError("Windows could not start NewzDeck's native folder picker.") from exc
+    if not process:
+        raise ValueError("Windows could not start NewzDeck's native folder picker.")
 
-    startup_deadline = time.monotonic() + 5.0
-    while time.monotonic() < startup_deadline:
-        if started_file.exists() or result_file.exists():
-            break
-        time.sleep(0.05)
-    if not started_file.exists() and not result_file.exists():
-        raise ValueError('The native folder picker did not start in your Windows desktop session.')
-
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + 5.0
+    started = False
     try:
-        while time.monotonic() < deadline:
+        while True:
+            # Poll first so a final publication racing with exit wins.
+            exit_code = process.poll()
             if result_file.exists():
                 raw = result_file.read_text(encoding='utf-8', errors='replace')
                 status, _, value = raw.partition('\n')
@@ -2200,14 +2211,24 @@ def _native_folder_picker(initial_path: str, title: str, timeout: float = 125.0)
                 if status == 'ERROR':
                     raise ValueError(value or 'The native folder picker failed.')
                 raise ValueError('The native folder picker returned an invalid result.')
+            if exit_code is not None:
+                raise ValueError(f'The native folder picker exited with code {exit_code} without publishing a result.')
+            if not started and started_file.exists():
+                started = True
+                deadline = time.monotonic() + timeout
+            if time.monotonic() >= deadline:
+                if not started:
+                    raise ValueError('The native folder picker did not start in your Windows desktop session.')
+                raise ValueError('The folder picker did not return a result.')
             time.sleep(0.08)
     finally:
+        if SERVICE_MODE:
+            process.close()
         for item in (result_file, started_file, Path(str(result_file) + '.tmp'), Path(str(started_file) + '.tmp')):
             try:
                 item.unlink(missing_ok=True)
             except OSError:
                 pass
-    raise ValueError('The folder picker did not return a result.')
 
 def _launch_tray() -> bool:
     if sys.platform != 'win32':
@@ -2254,7 +2275,7 @@ def _grant_service_data_access():
                    creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def _run_service_helper(action: str, *, timeout: float = 65.0):
+def _run_service_helper(action: str, *, timeout: float = 100.0):
     if sys.platform != 'win32':
         raise ValueError('Background service controls are only available on Windows')
     _service_preflight()
@@ -2318,7 +2339,7 @@ def service_status_snapshot() -> dict[str, Any]:
             except Exception:
                 service_ready = False
     return {
-        'ok': True, 'supported': sys.platform == 'win32', 'installed': sys.platform == 'win32' and status != 'not_installed',
+        'ok': True, 'supported': sys.platform == 'win32', 'installed': sys.platform == 'win32' and status not in {'not_installed', 'runtime_missing', 'unknown', 'access_denied'},
         'status': status, 'service_mode': SERVICE_MODE, 'service_ready': service_ready,
         'service_url': f'http://127.0.0.1:{port}' if service_ready and port else '',
         'tray_autostart': _tray_autostart_enabled(), 'port': port,
@@ -18279,7 +18300,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             heartbeat_age = max(0.0, time.monotonic() - heartbeat_last) if heartbeat_seen else None
             base_health = {
                 "ok": True, "version": APP_VERSION, "platform": sys.platform,
-                "desktop_mode": DESKTOP_MODE, "service_mode": SERVICE_MODE,
+                "desktop_mode": DESKTOP_MODE, "service_mode": SERVICE_MODE, "backend_pid": os.getpid(),
                 "desktop_heartbeat_seen": bool(heartbeat_seen),
                 "desktop_heartbeat_age_seconds": round(heartbeat_age, 3) if heartbeat_age is not None else None,
             }
@@ -18294,10 +18315,12 @@ class AppHandler(SimpleHTTPRequestHandler):
             # launch critical path effectively constant-time.
             health_query = urllib.parse.parse_qs(parsed.query or "")
             if str((health_query.get("startup") or [""])[0]).lower() in {"1", "true", "yes"}:
+                if SERVICE_MODE:
+                    base_health["service_generation"] = os.environ.get("NEWZDECK_SERVICE_GENERATION", "")
                 return self._json(200, base_health)
             base_health.update({
                 "data_dir": str(DATA_DIR), "user_root": str(USER_ROOT), "download_dir": str(DOWNLOAD_DIR),
-                "backend_pid": os.getpid(), "provider_count": len(get_providers()),
+                "provider_count": len(get_providers()),
                 "background_capable": not PORTABLE and sys.platform == "win32" and TRAY_HELPER_EXE.exists(),
                 "ffmpeg": bool(_ffmpeg_path()), "sevenzip": bool(_sevenzip_path()),
                 "unrar": bool(_unrar_path()), "unrar_managed": bool(_managed_unrar_path()),
@@ -18612,8 +18635,15 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self.service_install_api(data)
             if parsed.path == "/api/service/control":
                 return self.service_control_api(data)
+            if parsed.path == "/api/desktop/shutdown":
+                if (not DESKTOP_MODE or SERVICE_MODE or PORTABLE or data.get("pid") != os.getpid()
+                        or data.get("version") != APP_VERSION):
+                    return self._json(409, {"accepted": False})
+                self._json(200, {"accepted": True, "pid": os.getpid()})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             if parsed.path == "/api/service/shutdown":
-                if not SERVICE_MODE:
+                if data.get("pid", os.getpid()) != os.getpid() or not SERVICE_MODE:
                     raise ValueError("Shutdown is only available to the background service")
                 self._json(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -20403,7 +20433,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             migrated += MEDIA_AUTOMATION.migrate_secrets_machine_scope()
             _set_tray_autostart(True)
             service_start_attempted = True
-            _run_service_helper('start', timeout=40)
+            _run_service_helper('start', timeout=90)
             deadline = time.monotonic() + 45.0
             service_url = ''
             stable_health = 0

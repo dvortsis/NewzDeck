@@ -7,8 +7,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -55,8 +58,6 @@ var (
 	statusHandle                    uintptr
 	stopOnce                        sync.Once
 	stopCh                          = make(chan struct{})
-	workerMu                        sync.Mutex
-	worker                          *exec.Cmd
 )
 
 func p16(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
@@ -85,31 +86,46 @@ func hasArg(name string) bool {
 	return false
 }
 
-func writeJSONAtomic(path string, v any) {
-	if path == "" {
-		return
+func writeJSONAtomic(path string, v any) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0755)
-	b, _ := json.MarshalIndent(v, "", "  ")
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, b, 0644) == nil {
-		_ = os.Remove(path)
-		_ = os.Rename(tmp, path)
+	f, err := os.CreateTemp(dir, ".service-state-*.tmp")
+	if err != nil {
+		return err
 	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(v)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	ok, _, err := syscall.NewLazyDLL("kernel32.dll").NewProc("MoveFileExW").Call(uintptr(unsafe.Pointer(p16(f.Name()))), uintptr(unsafe.Pointer(p16(path))), 1|8)
+	if ok == 0 {
+		return err
+	}
+	return nil
 }
-func writeState(root, status, detail string, restarts int) {
-	writeJSONAtomic(filepath.Join(root, "data", "service-state.json"), map[string]any{"status": status, "detail": detail, "pid": os.Getpid(), "restarts": restarts, "updated_at": time.Now().Format(time.RFC3339)})
+func writeState(root, status, detail string, restarts int) error {
+	return writeJSONAtomic(filepath.Join(root, "data", "service-state.json"), map[string]any{"status": status, "detail": detail, "pid": os.Getpid(), "restarts": restarts, "updated_at": time.Now().Format(time.RFC3339)})
 }
-func setStatus(state, accepted, checkpoint, waitHint uint32) {
+func setStatus(state, accepted, checkpoint, waitHint, exitCode uint32) {
 	if statusHandle == 0 {
 		return
 	}
-	s := serviceStatus{ServiceType: serviceWin32OwnProcess, CurrentState: state, ControlsAccepted: accepted, CheckPoint: checkpoint, WaitHint: waitHint}
+	s := serviceStatus{ServiceType: serviceWin32OwnProcess, CurrentState: state, ControlsAccepted: accepted, CheckPoint: checkpoint, WaitHint: waitHint, Win32ExitCode: exitCode}
 	procSetServiceStatus.Call(statusHandle, uintptr(unsafe.Pointer(&s)))
 }
 func serviceHandler(ctrl uint32) uintptr {
 	if ctrl == serviceControlStop {
-		setStatus(serviceStopPending, 0, 1, 15000)
+		setStatus(serviceStopPending, 0, 1, 15000, 0)
 		stopOnce.Do(func() { close(stopCh) })
 	}
 	return 0
@@ -319,7 +335,7 @@ func prepareInstallTarget() error {
 	return verifyTree(root, true)
 }
 
-func startBackend(root, defaultDownload string) (*exec.Cmd, error) {
+func startBackend(root, defaultDownload, generation string) (*exec.Cmd, error) {
 	if !isServiceIdentity() {
 		return nil, fmt.Errorf("backend requires %s", serviceAccount)
 	}
@@ -343,7 +359,8 @@ func startBackend(root, defaultDownload string) (*exec.Cmd, error) {
 	cmd.Env = withEnv(os.Environ(), map[string]string{
 		"NEWZDECK_SERVICE": "1", "NEWZDECK_DESKTOP": "0", "NEWZDECK_NO_OPEN": "1",
 		"NEWZDECK_USER_ROOT": root, "NEWZDECK_PORT_FILE": filepath.Join(root, "newzdeck.port"),
-		"NEWZDECK_EXPECTED_VERSION": localVersion(), "NEWZDECK_DEFAULT_DOWNLOAD_DIR": defaultDownload,
+		"NEWZDECK_SERVICE_GENERATION": generation,
+		"NEWZDECK_EXPECTED_VERSION":   localVersion(), "NEWZDECK_DEFAULT_DOWNLOAD_DIR": defaultDownload,
 	})
 	if e := cmd.Start(); e != nil {
 		return nil, e
@@ -358,91 +375,160 @@ func readPort(root string) int {
 	p, _ := strconv.Atoi(strings.TrimSpace(string(b)))
 	return p
 }
-func requestBackendShutdown(root string) {
-	if p := readPort(root); p > 0 {
-		c := &http.Client{Timeout: 2 * time.Second}
-		req, _ := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/api/service/shutdown", p), bytes.NewReader([]byte("{}")))
-		req.Header.Set("Content-Type", "application/json")
-		if r, e := c.Do(req); e == nil {
-			r.Body.Close()
-		}
+func requestBackendShutdown(port, pid int) {
+	body, _ := json.Marshal(map[string]int{"pid": pid})
+	response, err := probeClient.Post(fmt.Sprintf("http://127.0.0.1:%d/api/service/shutdown", port), "application/json", bytes.NewReader(body))
+	if err == nil {
+		response.Body.Close()
 	}
 }
-func runWorker(root, defaultDownload string) {
-	restarts := 0
-	_ = os.MkdirAll(filepath.Join(root, "data"), 0755)
-	for {
+
+var probeClient = &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func backendReady(port, pid int, generation string) bool {
+	if port < 1 || port > 65535 {
+		return false
+	}
+	resp, err := probeClient.Get(fmt.Sprintf("http://127.0.0.1:%d/api/health?startup=1", port))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var health struct {
+		Generation  string `json:"service_generation"`
+		OK          bool
+		ServiceMode bool `json:"service_mode"`
+		PID         int  `json:"backend_pid"`
+	}
+	return resp.StatusCode == 200 && json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&health) == nil && health.OK && health.ServiceMode && health.PID == pid && generation != "" && health.Generation == generation
+}
+
+func waitForBackend(root, generation string, cmd *exec.Cmd, done <-chan error) error {
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
 		select {
-		case <-stopCh:
-			writeState(root, "stopping", "Background service is stopping.", restarts)
-			return
+		case err := <-done:
+			return fmt.Errorf("backend exited before readiness: %v", err)
 		default:
 		}
-		writeState(root, "starting", "Starting NewzDeck background backend.", restarts)
-		cmd, e := startBackend(root, defaultDownload)
-		if e != nil {
-			writeState(root, "stopped", e.Error(), restarts)
-			return
+		if backendReady(readPort(root), cmd.Process.Pid, generation) {
+			return nil
 		}
-		workerMu.Lock()
-		worker = cmd
-		workerMu.Unlock()
-		writeState(root, "running", "NewzDeck background backend is running.", restarts)
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-		select {
-		case <-stopCh:
-			requestBackendShutdown(root)
+		time.Sleep(200 * time.Millisecond)
+	}
+	_ = cmd.Process.Kill()
+	<-done
+	return errors.New("backend readiness timed out")
+}
+
+// Checkpoints also cover the protected runtime ACL walk before process creation.
+func pendingCheckpoints() func() {
+	finish := make(chan struct{})
+	stopped := make(chan struct{})
+	setStatus(serviceStartPending, 0, 1, 12000, 0)
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for checkpoint := uint32(2); ; checkpoint++ {
 			select {
-			case <-done:
-			case <-time.After(8 * time.Second):
-				if cmd.Process != nil {
-					_ = cmd.Process.Kill()
-				}
-				<-done
-			}
-			workerMu.Lock()
-			worker = nil
-			workerMu.Unlock()
-			writeState(root, "stopped", "Background service stopped normally.", restarts)
-			return
-		case e := <-done:
-			workerMu.Lock()
-			worker = nil
-			workerMu.Unlock()
-			select {
-			case <-stopCh:
-				writeState(root, "stopped", "Background service stopped normally.", restarts)
+			case <-finish:
 				return
-			default:
+			case <-ticker.C:
+				setStatus(serviceStartPending, 0, checkpoint, 12000, 0)
 			}
-			restarts++
-			detail := "Backend exited unexpectedly; restarting."
-			if e != nil {
-				detail = fmt.Sprintf("Backend exited unexpectedly (%v); restarting.", e)
-			}
-			writeState(root, "restarting", detail, restarts)
-			time.Sleep(2 * time.Second)
 		}
+	}()
+	return func() { close(finish); <-stopped }
+}
+
+func runWorker(root, dd string, restarts int, endPending func()) error {
+	defer func() {
+		if endPending != nil {
+			endPending()
+		}
+	}()
+	if err := writeState(root, "starting", "Starting NewzDeck background backend.", restarts); err != nil {
+		return err
+	}
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return err
+	}
+	generation := fmt.Sprintf("%x", token[:])
+	cmd, err := startBackend(root, dd, generation)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	if err := waitForBackend(root, generation, cmd, done); err != nil {
+		return err
+	}
+	if err := writeState(root, "running", "NewzDeck background backend is running.", restarts); err != nil {
+		_ = cmd.Process.Kill()
+		<-done
+		return err
+	}
+	endPending()
+	endPending = nil
+	setStatus(serviceRunning, serviceAcceptStop, 0, 0, 0)
+	select {
+	case <-stopCh:
+		port := readPort(root)
+		if backendReady(port, cmd.Process.Pid, generation) {
+			requestBackendShutdown(port, cmd.Process.Pid)
+		}
+		select {
+		case <-done:
+		case <-time.After(8 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		return writeState(root, "stopped", "Background service stopped normally.", restarts)
+	case <-done:
+		return errWorkerExited
 	}
 }
+
+var errWorkerExited = errors.New("backend exited unexpectedly")
+
 func serviceMain(argc, argv uintptr) uintptr {
 	h, _, _ := procRegisterServiceCtrlHandlerW.Call(uintptr(unsafe.Pointer(p16(serviceName))), syscall.NewCallback(serviceHandler))
 	if h == 0 {
 		return 0
 	}
 	statusHandle = h
-	setStatus(serviceStartPending, 0, 1, 12000)
 	root := argValue("--user-root", defaultUserRoot())
 	dd := argValue("--default-download-dir", filepath.Join(os.Getenv("USERPROFILE"), "Downloads", "NewzDeck"))
+	endPending := pendingCheckpoints()
 	if !isServiceIdentity() || verifyRegistration() != nil {
-		setStatus(serviceStopped, 0, 0, 0)
+		endPending()
+		setStatus(serviceStopped, 0, 0, 0, 5)
 		return 0
 	}
-	setStatus(serviceRunning, serviceAcceptStop, 0, 0)
-	runWorker(root, dd)
-	setStatus(serviceStopped, 0, 0, 0)
-	return 0
+	for restarts := 0; ; restarts++ {
+		err := runWorker(root, dd, restarts, endPending)
+		if err == errWorkerExited {
+			select {
+			case <-stopCh:
+				err = writeState(root, "stopped", "Background service stopped normally.", restarts)
+			default:
+				endPending = pendingCheckpoints()
+				continue
+			}
+		}
+		var code uint32
+		if err != nil {
+			code = 1067
+			if publishErr := writeState(root, "failed", err.Error(), restarts); publishErr != nil {
+				fmt.Fprintln(os.Stderr, publishErr)
+				code = 29 // ERROR_WRITE_FAULT
+			}
+		}
+		setStatus(serviceStopped, 0, 0, 0, code)
+		return 0
+	}
 }
 func runAsService() error {
 	entries := []serviceTableEntry{{Name: p16(serviceName), Proc: syscall.NewCallback(serviceMain)}, {}}
@@ -467,19 +553,52 @@ func sc(args ...string) (string, error) {
 	b, e := cmd.CombinedOutput()
 	return string(b), e
 }
-func serviceStatusText() string {
-	out, e := sc("query", serviceName)
-	if e != nil {
+func classifyService(s serviceStatus, err error) string {
+	switch err {
+	case syscall.Errno(1060):
 		return "not_installed"
+	case syscall.ERROR_ACCESS_DENIED:
+		return "access_denied"
+	case nil:
+	default:
+		return "unknown"
 	}
-	u := strings.ToUpper(out)
-	for _, x := range []struct{ k, v string }{{"RUNNING", "running"}, {"START_PENDING", "starting"}, {"STOP_PENDING", "stopping"}, {"STOPPED", "stopped"}} {
-		if strings.Contains(u, x.k) {
-			return x.v
+	switch s.CurrentState {
+	case serviceStopped:
+		if s.Win32ExitCode != 0 || s.ServiceSpecificExitCode != 0 {
+			return "failed"
 		}
+		return "stopped"
+	case serviceStartPending:
+		return "starting"
+	case serviceStopPending:
+		return "stopping"
+	case serviceRunning:
+		return "running"
+	default:
+		return "installed"
 	}
-	return "installed"
 }
+func queryService() (serviceStatus, error) {
+	var s serviceStatus
+	manager, _, err := advapi32.NewProc("OpenSCManagerW").Call(0, 0, 1)
+	if manager == 0 {
+		return s, err
+	}
+	closeHandle := advapi32.NewProc("CloseServiceHandle")
+	defer closeHandle.Call(manager)
+	svc, _, err := advapi32.NewProc("OpenServiceW").Call(manager, uintptr(unsafe.Pointer(p16(serviceName))), 4)
+	if svc == 0 {
+		return s, err
+	}
+	defer closeHandle.Call(svc)
+	ok, _, err := advapi32.NewProc("QueryServiceStatus").Call(svc, uintptr(unsafe.Pointer(&s)))
+	if ok == 0 {
+		return s, err
+	}
+	return s, nil
+}
+func serviceStatusText() string { return classifyService(queryService()) }
 func configuredBinPath(root, dd string) string {
 	return syscall.EscapeArg(filepath.Join(appDir(), "NewzDeckService.exe")) + " --service --user-root " + syscall.EscapeArg(root) + " --default-download-dir " + syscall.EscapeArg(dd)
 }
@@ -543,12 +662,20 @@ func verifyRegistration() error {
 func waitStatus(want string, timeout time.Duration) bool {
 	d := time.Now().Add(timeout)
 	for time.Now().Before(d) {
-		if serviceStatusText() == want {
+		state := serviceStatusText()
+		if state == want || (want == "stopped" && state == "failed") {
 			return true
+		}
+		if state == "access_denied" || state == "not_installed" || (want == "running" && state == "failed") {
+			return false
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
 	return serviceStatusText() == want
+}
+func scExitCode(err error, code int) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == code
 }
 func startService() error {
 	if err := verifyRegistration(); err != nil {
@@ -559,21 +686,21 @@ func startService() error {
 		return nil
 	}
 	out, e := sc("start", serviceName)
-	if e != nil && !strings.Contains(strings.ToUpper(out), "ALREADY RUNNING") {
+	if e != nil && !scExitCode(e, 1056) {
 		return fmt.Errorf("sc start failed: %v (%s)", e, strings.TrimSpace(out))
 	}
-	if !waitStatus("running", 25*time.Second) {
+	if !waitStatus("running", 75*time.Second) {
 		return fmt.Errorf("service did not reach running state")
 	}
 	return nil
 }
 func stopService() error {
 	st := serviceStatusText()
-	if st == "not_installed" || st == "stopped" {
+	if st == "not_installed" || st == "stopped" || st == "failed" {
 		return nil
 	}
 	out, e := sc("stop", serviceName)
-	if e != nil && !strings.Contains(strings.ToUpper(out), "NOT STARTED") {
+	if e != nil && !scExitCode(e, 1062) {
 		return fmt.Errorf("sc stop failed: %v (%s)", e, strings.TrimSpace(out))
 	}
 	if !waitStatus("stopped", 25*time.Second) {
@@ -637,7 +764,10 @@ func runHelper(action string) error {
 	case "prepare-install-target":
 		return prepareInstallTarget()
 	case "status":
-		return nil
+		s, err := queryService()
+		var code syscall.Errno
+		errors.As(err, &code)
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"status": classifyService(s, err), "query_error": code, "win32_exit_code": s.Win32ExitCode, "service_exit_code": s.ServiceSpecificExitCode})
 	default:
 		return fmt.Errorf("unknown service action %q", action)
 	}

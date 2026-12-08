@@ -157,7 +157,12 @@ jobs:
           python release/windows/validate-portable-isolation.py
           python release/windows/validate-browse-stability.py
           python release/windows/validate-v3699-regressions.py
-          go test ./src/windows/NewzDeckService.go ./src/windows/NewzDeckService_test.go
+          foreach ($helper in 'Launcher', 'Tray', 'Service', 'Picker', 'Thumb') {
+            $source = "./src/windows/NewzDeck$helper.go"
+            go test $source "./src/windows/NewzDeck${helper}_test.go"
+            go vet $source
+            go build -o (Join-Path $env:RUNNER_TEMP "NewzDeck$helper.exe") $source
+          }
           python release/windows/validate-newsgroups-stability.py
           python release/windows/validate-import-reliability.py
           python release/windows/validate-spam-filter.py

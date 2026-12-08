@@ -7,8 +7,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -211,7 +213,6 @@ func writeAtomic(path string, b []byte) error {
 	if err := os.WriteFile(tmp, b, 0644); err != nil {
 		return err
 	}
-	_ = os.Remove(path)
 	return os.Rename(tmp, path)
 }
 
@@ -625,6 +626,48 @@ func menuAnchor(pt point) (point, uintptr) {
 	return anchor, flags
 }
 
+// The protected helper queries SCM even when the backend is unavailable.
+func serviceMenuText() string {
+	var path [260]uint16
+	hr, _, _ := shell32.NewProc("SHGetFolderPathW").Call(0, 0x26, 0, 0, uintptr(unsafe.Pointer(&path[0])))
+	if hr != 0 {
+		return "Service status unavailable"
+	}
+	helper := filepath.Join(syscall.UTF16ToString(path[:]), "NewzDeck", "Service", "NewzDeckService.exe")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, helper, "status")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := cmd.Output()
+	if os.IsNotExist(err) {
+		return "Service runtime missing"
+	}
+	var state struct{ Status string }
+	if err != nil || json.Unmarshal(out, &state) != nil {
+		return "Service status unavailable"
+	}
+	switch state.Status {
+	case "access_denied":
+		return "Service status: access denied"
+	case "not_installed":
+		return "Service not installed"
+	case "failed":
+		// SCM remains authoritative. Add details only from a complete failed
+		// worker snapshot, never from the last running or starting snapshot.
+		f, err := os.Open(filepath.Join(a.userRoot, "data", "service-state.json"))
+		if err == nil {
+			defer f.Close()
+			var worker struct{ Status, Detail string }
+			if json.NewDecoder(io.LimitReader(f, 8192)).Decode(&worker) == nil && worker.Status == "failed" && worker.Detail != "" {
+				return "Service backend failed: " + strings.Join(strings.Fields(worker.Detail), " ")
+			}
+		}
+		return "Service backend failed"
+	default:
+		return "Service: " + state.Status
+	}
+}
+
 func showMenu() {
 	menu, _, _ := procCreatePopupMenu.Call()
 	if menu == 0 {
@@ -636,6 +679,7 @@ func showMenu() {
 	if a.paused {
 		pauseText = "Resume Downloads"
 	}
+	procAppendMenuW.Call(menu, mfString|1, 0, uintptr(unsafe.Pointer(p16(serviceMenuText()))))
 	procAppendMenuW.Call(menu, mfString, idOpen, uintptr(unsafe.Pointer(p16("Open NewzDeck"))))
 	procAppendMenuW.Call(menu, mfString, idPause, uintptr(unsafe.Pointer(p16(pauseText))))
 	procAppendMenuW.Call(menu, mfString, idFolder, uintptr(unsafe.Pointer(p16("Open Downloads Folder"))))
@@ -720,16 +764,20 @@ func wndProc(hwnd uintptr, m uint32, w, l uintptr) uintptr {
 	return result
 }
 
-func acquireMutex() (uintptr, bool) {
+func acquireMutex() (uintptr, bool, error) {
 	h, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(p16(`Local\NewzDeck-Tray`))))
+	return trayMutexResult(h, err)
+}
+
+func trayMutexResult(h uintptr, err error) (uintptr, bool, error) {
 	if h == 0 {
-		return 0, true
+		return 0, false, err
 	}
 	if errno, ok := err.(syscall.Errno); ok && errno == 183 {
 		procCloseHandle.Call(h)
-		return 0, false
+		return 0, false, nil
 	}
-	return h, true
+	return h, true, nil
 }
 
 func main() {
@@ -755,13 +803,17 @@ func main() {
 	}
 	a.userRoot = argValue("--user-root", filepath.Join(os.Getenv("LOCALAPPDATA"), "NewzDeck"))
 	a.version = argValue("--version", "3.7.35")
-	_ = os.MkdirAll(replyDir(), 0755)
 
-	mutex, ok := acquireMutex()
+	mutex, ok, err := acquireMutex()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cannot coordinate tray startup:", err)
+		os.Exit(1)
+	}
 	if !ok {
 		return
 	}
 	defer procCloseHandle.Call(mutex)
+	_ = os.MkdirAll(replyDir(), 0755)
 
 	// Explorer broadcasts this registered message whenever it recreates the
 	// taskbar. Notification-area applications must add their icons again.

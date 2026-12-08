@@ -1,10 +1,14 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -87,5 +91,71 @@ func TestServiceDACLWithAdministratorOwner(t *testing.T) {
 				t.Fatalf("unexpected DACL decision: %v", err)
 			}
 		})
+	}
+}
+
+func TestServiceStates(t *testing.T) {
+	for _, c := range []struct {
+		state, code uint32
+		err         error
+		want        string
+	}{
+		{0, 0, syscall.Errno(1060), "not_installed"}, {0, 0, syscall.ERROR_ACCESS_DENIED, "access_denied"}, {0, 0, syscall.Errno(6), "unknown"},
+		{1, 0, nil, "stopped"}, {1, 1067, nil, "failed"}, {2, 0, nil, "starting"}, {3, 0, nil, "stopping"}, {4, 0, nil, "running"},
+	} {
+		if got := classifyService(serviceStatus{CurrentState: c.state, Win32ExitCode: c.code}, c.err); got != c.want {
+			t.Errorf("got %q want %q", got, c.want)
+		}
+	}
+}
+func TestAtomicReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := writeJSONAtomic(path, "old"); err != nil {
+		t.Fatal(err)
+	}
+	h, err := syscall.CreateFile(p16(path), syscall.GENERIC_READ, syscall.FILE_SHARE_READ, nil, syscall.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = writeJSONAtomic(path, "new")
+	syscall.CloseHandle(h)
+	if err == nil {
+		t.Fatal("replaced a locked destination")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || strings.TrimSpace(string(b)) != "\"old\"" {
+		t.Fatal(string(b), err)
+	}
+	if err := writeJSONAtomic(path, "new"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChildReadiness(t *testing.T) {
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		replies := []string{
+			`{"ok":true,"service_mode":true,"backend_pid":42,"service_generation":"launch"}`,
+			`{"ok":true,"service_mode":false,"backend_pid":42,"service_generation":"launch"}`,
+			`{"ok":true,"service_mode":true,"backend_pid":41,"service_generation":"launch"}`,
+			`{"ok":true,"service_mode":true,"backend_pid":42,"service_generation":"old"}`,
+		}
+		w.Write([]byte(replies[mode.Load()]))
+	}))
+	defer srv.Close()
+	port, err := strconv.Atoi(strings.TrimPrefix(srv.URL, "http://127.0.0.1:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		mode.Store(int32(i))
+		if backendReady(port, 42, "launch") != (i == 0) {
+			t.Fatalf("unexpected readiness for response %d", i)
+		}
+	}
+	exited := make(chan error, 1)
+	exited <- nil
+	if err := waitForBackend(t.TempDir(), "launch", &exec.Cmd{}, exited); err == nil {
+		t.Fatal("accepted exited child")
 	}
 }

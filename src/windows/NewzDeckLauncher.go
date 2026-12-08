@@ -182,7 +182,11 @@ func taskbarProcessImage(pid uint32) string {
 		return ""
 	}
 	defer procCloseHandle.Call(h)
-	buf := make([]uint16, 1024)
+	return processImage(h)
+}
+
+func processImage(h uintptr) string {
+	buf := make([]uint16, 32768)
 	size := uint32(len(buf))
 	r, _, _ := procQueryFullProcessImageNameW.Call(h, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
 	if r == 0 || size == 0 {
@@ -282,39 +286,46 @@ func isNewzDeckBrowserTitle(title string) bool {
 	return isNewzDeckBrowserTitleForEdition(title, portable != nil)
 }
 
+// A window property follows the HWND lifetime, even when Windows later
+// reuses its numeric value for a different window.
+func windowOwnerProperty() *uint16 {
+	digest := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(appDir()))))
+	name, _ := syscall.UTF16PtrFromString(fmt.Sprintf("NewzDeck.Desktop.%x", digest[:16]))
+	return name
+}
+
+func windowPID(hwnd uintptr) uint32 {
+	var pid uint32
+	procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	return pid
+}
+
+func trackedBrowserWindow(hwnd uintptr) bool {
+	owner, _, _ := user32.NewProc("GetPropW").Call(hwnd, uintptr(unsafe.Pointer(windowOwnerProperty())))
+	return owner != 0 && owner == uintptr(windowPID(hwnd))
+}
+
 func closeNewzDeckBrowserWindows(start time.Time) int {
-	seen := 0
-	closePass := func() int {
-		remaining := 0
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		remaining := false
 		for hwnd := range taskbarBrowserWindows() {
-			if !isNewzDeckBrowserTitle(taskbarWindowTitle(hwnd)) {
+			if !trackedBrowserWindow(hwnd) {
 				continue
 			}
-			remaining++
-			seen++
+			remaining = true
 			var ignored uintptr
 			procSendMessageTimeoutW.Call(hwnd, taskbarWMClose, 0, 0, taskbarSMTOAbortIfHung, 1000, uintptr(unsafe.Pointer(&ignored)))
 		}
-		return remaining
-	}
-	closePass()
-	deadline := time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) {
-		remaining := 0
-		for hwnd := range taskbarBrowserWindows() {
-			if isNewzDeckBrowserTitle(taskbarWindowTitle(hwnd)) {
-				remaining++
-			}
-		}
-		if remaining == 0 {
-			logLine(start, "close-app-windows completed; signaled %d NewzDeck browser window(s)", seen)
+		if !remaining {
 			return 0
 		}
-		closePass()
+		if time.Now().After(deadline) {
+			logLine(start, "tracked app window remained open")
+			return 1
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	logLine(start, "close-app-windows timed out while NewzDeck browser window remained")
-	return 1
 }
 
 func taskbarApplyWindowIdentity(hwnd uintptr) error {
@@ -360,7 +371,7 @@ func taskbarApplyWindowIdentity(hwnd uintptr) error {
 	return nil
 }
 
-func taskbarPatchNewWindow(start time.Time, before map[uintptr]bool) {
+func taskbarPatchNewWindow(start time.Time, before map[uintptr]bool, launchedPID uint32) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	hr, _, _ := procCoInitializeEx.Call(0, taskbarCOINITApartmentThreaded)
@@ -373,11 +384,26 @@ func taskbarPatchNewWindow(start time.Time, before map[uintptr]bool) {
 	firstPatch := time.Time{}
 	for time.Now().Before(deadline) {
 		for hwnd := range taskbarBrowserWindows() {
-			if before[hwnd] {
+			pid := windowPID(hwnd)
+			owned := pid == launchedPID
+			// Chromium can hand off to its existing dedicated profile process.
+			if !owned {
+				for previous := range before {
+					if trackedBrowserWindow(previous) && windowPID(previous) == pid {
+						owned = true
+						break
+					}
+				}
+			}
+			if before[hwnd] || !owned {
 				continue
 			}
 			title := taskbarWindowTitle(hwnd)
 			if !isNewzDeckBrowserTitle(title) {
+				continue
+			}
+			marked, _, _ := user32.NewProc("SetPropW").Call(hwnd, uintptr(unsafe.Pointer(windowOwnerProperty())), uintptr(pid))
+			if marked == 0 {
 				continue
 			}
 			if err := taskbarApplyWindowIdentity(hwnd); err != nil {
@@ -475,14 +501,17 @@ func logLine(start time.Time, format string, args ...any) {
 	_, _ = fmt.Fprintf(f, "%s [startup-v%s +%s] %s\r\n", time.Now().Format("2006-01-02 15:04:05.000"), version, elapsed, msg)
 }
 
-func acquireStartupMutex() (uintptr, bool) {
-	handle, acquired, err := acquireNamedStartupMutex(`Local\NewzDeck-Desktop-Startup-Handoff`)
-	return handle, acquired || err != nil
+func acquireStartupMutex() (uintptr, bool, error) {
+	return acquireNamedStartupMutex(`Local\NewzDeck-Desktop-Startup-Handoff`)
 }
 
 func acquireNamedStartupMutex(mutex string) (uintptr, bool, error) {
 	name, _ := syscall.UTF16PtrFromString(mutex)
 	handle, _, callErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(name)))
+	return startupMutexResult(handle, callErr)
+}
+
+func startupMutexResult(handle uintptr, callErr error) (uintptr, bool, error) {
 	if handle == 0 {
 		return 0, false, callErr
 	}
@@ -507,8 +536,6 @@ func listenerPID(port int) (uint32, bool) {
 	const (
 		afInet              = 2
 		tcpTableOwnerPIDAll = 5
-		tcpStateListen      = 2
-		rowSize             = 24 // six DWORDs in MIB_TCPROW_OWNER_PID
 	)
 	var size uint32
 	r1, _, _ := procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, afInet, tcpTableOwnerPIDAll, 0)
@@ -518,6 +545,14 @@ func listenerPID(port int) (uint32, bool) {
 	buf := make([]byte, size)
 	r1, _, _ = procGetExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, afInet, tcpTableOwnerPIDAll, 0)
 	if r1 != 0 || len(buf) < 4 {
+		return 0, false
+	}
+	return listenerInTable(buf, port)
+}
+
+func listenerInTable(buf []byte, port int) (uint32, bool) {
+	const rowSize = 24
+	if len(buf) < 4 {
 		return 0, false
 	}
 	count := binary.LittleEndian.Uint32(buf[:4])
@@ -530,7 +565,7 @@ func listenerPID(port int) (uint32, bool) {
 		localPortRaw := binary.LittleEndian.Uint32(buf[off+8 : off+12])
 		owningPID := binary.LittleEndian.Uint32(buf[off+20 : off+24])
 		localPort := int(bits.ReverseBytes16(uint16(localPortRaw & 0xffff)))
-		if state == tcpStateListen && localPort == port && owningPID > 0 {
+		if state == 2 && binary.BigEndian.Uint32(buf[off+4:off+8]) == 0x7f000001 && localPort == port && owningPID > 0 {
 			return owningPID, true
 		}
 	}
@@ -543,25 +578,49 @@ func terminateStaleDesktopBackend(start time.Time, port int, version string) boo
 		logLine(start, "stale desktop backend v%s is on port %d but its listener PID could not be resolved", version, port)
 		return false
 	}
-	proc, err := os.FindProcess(int(pid))
+	// Pin the process object across validation, shutdown, and escalation.
+	h, err := syscall.OpenProcess(syscall.PROCESS_TERMINATE|syscall.SYNCHRONIZE|taskbarProcessQueryLimitedInformation, false, pid)
 	if err != nil {
-		logLine(start, "stale desktop backend pid=%d could not be opened: %v", pid, err)
 		return false
 	}
-	if err := proc.Kill(); err != nil {
-		logLine(start, "stale desktop backend pid=%d could not be terminated: %v", pid, err)
+	defer syscall.CloseHandle(h)
+	path := processImage(uintptr(h))
+	dir := filepath.Join(appDir(), "runtime")
+	if !strings.EqualFold(path, filepath.Join(dir, "python.exe")) && !strings.EqualFold(path, filepath.Join(dir, "pythonw.exe")) {
 		return false
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, ok := health(port); !ok {
-			logLine(start, "terminated stale desktop backend v%s pid=%d on port %d; continuing with fast current-version startup", version, pid, port)
-			return true
+	current, ok := health(port)
+	if !ok || current.Version != version || !current.DesktopMode || current.ServiceMode || current.Portable {
+		return false
+	}
+	if owner, ok := listenerPID(port); !ok || owner != pid {
+		return false
+	}
+	body, _ := json.Marshal(map[string]any{"pid": pid, "version": version})
+	resp, err := httpClient.Post(fmt.Sprintf("http://127.0.0.1:%d/api/desktop/shutdown", port), "application/json", bytes.NewReader(body))
+	if err == nil {
+		var ack struct {
+			Accepted bool
+			PID      uint32
 		}
-		time.Sleep(75 * time.Millisecond)
+		accepted := resp.StatusCode == 200 && json.NewDecoder(io.LimitReader(resp.Body, 2048)).Decode(&ack) == nil && ack.Accepted && ack.PID == pid
+		resp.Body.Close()
+		if accepted {
+			if state, err := syscall.WaitForSingleObject(h, 8000); err == nil && state == syscall.WAIT_OBJECT_0 {
+				return true
+			}
+		}
 	}
-	logLine(start, "stale desktop backend pid=%d was terminated but port %d remained healthy; using compatibility fallback", pid, port)
-	return false
+	if owner, ok := listenerPID(port); !ok || owner != pid {
+		state, err := syscall.WaitForSingleObject(h, 3000)
+		return err == nil && state == syscall.WAIT_OBJECT_0
+	}
+	if err := syscall.TerminateProcess(h, 1); err != nil {
+		logLine(start, "could not terminate owned stale backend: %v", err)
+		return false
+	}
+	state, err := syscall.WaitForSingleObject(h, 3000)
+	return err == nil && state == syscall.WAIT_OBJECT_0
 }
 
 func readPort() int {
@@ -671,6 +730,10 @@ func anyExistingHealth() (int, healthReply, bool) {
 }
 
 func launchDetached(path string, env []string, args ...string) error {
+	return detachedCommand(path, env, args...).Start()
+}
+
+func detachedCommand(path string, env []string, args ...string) *exec.Cmd {
 	cmd := exec.Command(path, args...)
 	cmd.Dir = appDir()
 	if portable != nil {
@@ -681,7 +744,7 @@ func launchDetached(path string, env []string, args ...string) error {
 	if env != nil {
 		cmd.Env = env
 	}
-	return cmd.Start()
+	return cmd
 }
 
 func runtimePython() string {
@@ -1056,7 +1119,7 @@ func openDesktopBrowserURL(start time.Time, url string) error {
 		}
 		return launchDetached(browser, portable.childEnv(map[string]string{}), desktopBrowserArguments(browser, url, profile, private)...)
 	}
-	profile := ""
+	profile := filepath.Join(userRoot(), "browser-profile", strings.ToLower(filepath.Base(browser)))
 	if strings.EqualFold(filepath.Base(browser), "firefox.exe") {
 		profile = filepath.Join(userRoot(), "browser-profile", firefoxProfileName(private))
 		if err := prepareFirefoxProfile(profile); err != nil {
@@ -1064,10 +1127,12 @@ func openDesktopBrowserURL(start time.Time, url string) error {
 		}
 	}
 	before := taskbarBrowserWindows()
-	if err := launchDetached(browser, nil, desktopBrowserArguments(browser, url, profile, private)...); err != nil {
+	cmd := detachedCommand(browser, nil, desktopBrowserArguments(browser, url, profile, private)...)
+	if err := cmd.Start(); err != nil {
 		return err
 	}
-	taskbarPatchNewWindow(start, before)
+	defer cmd.Process.Release()
+	taskbarPatchNewWindow(start, before, uint32(cmd.Process.Pid))
 	return nil
 }
 
@@ -1642,18 +1707,22 @@ func main() {
 			os.Exit(closeNewzDeckBrowserWindows(started))
 		}
 	}
+	mutex, acquired, err := acquireStartupMutex()
+	if err != nil {
+		messageBox(fmt.Sprintf("Cannot coordinate NewzDeck startup: %v", err), "NewzDeck", mbOK|mbIconError)
+		os.Exit(1)
+	}
+	if !acquired {
+		logLine(started, "startup already in progress; suppressing duplicate shortcut click")
+		return
+	}
+	defer closeHandle(mutex)
 	taskbarSetCurrentAUMID(started, "NewzDeck.Desktop")
 	version := localVersion()
 	if version == "" {
 		fatal(started, "NewzDeck could not read version.txt.")
 		return
 	}
-	mutex, acquired := acquireStartupMutex()
-	if !acquired {
-		logLine(started, "startup already in progress; suppressing duplicate shortcut click")
-		return
-	}
-	defer closeHandle(mutex)
 
 	python := runtimePython()
 	if p, h, ok := anyExistingHealth(); ok {
