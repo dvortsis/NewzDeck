@@ -68,7 +68,7 @@ def annotate_spam_scores(articles: list[dict[str, Any]]) -> list[dict[str, Any]]
     header without explicit promotional evidence.
     """
     result = articles
-    bursts: dict[tuple[str, str, int, int, int], list[int]] = {}
+    bursts: dict[tuple[str, str, int], list[int]] = {}
     subject_evidence: dict[str, tuple[int, str]] = {}
     tracked = 0
     for index, article in enumerate(articles):
@@ -109,15 +109,27 @@ def annotate_spam_scores(articles: list[dict[str, Any]]) -> list[dict[str, Any]]
             continue
         # Count only closely spaced, similarly sized posts of the same
         # multipart shape from the same poster.
-        key = (poster, template, number // _BURST_WINDOW, size.bit_length(), parts)
+        key = (poster, template, parts)
         bursts.setdefault(key, []).append(index)
         tracked += 1
 
     for positions in bursts.values():
         if len(positions) < _BURST_POSTS:
             continue
-        if len({articles[index]["article"] for index in positions}) < _BURST_POSTS:
-            continue
-        for index in positions:
+        positions.sort(key=lambda index: articles[index]["article"])
+        left = 0
+        boosted = set()
+        for right, index in enumerate(positions):
+            number = articles[index]["article"]
+            while number - articles[positions[left]]["article"] >= _BURST_WINDOW:
+                left += 1
+            if right - left + 1 < _BURST_POSTS:
+                continue
+            size = articles[index]["bytes"]
+            peers = [pos for pos in positions[left:right + 1]
+                     if abs(articles[pos]["bytes"] - size) <= max(64, min(size, articles[pos]["bytes"]) // 10)]
+            if len({articles[pos]["article"] for pos in peers}) >= _BURST_POSTS:
+                boosted.update(peers)
+        for index in boosted:
             result[index]["spam_score"] += 1
     return result

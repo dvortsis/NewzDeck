@@ -186,7 +186,8 @@ class PortableRuntime:
             if stage in inspected or stage == root or not stage.is_relative_to(root):
                 continue
             inspected.add(stage)
-            for relative, name in plan.items():
+            for relative, record in plan.items():
+                name = record.get("name") if isinstance(record, dict) else record
                 rel = Path(relative)
                 if (rel.anchor or not rel.parts or any(part in {".", ".."} or ":" in part or part.endswith((" ", ".")) for part in rel.parts)
                         or not isinstance(name, str) or not name or Path(name).name != name or ":" in name or name.endswith((" ", "."))):
@@ -200,7 +201,8 @@ class PortableRuntime:
                 if all(stat.S_ISREG(info.st_mode) and info.st_nlink == 2 and info.st_ino
                        and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                        for info in (first, second)) and (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino):
-                    source.unlink()
+                    # Keep the staging source so recovery can verify or upgrade the plan.
+                    dest.unlink()
 
     @staticmethod
     def _raise_walk_error(exc: OSError) -> None:

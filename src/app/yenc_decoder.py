@@ -19,7 +19,8 @@ from typing import Any
 
 EXPECTED_SABCTOOLS_VERSION = "9.6.3"
 DEFAULT_BUFFER_SIZE = 1024 * 1024
-_DLL_DIRECTORY_HANDLES = []
+_DLL_DIRECTORY_HANDLES = {}
+_IMPORT_LOCK = threading.RLock()
 
 
 class SabctoolsUnavailable(RuntimeError):
@@ -66,7 +67,7 @@ def _load_sabctools_extension(candidate: Path):
     module.  Load the package wrapper from the exact wheel directory instead so
     its normal relative import resolves the native extension correctly.
     """
-    global _DLL_DIRECTORY_HANDLES
+    pending = {}
     candidate = candidate.resolve()
     package_dir = candidate.parent
     package_init = package_dir / "__init__.py"
@@ -76,34 +77,47 @@ def _load_sabctools_extension(candidate: Path):
     # Keep DLL search handles alive for the lifetime of the extension module.
     if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
         for directory in (package_dir, package_dir.parent):
+            if directory in _DLL_DIRECTORY_HANDLES:
+                continue
             try:
                 handle = os.add_dll_directory(str(directory))
             except (FileNotFoundError, OSError):
                 continue
-            _DLL_DIRECTORY_HANDLES.append(handle)
+            pending[directory] = handle
 
-    # Clear a failed/partial prior attempt before importing this exact package.
-    for name in [key for key in tuple(sys.modules) if key == "sabctools" or key.startswith("sabctools.")]:
-        sys.modules.pop(name, None)
-
-    spec = importlib.util.spec_from_file_location(
-        "sabctools",
-        package_init,
-        submodule_search_locations=[str(package_dir)],
-    )
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot create package spec for {package_init}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["sabctools"] = module
     try:
-        spec.loader.exec_module(module)
-    except Exception:
+        # Clear a failed/partial prior attempt before importing this exact package.
         for name in [key for key in tuple(sys.modules) if key == "sabctools" or key.startswith("sabctools.")]:
             sys.modules.pop(name, None)
+
+        spec = importlib.util.spec_from_file_location(
+            "sabctools",
+            package_init,
+            submodule_search_locations=[str(package_dir)],
+        )
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Cannot create package spec for {package_init}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["sabctools"] = module
+        spec.loader.exec_module(module)
+        if getattr(module, "__version__", None) != EXPECTED_SABCTOOLS_VERSION:
+            raise ImportError("Unexpected SABCTools version")
+    except BaseException:
+        for handle in pending.values():
+            handle.close()
+        for name in tuple(sys.modules):
+            if name == "sabctools" or name.startswith("sabctools."):
+                sys.modules.pop(name, None)
         raise
+    _DLL_DIRECTORY_HANDLES.update(pending)
     return module
 
 def _import_sabctools():
+    with _IMPORT_LOCK:
+        return _import_sabctools_locked()
+
+
+def _import_sabctools_locked():
     normal_error = ""
     try:
         import sabctools  # type: ignore

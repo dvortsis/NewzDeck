@@ -1711,18 +1711,19 @@ def migrate_provider_secrets_machine_scope() -> int:
     """Reprotect existing provider passwords so the Windows service can decrypt them."""
     if sys.platform != "win32":
         return 0
-    providers = get_providers(for_update=True)
-    changed = 0
-    for provider in providers:
-        value = str(provider.get("password_protected") or "")
-        if not value or value.startswith("dpapim:"):
-            continue
-        password = unprotect_secret(value)
-        provider["password_protected"] = protect_secret(password, machine_scope=True)
-        changed += 1
-    if changed:
-        save_providers(providers)
-    return changed
+    with _PROVIDERS_CACHE_LOCK:
+        providers = get_providers(for_update=True)
+        changed = 0
+        for provider in providers:
+            value = str(provider.get("password_protected") or "")
+            if not value or value.startswith("dpapim:"):
+                continue
+            password = unprotect_secret(value)
+            provider["password_protected"] = protect_secret(password, machine_scope=True)
+            changed += 1
+        if changed:
+            save_providers(providers)
+        return changed
 
 _tray_helper_lock = threading.Lock()
 
@@ -2553,6 +2554,8 @@ def classify_nntp_failure(exc: Exception) -> dict[str, Any]:
     status_match = re.search(r"(?:^|\s)(\d{3})(?:\s|$)", text)
     status = int(status_match.group(1)) if status_match else 0
 
+    if isinstance(exc, ConnectionSlotBusy):
+        return {"code":"slot_busy","label":"Provider connections are busy","retryable":True,"suggestion":"Retry shortly.","raw":text,"status":0}
     if isinstance(exc, BrowseSessionCancelled):
         return {"code":"cancelled","label":"Request cancelled","retryable":False,"suggestion":"","raw":text,"status":status}
     if isinstance(exc, ssl.SSLCertVerificationError) or "certificate verify failed" in low:
@@ -2581,14 +2584,14 @@ def classify_nntp_failure(exc: Exception) -> dict[str, Any]:
         return {"code":"timeout","label":"Provider timed out","retryable":True,"suggestion":"The provider did not respond in time. NewzDeck will retry automatically and preserve blocks already downloaded.","raw":text,"status":status}
     if isinstance(exc, ssl.SSLError) or "ssl" in low or "tls" in low:
         return {"code":"tls","label":"TLS/SSL connection failed","retryable":True,"suggestion":"The secure connection failed. Check SSL/port settings if the problem repeats.","raw":text,"status":status}
-    if status in {400, 401, 403, 500, 503} or "connection" in low or "closed by server" in low or "reset by peer" in low or "broken pipe" in low:
+    if isinstance(exc, NntpConnectionLost) or status in {400, 401, 403, 500, 503} or "connection" in low or "closed by server" in low or "reset by peer" in low or "broken pipe" in low:
         return {"code":"connection","label":"Provider connection interrupted","retryable":True,"suggestion":"The NNTP connection was interrupted. NewzDeck will retry automatically and preserve completed blocks.","raw":text,"status":status}
     if isinstance(exc, OSError):
         return {"code":"io","label":"Network or file I/O error","retryable":True,"suggestion":"A network or local I/O operation failed. Retry is safe because completed blocks are preserved.","raw":text,"status":status}
     return {"code":"segment_failed","label":"Article block failed","retryable":True,"suggestion":"Retry the missing block. NewzDeck will reuse blocks that were already downloaded successfully.","raw":text,"status":status}
 
 def _is_offline_index_network_error(exc: Exception) -> bool:
-    if isinstance(exc, (BrowseSessionCancelled, ssl.SSLCertVerificationError)):
+    if isinstance(exc, (BrowseSessionCancelled, ConnectionSlotBusy, ssl.SSLCertVerificationError)):
         return False
     if isinstance(exc, (NntpConnectionLost, OSError)):
         return True
@@ -2597,7 +2600,7 @@ def _is_offline_index_network_error(exc: Exception) -> bool:
     info = classify_nntp_failure(exc)
     if info.get("status") == 411 or "no such group" in str(exc).casefold():
         return False
-    return info["code"] in {"network", "dns", "timeout", "tls", "provider_unavailable", "connection_limit"}
+    return info["code"] in {"connection", "connection_refused", "dns", "timeout", "tls", "connection_limit"}
 
 
 def _parse_clock_minutes(value: str, fallback: str = "00:00") -> int:
@@ -5138,7 +5141,7 @@ def _parse_par2_filenames(data: bytes) -> list[str]:
         pos = idx + packet_len
     return names[:250]
 
-def _parse_par2_file_descriptors(data: bytes, *, limit: int | None = 500) -> list[dict[str, Any]]:
+def _parse_par2_file_descriptors(data: bytes, *, limit: int | None = 500) -> tuple[list[dict[str, Any]], bool]:
     """Return exact PAR2 FileDesc identity records for local filename recovery.
 
     PAR2 FileDesc packets carry the protected file's original filename, byte length
@@ -5148,18 +5151,34 @@ def _parse_par2_file_descriptors(data: bytes, *, limit: int | None = 500) -> lis
     out: list[dict[str, Any]] = []
     pos = 0
     magic = b"PAR2\x00PKT"
-    while True:
+    intact = True
+    expected = {}
+    observed = {}
+    while pos < len(data):
         idx = data.find(magic, pos)
         if idx < 0 or idx + 64 > len(data):
+            intact = False
             break
+        intact &= idx == pos
         try:
             packet_len = int(struct.unpack_from("<Q", data, idx + 8)[0])
         except (struct.error, ValueError):
             break
         if packet_len < 64 or packet_len > 64 * 1024 * 1024 or idx + packet_len > len(data):
+            intact = False
             pos = idx + 8
             continue
         packet_type = data[idx + 48:idx + 64]
+        set_id = data[idx + 32:idx + 48]
+        if packet_type == b"PAR 2.0\x00Main\x00\x00\x00\x00":
+            body = data[idx + 64:idx + packet_len]
+            if len(body) < 12 or (len(body) - 12) % 16:
+                intact = False
+            else:
+                count = struct.unpack_from("<I", body, 8)[0]
+                ids = {body[n:n + 16] for n in range(12, len(body), 16)}
+                intact &= count <= len(ids) and expected.get(set_id, ids) == ids
+                expected[set_id] = ids
         if packet_type == b"PAR 2.0\x00FileDesc" and packet_len >= 120:
             full_md5 = bytes(data[idx + 80:idx + 96])
             try:
@@ -5175,6 +5194,7 @@ def _parse_par2_file_descriptors(data: bytes, *, limit: int | None = 500) -> lis
                 except UnicodeDecodeError:
                     name = ""
             if name and file_size >= 0 and len(full_md5) == 16:
+                observed.setdefault(set_id, set()).add(data[idx + 64:idx + 80])
                 out.append({"filename": name[:512], "size": file_size, "md5": full_md5.hex()})
         pos = idx + packet_len
     # Deduplicate identical records while retaining packet order.
@@ -5185,7 +5205,7 @@ def _parse_par2_file_descriptors(data: bytes, *, limit: int | None = 500) -> lis
         if key in seen:
             continue
         seen.add(key); unique.append(item)
-    return unique[:limit]
+    return unique[:limit], bool(intact and expected and expected == observed and (limit is None or len(unique) <= limit))
 
 def _local_par2_file_descriptors(path: Path) -> list[dict[str, Any]]:
     try:
@@ -5194,7 +5214,34 @@ def _local_par2_file_descriptors(path: Path) -> list[dict[str, Any]]:
         return []
     if not data.startswith(b"PAR2\x00PKT") and b"PAR2\x00PKT" not in data[:1024 * 1024]:
         return []
-    return _parse_par2_file_descriptors(data)
+    return _parse_par2_file_descriptors(data)[0]
+
+def _publish_quick_save(source, directory, name):
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".quick-save-", delete=False) as temp:
+        staging = Path(temp.name)
+    try:
+        shutil.copyfile(source, staging)
+        identity = _flat_output_module._identity(staging)
+        preferred = Path(name)
+        index = 1
+        while True:
+            dest = directory / (name if index == 1 else f"{preferred.stem} ({index}){preferred.suffix}")
+            if PORTABLE:
+                PORTABLE.path(dest, within="downloads")
+            try:
+                if os.name == "nt":
+                    staging.rename(dest)
+                else:
+                    os.link(staging, dest)
+                return dest
+            except FileExistsError:
+                if (not _flat_output_module._is_link(dest) and dest.is_file()
+                        and dest.stat().st_size == identity["size"] and _flat_output_module._identity(dest) == identity):
+                    return dest
+                index += 1
+    finally:
+        staging.unlink(missing_ok=True)
+
 
 def _file_md5_hex(path: Path) -> str:
     digest = hashlib.md5()
@@ -5492,9 +5539,10 @@ def _inspect_rar5_prefix(data: bytes, fetch_window=None) -> dict[str, Any]:
     return _walk_rar_headers(data, b"Rar!\x1a\x07\x01\x00", "RAR5 header", _rar5_block, fetch_window)
 
 
-def _archive_directory(entries, source):
+def _archive_directory(entries, source, total_entries, encrypted):
     return {"names": list(dict.fromkeys(e["name"] for e in entries)), "entries": entries,
-            "source": source, "coverage": "complete", "encrypted": any(e["encrypted"] for e in entries),
+            "source": source, "coverage": "complete", "encrypted": encrypted,
+            "total_entries": total_entries, "truncated": total_entries > 100, "display_limit": 100,
             "reason": ""}
 
 
@@ -5607,7 +5655,8 @@ def _inspect_zip_tail(tail: bytes, *, tail_offset: int = 0) -> dict[str, Any]:
     else:
         return more if min(rel, eocd - cd_size) < 0 else missing
     limit = pos + cd_size
-    entries, seen = [], set()
+    entries = []
+    encrypted = False
     records = 0
     while pos < limit:
         if pos + 46 > limit or tail[pos:pos + 4] != b"PK\x01\x02":
@@ -5621,6 +5670,7 @@ def _inspect_zip_tail(tail: bytes, *, tail_offset: int = 0) -> dict[str, Any]:
         if pos > limit:
             return missing
         records += 1
+        encrypted |= bool(flags & 1)
         raw = tail[start:extra]
         if len(entries) >= 100 or raw.endswith((b"/", b"\\")):
             continue
@@ -5637,12 +5687,11 @@ def _inspect_zip_tail(tail: bytes, *, tail_offset: int = 0) -> dict[str, Any]:
             else:
                 return missing
         path = _normalize_archive_entry_path(raw, "utf-8" if flags & 0x0800 else "cp437")
-        if path and path not in seen:
-            seen.add(path)
+        if path:
             entries.append(_archive_entry_record(path, size, _dos_datetime_iso(dos_time, dos_date), bool(flags & 1)))
     if records != count:
         return missing
-    return _archive_directory(entries, "ZIP Central Directory")
+    return _archive_directory(entries, "ZIP Central Directory", records, encrypted)
 
 
 def _inspect_zip_prefix(data: bytes) -> dict[str, Any]:
@@ -5869,17 +5918,23 @@ def _list_7z_with_tool(synthetic_7z: bytes, cancel_check) -> tuple[dict[str, Any
                     "reason": "7-Zip headers are encrypted. Enter the archive password when extracting."}, True
         return failure, False
     entries = []
+    total_entries = 0
+    encrypted = False
     for block in listing.partition('\n----------\n')[2].split('\n\n'):
         fields = dict(line.split(' = ', 1) for line in block.splitlines() if ' = ' in line)
+        if 'Path' not in fields:
+            continue
+        total_entries += 1
+        encrypted |= fields.get('Encrypted') == '+'
+        if len(entries) >= 100:
+            continue
         path = _normalize_archive_entry_path(fields.get('Path', ''))
         if not path or fields.get('Folder') == '+' or fields.get('Attributes', '').startswith('D'):
             continue
         size = fields.get('Size', '')
         entries.append(_archive_entry_record(path, int(size) if re.fullmatch(r'[0-9]{1,20}', size) else None,
                                              fields.get('Modified', ''), fields.get('Encrypted') == '+'))
-        if len(entries) == 100:
-            break
-    return (_archive_directory(entries, "7-Zip directory"), True) if entries else (failure, False)
+    return (_archive_directory(entries, "7-Zip directory", total_entries, encrypted), True) if total_entries else (failure, False)
 
 
 def _inspect_7z_prefix(data: bytes) -> dict[str, Any]:
@@ -5922,14 +5977,15 @@ def _inspect_sidecar_bytes(data: bytes, filename: str = "") -> dict[str, Any]:
     wrappers_only = False
     if b"PAR2\x00PKT" in data[:1024 * 64] or ext == ".par2":
         source = "PAR2 index"
-        for item in _parse_par2_file_descriptors(data, limit=None):
+        descriptors, complete = _parse_par2_file_descriptors(data, limit=None)
+        for item in descriptors:
             path = _normalize_archive_entry_path(str(item.get("filename") or ""))
             if path:
                 entries.append(_archive_entry_record(path, int(item.get("size") or 0)))
         wrappers = sum(bool(re.search(r"\.(?:rar|r\d{2,3}|zip|z\d{2,3}|7z(?:\.\d{3,5})?)$", entry["name"], re.I))
                        for entry in entries)
         wrappers_only = bool(entries) and wrappers == len(entries)
-        if not wrappers:
+        if complete and not wrappers:
             coverage = "complete"
     elif ext == ".nzb" and len(data) <= ARCHIVE_HEADER_WIRE_LIMIT:
         class NoDoctype(ET.TreeBuilder):
@@ -6060,7 +6116,7 @@ def _probe_archive_metadata(provider: dict[str, Any], group: str, item: dict[str
     client = browse_client(provider, SLOT_WORK, timeout=NAME_RESOLUTION_SOCKET_TIMEOUT, probe_capabilities=False)
     try:
         with _track_browse_client(cancel_check, client), _track_interactive_client(str(provider.get("id") or ""), client):
-            client.connect(cancel_check=cancel_check)
+            client.connect(cancel_check=cancel_check, **({"deadline": cancel_check.deadline} if isinstance(cancel_check, NameProbeBatch) else {}))
             client.group(group)
             prefix = client.archive_header_sample(article, message_id, cancel_check or (lambda: None))
         names, source = _parse_archive_prefix_filenames(prefix or b'')
@@ -6364,10 +6420,32 @@ def _resolve_article_name_task(*args, **kwargs) -> dict[str, Any]:
         # Leave this thread's connection for the next name or thumbnail; it closes when idle.
         _arm_preview_worker_idle_close()
 
+NAME_RESOLUTION_BATCH_SECONDS = 70
+
+
+class NameProbeBatch(BrowseCancellation):
+    def __init__(self, parent):
+        super().__init__("", "", "")
+        self.parent = parent
+        self.deadline = time.monotonic() + NAME_RESOLUTION_BATCH_SECONDS
+
+    def __call__(self):
+        if self.parent is not None:
+            self.parent()
+        if self.preempted or time.monotonic() >= self.deadline:
+            raise TimeoutError("Filename probe deadline reached")
+
+    @contextmanager
+    def track(self, client):
+        with _track_browse_client(self.parent, client), super().track(client):
+            yield
+
+
 def resolve_article_names(provider_id: str, group: str, items: list[dict[str, Any]], *, download_fallback: bool = False, cancel_check=None, on_result=None) -> dict[str, Any]:
     provider = provider_by_id(provider_id)
     limited = [dict(item) for item in items[:12] if isinstance(item, dict)]
-    options = {"cancel_check": cancel_check} if cancel_check is not None else {}
+    batch = NameProbeBatch(cancel_check)
+    options = {"cancel_check": batch}
     if cancel_check is not None:
         cancel_check()
     pending = {NAME_RESOLUTION_EXECUTOR.submit(_resolve_article_name_task, provider, provider_id, group, item, **options): index
@@ -6391,7 +6469,7 @@ def resolve_article_names(provider_id: str, group: str, items: list[dict[str, An
             on_result(result)
 
     try:
-        completed = as_completed(pending, timeout=70)
+        completed = as_completed(pending, timeout=max(0, batch.deadline - time.monotonic()))
         while pending:
             try:
                 future = next(completed)
@@ -6406,8 +6484,14 @@ def resolve_article_names(provider_id: str, group: str, items: list[dict[str, An
                 result = _name_probe_failure(str(limited[index].get("client_key") or ""), classify_nntp_failure(exc))
             publish(index, result)
     finally:
+        if pending:
+            batch.preempt()
         for future in pending:
-            future.cancel()
+            if not future.cancel():
+                try:
+                    future.result()
+                except Exception:
+                    pass
     for index in pending.values():
         publish(index, {
             "client_key": str(limited[index].get("client_key") or ""), "resolved": False,
@@ -6801,7 +6885,7 @@ def decode_raw_binary_article(raw: bytes) -> tuple[bytes, dict[str, Any], dict[s
         expected_part = (end - begin + 1) if begin > 0 and end >= begin else int(meta.get("end_size", 0) or 0)
         if expected_part and expected_part != len(data):
             raise NntpError(f"Decoded yEnc segment is truncated: expected {expected_part:,} bytes, received {len(data):,}")
-        expected_crc = str(meta.get("pcrc32") or "").lower()
+        expected_crc = _download_segment_crc(meta)
         if expected_crc:
             actual_crc = f"{crc_value & 0xffffffff:08x}"
             if actual_crc != expected_crc:
@@ -6819,6 +6903,23 @@ def decode_raw_binary_article(raw: bytes) -> tuple[bytes, dict[str, Any], dict[s
     data, meta = decode_binary_payload(lines)
     decode_seconds = time.perf_counter() - decode_started
     return data, meta, {"decode_seconds": decode_seconds, "native_decode": False, "crc32": zlib.crc32(data) & 0xffffffff}
+
+def _download_segment_crc(meta):
+    single = (int(meta.get("total") or 1) == 1 and int(meta.get("part") or 1) == 1
+              and (not meta.get("begin") or (meta.get("begin") == 1 and meta.get("end") == meta.get("size"))))
+    return str(meta.get("pcrc32") or (meta.get("crc32") if single else "") or "").lower()
+
+
+def _verify_assembled_crc(path, results):
+    expected = {str(meta["crc32"]).lower() for result in results.values()
+                if (meta := result.get("meta") or {}).get("crc32")}
+    if expected:
+        crc = 0
+        with path.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                crc = zlib.crc32(chunk, crc)
+        if expected != {f"{crc:08x}"}:
+            raise NntpError("Assembled yEnc CRC mismatch")
 
 def retrieve_segment_into_memory(client: NntpClient, segment: dict[str, Any], cancel_check=None, progress_callback=None) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
     """High-throughput single-article path retained for retries/compatibility."""
@@ -7108,7 +7209,7 @@ def _load_archive_contents_locked():
         raw = json_read(ARCHIVE_CONTENTS_CACHE_FILE, {})
     except OSError:
         return
-    if not isinstance(raw, dict) or raw.get('version') != 1 or not isinstance(raw.get('entries'), list):
+    if not isinstance(raw, dict) or raw.get('version') != 2 or not isinstance(raw.get('entries'), list):
         return
     now = time.time()
     for row in raw['entries'][-ARCHIVE_CONTENTS_DISK_MAX_ENTRIES:]:
@@ -7146,7 +7247,7 @@ def _save_archive_contents_cache(force=False):
             _expire_archive_contents_locked(time.time())
             entries = list(_ARCHIVE_CONTENTS_CACHE.items())[-ARCHIVE_CONTENTS_DISK_MAX_ENTRIES:]
         # ASCII JSON makes the byte count exact, including escaped Unicode names.
-        prefix, suffix = '{"version":1,"entries":[', ']}'
+        prefix, suffix = '{"version":2,"entries":[', ']}'
         size = len(prefix) + len(suffix)
         pieces = []
         for key, entry in reversed(entries):
@@ -7305,7 +7406,7 @@ def _preview_worker_client(provider: dict[str, Any], group: str, force_reconnect
                     raise BrowseSessionCancelled('Provider connection was replaced')
                 _interactive_preview_clients.setdefault(provider_id, weakref.WeakSet()).add(client)
             with _track_browse_client(cancel_check, client):
-                client.connect(cancel_check=check_generation)
+                client.connect(cancel_check=check_generation, **({"deadline": cancel_check.deadline} if isinstance(cancel_check, NameProbeBatch) else {}))
                 check_generation()
         except Exception:
             client.close()
@@ -8399,6 +8500,7 @@ class _PreviewBackups:
         self.providers = None
         self.clients = {}
         self.skipped = set()
+        self.provider_locks = {}
         self.lock = threading.Lock()
 
     def close(self):
@@ -8406,7 +8508,6 @@ class _PreviewBackups:
             client.close()
 
     def _fetch_preview_segment_from_backups(self, seg, primary_error, failure, cancel_check):
-        global _PREVIEW_BACKUP_ATTEMPTS, _PREVIEW_BACKUP_HITS
         msg_id = str(seg.get("message_id") or "").strip().strip("<>")
         missing = failure["code"] in {"missing", "article_missing"}
         eligible = missing or failure["code"] in _PREVIEW_PROVIDER_FAILURES or isinstance(primary_error, NntpConnectionLost)
@@ -8418,42 +8519,62 @@ class _PreviewBackups:
                 cancel_check()
             if self.providers is None:
                 self.providers = _preview_backup_providers(self.primary)
-            for provider in self.providers:
-                key = _provider_account_key(provider)
-                with _PREVIEW_BACKUP_LOCK:
-                    if key in self.skipped or time.monotonic() < _PREVIEW_BACKUP_COOLDOWN.get(key, 0):
-                        continue
-                if cancel_check is not None:
-                    cancel_check()
-                with _THUMB_TRANSFER_STATS_LOCK:
-                    _PREVIEW_BACKUP_ATTEMPTS += 1
-                try:
-                    client = self.clients.get(key)
-                    if client is None:
-                        client = self.clients[key] = browse_client(provider, SLOT_WORK, wait=0,
-                                                                   timeout=PREVIEW_SOCKET_TIMEOUT, probe_capabilities=False)
-                    with _track_browse_client(cancel_check, client):
-                        if not client.is_connected():
-                            client.connect(cancel_check=cancel_check)
-                        stage = io.BytesIO()
-                        count, meta = retrieve_preview_segment(client, target, stage, cancel_check=cancel_check)
-                    with _THUMB_TRANSFER_STATS_LOCK:
-                        _PREVIEW_BACKUP_HITS += 1
-                    return stage, meta, count
-                except BrowseSessionCancelled:
-                    raise
-                except Exception as exc:
-                    if cancel_check is not None:
-                        cancel_check()
-                    if isinstance(exc, ConnectionSlotBusy):
-                        self.skipped.add(key)
-                    elif classify_nntp_failure(exc)["code"] in _PREVIEW_PROVIDER_FAILURES or isinstance(exc, NntpConnectionLost):
-                        self.skipped.add(key)
-                        with _PREVIEW_BACKUP_LOCK:
-                            _PREVIEW_BACKUP_COOLDOWN[key] = time.monotonic() + 60
-                        if key in self.clients:
-                            self.clients.pop(key).close()
+            candidates = [(_provider_account_key(p), p) for p in self.providers]
+            locks = {key: self.provider_locks.setdefault(key, threading.Lock()) for key, _ in candidates}
+        waiting = []
+        for key, provider in candidates:
+            lock = locks[key]
+            if not lock.acquire(blocking=False):
+                waiting.append((key, provider))
+                continue
+            try:
+                result = self._read_backup(provider, key, target, cancel_check)
+                if result:
+                    return result
+            finally:
+                lock.release()
+        for key, provider in waiting:
+            with locks[key]:
+                result = self._read_backup(provider, key, target, cancel_check)
+                if result:
+                    return result
         raise primary_error
+
+    def _read_backup(self, provider, key, target, cancel_check):
+        global _PREVIEW_BACKUP_ATTEMPTS, _PREVIEW_BACKUP_HITS
+        with _PREVIEW_BACKUP_LOCK:
+            if key in self.skipped or time.monotonic() < _PREVIEW_BACKUP_COOLDOWN.get(key, 0):
+                return None
+        if cancel_check is not None:
+            cancel_check()
+        with _THUMB_TRANSFER_STATS_LOCK:
+            _PREVIEW_BACKUP_ATTEMPTS += 1
+        try:
+            client = self.clients.get(key)
+            if client is None:
+                client = self.clients[key] = browse_client(provider, SLOT_WORK, wait=0,
+                                                           timeout=PREVIEW_SOCKET_TIMEOUT, probe_capabilities=False)
+            with _track_browse_client(cancel_check, client):
+                if not client.is_connected():
+                    client.connect(cancel_check=cancel_check)
+                stage = io.BytesIO()
+                count, meta = retrieve_preview_segment(client, target, stage, cancel_check=cancel_check)
+            with _THUMB_TRANSFER_STATS_LOCK:
+                _PREVIEW_BACKUP_HITS += 1
+            return stage, meta, count
+        except BrowseSessionCancelled:
+            raise
+        except Exception as exc:
+            if cancel_check is not None:
+                cancel_check()
+            if isinstance(exc, ConnectionSlotBusy):
+                self.skipped.add(key)
+            elif classify_nntp_failure(exc)["code"] in _PREVIEW_PROVIDER_FAILURES or isinstance(exc, NntpConnectionLost):
+                self.skipped.add(key)
+                with _PREVIEW_BACKUP_LOCK:
+                    _PREVIEW_BACKUP_COOLDOWN[key] = time.monotonic() + 60
+                if key in self.clients:
+                    self.clients.pop(key).close()
 
 
 def _preview_parts(provider: dict[str, Any], group: str, segments_sorted: list[dict[str, Any]], cancel_check=None, max_segments: int | None = None):
@@ -10108,19 +10229,23 @@ def get_saved_searches() -> list[dict[str, Any]]:
     raw = json_read(SAVED_SEARCHES_FILE, {"items": []})
     return [dict(x) for x in raw.get("items", []) if isinstance(x, dict)] if isinstance(raw, dict) and isinstance(raw.get("items"), list) else []
 
+_SAVED_SEARCH_LOCK = threading.RLock()
+
 def saved_search_save(data: dict[str, Any]) -> dict[str, Any]:
     name = str(data.get("name") or "").strip()[:100]
     if not name: raise ValueError("Saved search name is required")
-    items = get_saved_searches(); rid = str(data.get("id") or secrets.token_hex(8)); now = time.time(); old = next((x for x in items if str(x.get("id")) == rid), None)
-    rec = {"id": rid, "name": name, "query": str(data.get("query") or "").strip()[:300], "filters": normalize_search_filters(data.get("filters") if isinstance(data.get("filters"), dict) else {}), "created_at": float(old.get("created_at", now)) if old else now, "updated_at": now}
-    if old: items[items.index(old)] = rec
-    else: items.append(rec)
-    items.sort(key=lambda x: str(x.get("name") or "").casefold()); json_write(SAVED_SEARCHES_FILE, {"items": items}); return {"search": rec, "items": items}
+    with _SAVED_SEARCH_LOCK:
+        items = get_saved_searches(); rid = str(data.get("id") or secrets.token_hex(8)); now = time.time(); old = next((x for x in items if str(x.get("id")) == rid), None)
+        rec = {"id": rid, "name": name, "query": str(data.get("query") or "").strip()[:300], "filters": normalize_search_filters(data.get("filters") if isinstance(data.get("filters"), dict) else {}), "created_at": float(old.get("created_at", now)) if old else now, "updated_at": now}
+        if old: items[items.index(old)] = rec
+        else: items.append(rec)
+        items.sort(key=lambda x: str(x.get("name") or "").casefold()); json_write(SAVED_SEARCHES_FILE, {"items": items}); return {"search": rec, "items": items}
 
 def saved_search_delete(rid: str) -> list[dict[str, Any]]:
-    items = get_saved_searches(); out = [x for x in items if str(x.get("id")) != str(rid)]
-    if len(out) == len(items): raise ValueError("Saved search was not found")
-    json_write(SAVED_SEARCHES_FILE, {"items": out}); return out
+    with _SAVED_SEARCH_LOCK:
+        items = get_saved_searches(); out = [x for x in items if str(x.get("id")) != str(rid)]
+        if len(out) == len(items): raise ValueError("Saved search was not found")
+        json_write(SAVED_SEARCHES_FILE, {"items": out}); return out
 
 GROUP_SEARCH_MANAGER = GroupSearchManager(DATA_DIR / "search-resume.json")
 
@@ -10379,7 +10504,7 @@ class ProviderDownloadPool:
                         expected_part_size = (end - begin + 1) if begin > 0 and end >= begin else int(meta.get("end_size", 0) or 0)
                         if expected_part_size and expected_part_size != written:
                             raise NntpError(f"Decoded yEnc segment is truncated: expected {expected_part_size:,} bytes, received {written:,}")
-                        expected_crc = str(meta.get("pcrc32") or "").lower()
+                        expected_crc = _download_segment_crc(meta)
                         if expected_crc:
                             crc = 0
                             with output_path.open("rb") as verify:
@@ -14906,6 +15031,7 @@ class DownloadManager:
                 expected_full = max(full_sizes)
                 if expected_full and actual_size != expected_full:
                     raise NntpError(f"Multipart assembly size mismatch: expected {expected_full:,} bytes, assembled {actual_size:,}")
+            _verify_assembled_crc(temp, results)
             temp.replace(dest)
             transfer_names = [str((results[i].get("meta") or {}).get("name") or "") for i in range(len(segments))]
             dest = self._finalize_generated_filename(job, dest, transfer_names)
@@ -15614,7 +15740,7 @@ class DownloadManager:
                         relative = ""
                     if relative in finalized:
                         job["path"] = str(DOWNLOAD_DIR / finalized[relative])
-                job["flat_output_plan"] = dict(finalized)
+                job["flat_output_plan"] = dict(plan)
                 job["flat_output_done"] = True
             self._save()
 
@@ -16422,6 +16548,77 @@ else:
         start_threads=False,
     )
 
+class QueueHandoff:
+    def __init__(self, manager, path, service):
+        self.manager = manager
+        self.path = path
+        self.service = service
+        self.lock = threading.RLock()
+        self.active = 0
+        self.control = manager.control
+        self.record = json_read(path, {}) if service else {}
+        self.blocked = self.record.get("phase") == "transferring"
+        for name in ("add", "add_nzb", "add_nzb_selection", "queue_nzb", "control", "retry_automation_import"):
+            if method := getattr(manager, name, None):
+                setattr(manager, name, self._guard(method))
+
+    def _guard(self, method):
+        def mutate(*args, **kwargs):
+            with self.lock:
+                if self.blocked:
+                    raise ValueError("Queue ownership is transferring. Open the background service to finish the handoff.")
+                self.active += 1
+            try:
+                return method(*args, **kwargs)
+            finally:
+                with self.lock:
+                    self.active -= 1
+        return mutate
+
+    def begin(self):
+        with self.lock:
+            if self.blocked or self.active:
+                raise ValueError("Queue ownership or a queue edit is already in progress. Retry after it finishes.")
+            snap = self.manager.snapshot()
+            counts = snap.get("counts") or {}
+            if any(counts.get(k) for k in ("downloading", "cancelling")) or snap.get("post_processing_active"):
+                raise ValueError("Pause or finish active jobs before switching to the background service.")
+            record = {"generation": secrets.token_hex(16), "paused": bool(snap["paused"]), "phase": "transferring"}
+            json_write(self.path, record)
+            self.record, self.blocked = record, True
+            try:
+                if not record["paused"]:
+                    self.control("pause_all")
+            except Exception:
+                self.rollback()
+                raise
+            return record
+
+    def rollback(self):
+        with self.lock:
+            if not self.record["paused"]:
+                self.control("resume_all")
+            self.path.unlink(missing_ok=True)
+            self.record, self.blocked = {}, False
+
+    def accept(self, generation):
+        with self.lock:
+            if not self.service or not generation or self.record.get("generation") != generation:
+                raise ValueError("Service has not loaded this queue owner generation")
+            if self.record.get("phase") == "acknowledged":
+                return self.record
+            paused = self.record["paused"]
+            snap = self.control("pause_all" if paused else "resume_all")
+            if snap.get("paused") is not paused:
+                raise ValueError("Service queue did not confirm the requested pause state")
+            ack = {**self.record, "phase": "acknowledged", "pid": os.getpid()}
+            json_write(self.path, ack)
+            self.record, self.blocked = ack, False
+            return ack
+
+
+QUEUE_HANDOFF = QueueHandoff(DOWNLOAD_MANAGER, DATA_DIR / "queue-handoff.json", SERVICE_MODE)
+
 # Legacy post-processing tools are prewarmed only when the diagnostic legacy
 # downloader is explicitly selected. Download Engine v2 delegates repair/unpack
 # to SABnzbd and therefore avoids these extra startup downloads.
@@ -17044,9 +17241,11 @@ def _warm_favorite_page(client: NntpClient, provider: dict[str, Any], provider_i
     fetch_start, fetch_end = max(low, start_num - overlap), min(high, end_num + overlap)
     raw = client.overview_chunked(fetch_start, fetch_end)
     overview_calls = len(_overview_chunk_ranges(fetch_start, fetch_end))
+    target_start = fetch_start
     if smart and raw:
         # Older parts of posts on the page, but never more than one more page of headers.
-        expanded_start = max(low, fetch_start - min(_smart_binary_expansion_headers(raw), FAVORITES_WATCH_MAX_HEADERS))
+        target_start = max(low, fetch_start - _smart_binary_expansion_headers(raw))
+        expanded_start = max(target_start, fetch_start - FAVORITES_WATCH_MAX_HEADERS)
         if expanded_start < fetch_start:
             raw.extend(client.overview_chunked(expanded_start, fetch_start - 1))
             overview_calls += len(_overview_chunk_ranges(expanded_start, fetch_start - 1))
@@ -17068,7 +17267,8 @@ def _warm_favorite_page(client: NntpClient, provider: dict[str, Any], provider_i
     payload = {"group": info, "articles": articles, "paging": paging,
                "elapsed_ms": round((time.perf_counter() - started) * 1000), "cache_source": "provider",
                "cache_age_seconds": 0, "smart_binary_headers": fetch_end - fetch_start + 1 if smart else 0,
-               "smart_binary_pending": False, "video_discovery_pending": False, "video_discovery_job": "",
+               "warmup_missing_headers": fetch_start - target_start,
+               "smart_binary_pending": fetch_start > target_start, "video_discovery_pending": False, "video_discovery_job": "",
                "progressive_first_paint": False, "overview_calls": overview_calls, "raw_header_count": len(raw),
                "header_positions": fetch_end - fetch_start + 1, "smart_browse_job": ""}
     with ARTICLE_PAGE_CACHE_LOCK:
@@ -17093,6 +17293,8 @@ class FavoritesWatchManager:
         self.idle = threading.Event()
         self.idle.set()
         self.thread: threading.Thread | None = None
+        self.pending = {}
+        self.active = {}
         self.client: NntpClient | None = None
 
     def schedule(self, provider: dict[str, Any], provider_id: str, favorites: list[dict[str, Any]]) -> bool:
@@ -17100,10 +17302,14 @@ class FavoritesWatchManager:
         with self.lock:
             if self.stop_event.is_set():
                 return False
-            if self.thread is not None and self.thread.is_alive():
+            for fav in favorites:
+                key = (provider_id, fav["name"])
+                if self.active.get(key) != fav:
+                    self.pending[key] = (provider, fav.copy())
+            if self.thread is not None:
                 return True
             self.idle.clear()
-            self.thread = threading.Thread(target=self._run, args=(provider, provider_id, list(favorites)),
+            self.thread = threading.Thread(target=self._run,
                                            name="favorites-watch", daemon=True)
             self.thread.start()
         return True
@@ -17118,9 +17324,26 @@ class FavoritesWatchManager:
         if self.stop_event.is_set():
             raise BrowseSessionCancelled("Favorites watch stopped")
 
-    def _run(self, provider: dict[str, Any], provider_id: str, favorites: list[dict[str, Any]]) -> None:
+    def _run(self):
+        while True:
+            with self.lock:
+                if not self.pending or self.stop_event.is_set():
+                    self.thread = None
+                    self.idle.set()
+                    return
+                provider_id, _ = next(iter(self.pending))
+                keys = [key for key in self.pending if key[0] == provider_id]
+                provider = self.pending[keys[0]][0]
+                self.active = {key: self.pending.pop(key)[1] for key in keys}
+            self._warm(provider, provider_id, list(self.active.values()))
+            with self.lock:
+                self.active.clear()
+
+    def _warm(self, provider: dict[str, Any], provider_id: str, favorites: list[dict[str, Any]]) -> None:
         slot = CONNECTION_BUDGET.slot(provider, SLOT_SEARCH, wait=0)
         client = None
+        finished = threading.Event()
+        watcher = None
         try:
             # Only a free place: never close a warm connection that a click could use.
             full = CONNECTION_BUDGET_ENABLED and CONNECTION_BUDGET.in_use(provider) >= _ACCOUNT_CAPACITY._ceiling(provider)
@@ -17130,6 +17353,14 @@ class FavoritesWatchManager:
             client = browse_client(provider, slot=slot, timeout=15.0, probe_capabilities=False)
             with self.lock:
                 self.client = client
+            def interrupt():
+                while not finished.wait(.025):
+                    if self.stop_event.is_set() or slot.wanted():
+                        client.abort()
+                        return
+
+            watcher = threading.Thread(target=interrupt, name="favorites-preemption", daemon=True)
+            watcher.start()
             client.connect(cancel_check=self._check_stop)
             for fav in favorites:
                 if self._must_yield(slot):
@@ -17142,6 +17373,9 @@ class FavoritesWatchManager:
                 DIAGNOSTICS.count("favorites_watch_failed")
                 DIAGNOSTICS.event("warning", "browse", f"Favorites watch stopped early: {exc}", provider_id=provider_id)
         finally:
+            finished.set()
+            if watcher is not None:
+                watcher.join()
             with self.lock:
                 self.client = None
             if client is not None:
@@ -17150,7 +17384,6 @@ class FavoritesWatchManager:
                 except Exception:
                     pass
             slot.release()
-            self.idle.set()
 
     def stop(self, timeout: float = 2.0) -> None:
         self.stop_event.set()
@@ -17170,6 +17403,7 @@ atexit.register(FAVORITES_WATCH.stop)
 
 
 _PROVIDER_ERROR_TEXT = {
+    "slot_busy": "Provider connections are busy. Try again shortly.",
     "connection": "Your news provider closed the connection. Try again in a moment.",
     "timeout": "Your news provider did not answer in time. Try again in a moment.",
     "connection_refused": "Your news provider refused the connection. Try again in a moment.",
@@ -18372,6 +18606,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                     return self._json(200, _desktop_window_status(str(data.get('token') or ''), action))
             if parsed.path == "/api/app/taskbar-identify":
                 return self._json(200, {"ok": True, "launched": _launch_taskbar_identity()})
+            if parsed.path == "/api/service/acknowledge":
+                return self._json(200, QUEUE_HANDOFF.accept(data.get("generation")))
             if parsed.path == "/api/service/install":
                 return self.service_install_api(data)
             if parsed.path == "/api/service/control":
@@ -18630,50 +18866,51 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not (1 <= port <= 65535):
             raise ValueError("Port must be between 1 and 65535")
         provider_id = str(data.get("id") or secrets.token_hex(8))
-        providers = get_providers(for_update=True)
-        existing = next((p for p in providers if p.get("id") == provider_id), None)
-        password = data.get("password")
-        password_protected = existing.get("password_protected", "") if existing else ""
-        if password is not None and str(password) != "":
-            password_protected = protect_secret(str(password))
-        record = {
-            "id": provider_id,
-            "name": name,
-            "host": host,
-            "port": port,
-            "ssl": bool(data.get("ssl", True)),
-            "username": username,
-            "password_protected": password_protected,
-            "connections": max(1, min(100, int(data.get("connections", 20) or 20))),
-            "pipeline_depth": max(0, min(NNTP_PIPELINE_MAX_DEPTH, int(data.get("pipeline_depth", existing.get("pipeline_depth", 0) if existing else 0) or 0))),
-            "enabled": bool(data.get("enabled", True)),
-            "role": str(data.get("role", existing.get("role", "primary") if existing else "primary") or "primary").lower() if str(data.get("role", existing.get("role", "primary") if existing else "primary") or "primary").lower() in PROVIDER_ROLE_ORDER else "primary",
-            "priority": max(1, min(999, int(data.get("priority", existing.get("priority", 10) if existing else 10) or 10))),
-            "use_browsing": bool(data.get("use_browsing", existing.get("use_browsing", True) if existing else True)),
-            "use_previews": bool(data.get("use_previews", existing.get("use_previews", True) if existing else True)),
-            "use_downloads": bool(data.get("use_downloads", existing.get("use_downloads", True) if existing else True)),
-            "use_recovery": bool(data.get("use_recovery", existing.get("use_recovery", True) if existing else True)),
-        }
-        _check_provider_credentials(existing, record, password)
-        connection_changed = not existing or _provider_group_cache_signature(existing) != _provider_group_cache_signature(record)
-        verify_credentials = bool(data.get("verify_credentials"))
-        if verify_credentials:
-            plain_password = str(password) if (password is not None and str(password) != "") else unprotect_secret(password_protected)
-            started = time.perf_counter()
-            try:
-                with NntpClient(record["host"], record["port"], bool(record.get("ssl", True)),
-                                record.get("username", ""), plain_password, timeout=6, probe_capabilities=False):
-                    pass
-                DIAGNOSTICS.provider_result(record["host"], record["port"], ok=True, latency_ms=(time.perf_counter() - started) * 1000)
-            except (NntpError, OSError) as exc:
-                DIAGNOSTICS.provider_result(record["host"], record["port"], ok=False, error=str(exc))
-                info = classify_nntp_failure(exc)
-                return self._json(422, {"error": info["label"], "code": info["code"]})
-        if existing:
-            providers[providers.index(existing)] = record
-        else:
-            providers.append(record)
-        save_providers(providers)
+        with _PROVIDERS_CACHE_LOCK:
+            providers = get_providers(for_update=True)
+            existing = next((p for p in providers if p.get("id") == provider_id), None)
+            password = data.get("password")
+            password_protected = existing.get("password_protected", "") if existing else ""
+            if password is not None and str(password) != "":
+                password_protected = protect_secret(str(password))
+            record = {
+                "id": provider_id,
+                "name": name,
+                "host": host,
+                "port": port,
+                "ssl": bool(data.get("ssl", True)),
+                "username": username,
+                "password_protected": password_protected,
+                "connections": max(1, min(100, int(data.get("connections", 20) or 20))),
+                "pipeline_depth": max(0, min(NNTP_PIPELINE_MAX_DEPTH, int(data.get("pipeline_depth", existing.get("pipeline_depth", 0) if existing else 0) or 0))),
+                "enabled": bool(data.get("enabled", True)),
+                "role": str(data.get("role", existing.get("role", "primary") if existing else "primary") or "primary").lower() if str(data.get("role", existing.get("role", "primary") if existing else "primary") or "primary").lower() in PROVIDER_ROLE_ORDER else "primary",
+                "priority": max(1, min(999, int(data.get("priority", existing.get("priority", 10) if existing else 10) or 10))),
+                "use_browsing": bool(data.get("use_browsing", existing.get("use_browsing", True) if existing else True)),
+                "use_previews": bool(data.get("use_previews", existing.get("use_previews", True) if existing else True)),
+                "use_downloads": bool(data.get("use_downloads", existing.get("use_downloads", True) if existing else True)),
+                "use_recovery": bool(data.get("use_recovery", existing.get("use_recovery", True) if existing else True)),
+            }
+            _check_provider_credentials(existing, record, password)
+            connection_changed = not existing or _provider_group_cache_signature(existing) != _provider_group_cache_signature(record)
+            verify_credentials = bool(data.get("verify_credentials"))
+            if verify_credentials:
+                plain_password = str(password) if (password is not None and str(password) != "") else unprotect_secret(password_protected)
+                started = time.perf_counter()
+                try:
+                    with NntpClient(record["host"], record["port"], bool(record.get("ssl", True)),
+                                    record.get("username", ""), plain_password, timeout=6, probe_capabilities=False):
+                        pass
+                    DIAGNOSTICS.provider_result(record["host"], record["port"], ok=True, latency_ms=(time.perf_counter() - started) * 1000)
+                except (NntpError, OSError) as exc:
+                    DIAGNOSTICS.provider_result(record["host"], record["port"], ok=False, error=str(exc))
+                    info = classify_nntp_failure(exc)
+                    return self._json(422, {"error": info["label"], "code": info["code"]})
+            if existing:
+                providers[providers.index(existing)] = record
+            else:
+                providers.append(record)
+            save_providers(providers)
         if connection_changed or (password is not None and str(password) != ""):
             target_ids, account_key = _same_account_provider_ids(provider_id)
             BROWSE_HEADER_POOL.retire_provider(provider_id, account_key=account_key, provider_ids=target_ids)
@@ -18690,10 +18927,11 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def delete_provider_api(self, data: dict[str, Any]):
         provider_id = str(data.get("id", ""))
-        all_providers = get_providers(for_update=True)
-        removed_provider = next((p for p in all_providers if p.get("id") == provider_id), None)
-        providers = [p for p in all_providers if p.get("id") != provider_id]
-        save_providers(providers)
+        with _PROVIDERS_CACHE_LOCK:
+            all_providers = get_providers(for_update=True)
+            removed_provider = next((p for p in all_providers if p.get("id") == provider_id), None)
+            providers = [p for p in all_providers if p.get("id") != provider_id]
+            save_providers(providers)
         try:
             DOWNLOAD_MANAGER.request_sync()
         except Exception:
@@ -18985,7 +19223,9 @@ class AppHandler(SimpleHTTPRequestHandler):
                         else:
                             found[name] = {"name": name, "articles": int(info.get("count", 0) or 0), "low": int(info.get("low", 0) or 0), "high": int(info.get("high", 0) or 0)}
                 break
-            except (NntpConnectionLost, OSError) as exc:
+            except (NntpError, OSError) as exc:
+                if not _is_offline_index_network_error(exc):
+                    raise
                 # The warm connection may have died while idle. One fresh try is enough.
                 if attempt:
                     if not found:
@@ -19088,7 +19328,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 cached = owned or ARTICLE_PAGE_CACHE.get(cache_key)
             if cached and time.time() - float(cached.get("cached_at", 0) or 0) <= ARTICLE_PAGE_CACHE_TTL_SECONDS:
                 payload = dict(cached.get("payload") or {})
-                if not payload.get("smart_binary_pending") or (progressive and (owned or not cancel_check.token)):
+                if not payload.get("smart_binary_pending") or (progressive and not payload.get("warmup_missing_headers") and (owned or not cancel_check.token)):
                     if payload.get("smart_binary_pending") and bool(data.get("pending_status")):
                         cancel_check()
                         return self._json(200, {"smart_binary_pending": True})
@@ -19408,19 +19648,37 @@ class AppHandler(SimpleHTTPRequestHandler):
             cacheable = True
 
             @contextmanager
-            def inspection_client():
+            def inspection_client(deadline=None):
                 # A bounded BODY read can leave unread lines. Close this connection
                 # before sending any new OVER or BODY command.
                 check()
+                wait = ARCHIVE_INSPECTION_BG_WAIT_SECONDS if background else None
+                if deadline is not None:
+                    remaining = max(0, deadline - time.monotonic())
+                    wait = remaining if wait is None else min(wait, remaining)
                 client = browse_client(provider, SLOT_WORK if background else SLOT_CLICK,
-                                       wait=ARCHIVE_INSPECTION_BG_WAIT_SECONDS if background else None,
+                                       wait=wait,
                                        timeout=ARCHIVE_INSPECTION_CONNECT_TIMEOUT, probe_capabilities=False)
+                timer = None
                 try:
+                    if deadline is not None:
+                        timer = threading.Timer(max(0, deadline - time.monotonic()), client.abort)
+                        timer.start()
                     with check.track(client), _track_interactive_client(provider_id, client):
-                        client.connect(cancel_check=check)
+                        client.connect(cancel_check=check, **({"deadline": deadline} if deadline is not None else {}))
+                        if deadline is not None and getattr(client, "sock", None):
+                            client.sock.settimeout(max(0.001, deadline - time.monotonic()))
                         client.group(group)
                         yield client
+                except BrowseSessionCancelled:
+                    check()
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise TimeoutError("RAR hop deadline reached") from None
+                    raise
                 finally:
+                    if timer is not None:
+                        timer.cancel()
+                        timer.join()
                     client.abort()
                     client.close()
 
@@ -19454,7 +19712,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                             return None
                         hops += 1
                         try:
-                            with inspection_client() as hop:
+                            with inspection_client(hop_deadline) as hop:
                                 check()
                                 remaining = hop_deadline - time.monotonic()
                                 if remaining <= 0:
@@ -19534,6 +19792,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             payload = {
                 'names': names,
                 'entries': entries,
+                **{k: info[k] for k in ('total_entries', 'display_limit', 'truncated') if k in info},
                 **({'par2': sidecar_info['entries']} if sidecar_info.get('source') == 'PAR2 index' else {}),
                 'source': str(info.get('source') or ''),
                 'title_source': info.get('title_source') or info.get('source') or '',
@@ -20127,23 +20386,14 @@ class AppHandler(SimpleHTTPRequestHandler):
         if sys.platform != 'win32':
             raise ValueError('Background service installation is only available on Windows')
         if SERVICE_MODE:
+            if QUEUE_HANDOFF.blocked:
+                QUEUE_HANDOFF.accept(QUEUE_HANDOFF.record['generation'])
             return self._json(200, {**service_status_snapshot(), 'already_running': True})
 
         _service_preflight()
-        # A queued or retry-wait item is safe to hand over as long as no worker is
-        # actively transferring/post-processing.  Older builds blocked installation
-        # merely because a queue existed, making the Install button appear broken.
-        snap = DOWNLOAD_MANAGER.snapshot(); counts = snap.get('counts') or {}
-        active = sum(int(counts.get(k, 0) or 0) for k in ('downloading','cancelling')) + int(snap.get('post_processing_active',0) or 0)
-        if active:
-            raise ValueError('Pause or finish the active download/post-processing job before switching NewzDeck to background-service mode.')
-        originally_paused = bool(snap.get('paused'))
-        handoff_paused = False
-        queued = sum(int(counts.get(k, 0) or 0) for k in ('queued','retry_wait'))
-        if queued and not originally_paused:
-            DOWNLOAD_MANAGER.control('pause_all')
-            handoff_paused = True
-
+        intent = QUEUE_HANDOFF.begin()
+        service_start_attempted = False
+        service_url = ""
         try:
             # Register stopped first. A cancelled UAC prompt must not change the
             # data ACL or convert the desktop credentials to machine scope.
@@ -20152,6 +20402,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             migrated = migrate_provider_secrets_machine_scope()
             migrated += MEDIA_AUTOMATION.migrate_secrets_machine_scope()
             _set_tray_autostart(True)
+            service_start_attempted = True
             _run_service_helper('start', timeout=40)
             deadline = time.monotonic() + 45.0
             service_url = ''
@@ -20188,24 +20439,24 @@ class AppHandler(SimpleHTTPRequestHandler):
             # Relinquish the desktop queue before the service is allowed to resume it.
             # This prevents two schedulers from touching the same persisted queue.
             DOWNLOAD_MANAGER.stop()
-            if handoff_paused:
-                try:
-                    req = urllib.request.Request(service_url + '/api/downloads/control',
-                        data=json.dumps({'action':'resume_all'}).encode('utf-8'),
-                        headers={'Content-Type':'application/json'}, method='POST')
-                    with urllib.request.urlopen(req, timeout=4.0) as resp:
-                        resp.read(1024)
-                except Exception as exc:
-                    DIAGNOSTICS.event('warning','service',f'Service queue handoff completed but automatic resume failed: {exc}')
+            req = urllib.request.Request(service_url + '/api/service/acknowledge',
+                data=json.dumps({'generation': intent['generation']}).encode('utf-8'),
+                headers={'Content-Type': 'application/json'}, method='POST')
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                ack = json.load(resp)
+            if (ack.get('generation') != intent['generation'] or ack.get('phase') != 'acknowledged'
+                    or ack.get('paused') is not intent['paused'] or not ack.get('pid')):
+                raise ValueError("Service returned an incomplete queue acknowledgement")
             try:
                 _launch_tray()
             except Exception:
                 pass
             return self._json(200, {**service_status_snapshot(), 'ok': True, 'migrated_credentials': migrated, 'service_url': service_url, 'switch_required': True})
-        except Exception:
-            if handoff_paused:
-                try: DOWNLOAD_MANAGER.control('resume_all')
-                except Exception: pass
+        except Exception as exc:
+            if service_start_attempted:
+                return self._json(503, {"ok": False, "code": "handoff_incomplete", "service_url": service_url,
+                    "error": f"Queue handoff incomplete: {exc}. Open the background service and retry service installation to confirm queue ownership."})
+            QUEUE_HANDOFF.rollback()
             raise
 
     def service_control_api(self, data: dict[str, Any]):
@@ -20511,6 +20762,11 @@ class AppHandler(SimpleHTTPRequestHandler):
         return out,warnings
 
     def config_restore_api(self, data: dict[str, Any]):
+        with MEDIA_AUTOMATION.auto_run_lock:
+            with MEDIA_AUTOMATION.lock, _PROVIDERS_CACHE_LOCK, _SAVED_SEARCH_LOCK:
+                return self._restore_config_locked(data)
+
+    def _restore_config_locked(self, data):
         backup,has_secrets=self._normalize_backup_for_restore(data)
         settings=backup.get('settings'); providers=backup.get('providers'); searches=backup.get('saved_searches',[]); media=backup.get('media_automation')
         if not isinstance(settings,dict) or not isinstance(providers,list) or not isinstance(media,dict): raise ValueError('The NewzDeck backup is incomplete')
@@ -20556,23 +20812,21 @@ class AppHandler(SimpleHTTPRequestHandler):
         elif current_auto.get('tmdb_api_key_protected'):
             restored_config['tmdb_api_key_protected']=current_auto['tmdb_api_key_protected']
         safety_path=''
-        with MEDIA_AUTOMATION.auto_run_lock:
-            with MEDIA_AUTOMATION.lock:
-                safety_path=self._write_pre_restore_safety_backup(current)
-                try:
-                    save_providers(restored_providers)
-                    json_write(SAVED_SEARCHES_FILE,searches)
-                    MEDIA_AUTOMATION._write_library_records(library)
-                    json_write(MEDIA_AUTOMATION.config_file,restored_config)
-                    json_write(MEDIA_AUTOMATION.indexers_file,restored_indexers)
-                    json_write(MEDIA_AUTOMATION.profiles_file,profiles)
-                    self._clear_automation_config_caches()
-                    saved_settings=self.settings_api(settings,respond=False)
-                    try: DOWNLOAD_MANAGER.request_sync()
-                    except Exception: pass
-                except Exception:
-                    self._restore_raw_snapshot(current)
-                    raise
+        safety_path=self._write_pre_restore_safety_backup(current)
+        try:
+            save_providers(restored_providers)
+            json_write(SAVED_SEARCHES_FILE,searches)
+            MEDIA_AUTOMATION._write_library_records(library)
+            json_write(MEDIA_AUTOMATION.config_file,restored_config)
+            json_write(MEDIA_AUTOMATION.indexers_file,restored_indexers)
+            json_write(MEDIA_AUTOMATION.profiles_file,profiles)
+            self._clear_automation_config_caches()
+            saved_settings=self.settings_api(settings,respond=False)
+            try: DOWNLOAD_MANAGER.request_sync()
+            except Exception: pass
+        except Exception:
+            self._restore_raw_snapshot(current)
+            raise
         try: DIAGNOSTICS.event('info','backup-restore','NewzDeck configuration and Automation backup restored',backup_kind='complete' if has_secrets else 'configuration',safety_backup=safety_path,warnings=len(warnings))
         except Exception: pass
         return self._json(200,{'ok':True,'settings':saved_settings,'warnings':warnings,'safety_backup':safety_path,'restored_kind':'complete' if has_secrets else 'configuration','restart_recommended':False})
@@ -20613,16 +20867,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 result = run_preview_task(prepare_preview, provider, group, segments, media, max_mb, cancel_check)
                 source = Path(_preview_tokens[result["token"]]["path"])
                 name = re.sub(r"[^A-Za-z0-9._ -]+", "_", result["filename"]).strip() or source.name
-                dest = directory / name
-                stem, suffix = dest.stem, dest.suffix
-                n = 2
-                while dest.exists() and dest.stat().st_size != source.stat().st_size:
-                    dest = directory / f"{stem} ({n}){suffix}"
-                    n += 1
-                if not dest.exists():
-                    if PORTABLE:
-                        PORTABLE.path(dest, within='downloads')
-                    shutil.copy2(source, dest)
+                dest = _publish_quick_save(source, directory, name)
                 saved.append({"filename": dest.name, "path": str(dest), "size": dest.stat().st_size})
             except Exception as exc:
                 errors.append({"filename": (item.get("media") or {}).get("filename", "Unknown"), "error": str(exc)})

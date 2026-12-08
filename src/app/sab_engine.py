@@ -5700,7 +5700,7 @@ class SabDownloadManager:
             if isinstance(live, dict):
                 live["flat_output_done"] = True
                 live["post_status"] = "completed"
-                live["flat_output_plan"] = dict(finalized)
+                live["flat_output_plan"] = dict(plan)
                 live["flat_output_files"] = sorted(finalized.values())
                 live["resolved_output"] = str(root)
                 self._touch_job_locked(live)
@@ -8784,13 +8784,15 @@ class SabDownloadManager:
             self._unexpected_sab_pause_since = 0.0
             self._unexpected_sab_pause_bridge_open = False
             self._resume_intent_event.clear()
-            self._api("pause", timeout=4)
+            if not self._sab_mutation_accepted(self._api("pause", timeout=4)):
+                raise ValueError("SAB did not acknowledge queue pause")
             self.state["paused"] = True; self.state["_paused_updated_ts"] = time.time(); self._save_state()
         elif action == "resume_all":
             self._unexpected_sab_pause_since = 0.0
             self._unexpected_sab_pause_bridge_open = False
             self._resume_intent_event.clear()
-            self._api("resume", timeout=4)
+            if not self._sab_mutation_accepted(self._api("resume", timeout=4)):
+                raise ValueError("SAB did not acknowledge queue resume")
             self.state["paused"] = False; self.state["_paused_updated_ts"] = time.time(); self._save_state()
         elif action in {"pause", "resume"}:
             for nzo in ids:

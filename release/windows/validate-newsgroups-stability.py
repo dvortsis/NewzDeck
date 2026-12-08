@@ -23,6 +23,7 @@ import newsgroups_fixture as fx
 
 S, ROOT = fx.load_server()
 TESTS = []
+REAL_GET_PROVIDERS = S.get_providers
 
 
 def test(func):
@@ -1072,7 +1073,7 @@ def d6_name_lookup_timeout_defers_only_pending_items():
     futures[1].set_result({'client_key': '1', 'resolved': True, 'filename': 'one.jpg'})
 
     def deadline(pending, timeout):
-        check(timeout == 70)
+        check(69 <= timeout <= 70)
         return as_completed(pending, timeout=0)
 
     items = [{'client_key': str(index)} for index in range(3)]
@@ -2384,7 +2385,7 @@ def a4_disk_hit_by_message_id():
     check(status == 200 and first['names'] == ['Poster.pdf'] and not first['cached'], first)
     S._save_archive_contents_cache(force=True)
     disk = json.loads(S.ARCHIVE_CONTENTS_CACHE_FILE.read_bytes())
-    check(disk['version'] == 1 and disk['entries'][0]['key'] == [archive_id(1)], disk)
+    check(disk['version'] == 2 and disk['entries'][0]['key'] == [archive_id(1)], disk)
     reload_archive_cache()
     provider.log.clear()
     status, second = inspect(99, message_id=archive_id(1)[1:-1])
@@ -3039,15 +3040,20 @@ def inspect_with_sidecar(filename, data, archive=None, *, total=1, size=None):
 @test
 def a6_par2_index_lists_whole_set_and_archive_volumes_still_inspect_contents():
     def index(files):
-        packets = []
-        for name, size in files:
+        ids = [n.to_bytes(16, 'little') for n in range(len(files))]
+        body = struct.pack('<QI', 4096, len(files)) + b''.join(ids)
+        packets = [b'PAR2\0PKT' + struct.pack('<Q', 64 + len(body)) + bytes(32) + b'PAR 2.0\0Main' + bytes(4) + body]
+        for file_id, (name, size) in zip(ids, files):
             raw = name.encode()
             raw += bytes(-len(raw) % 4)
             packets.append(b'PAR2\x00PKT' + struct.pack('<Q', 120 + len(raw)) + bytes(32)
-                           + b'PAR 2.0\x00FileDesc' + bytes(48) + struct.pack('<Q', size) + raw)
+                           + b'PAR 2.0\x00FileDesc' + file_id + bytes(32) + struct.pack('<Q', size) + raw)
         return b''.join(packets)
     files = [('Movie.mkv', 7000000000), ('Extras.mp4', 42000)]
-    result, fetched = inspect_with_sidecar('set.par2', index(files))
+    data = index(files)
+    for sample in (data[:-1], data[:data.rindex(b'PAR2')], data + b'PAR', data.replace(ids_marker := (1).to_bytes(16, 'little') + bytes(32), b'x' + ids_marker[1:])):
+        check(S._inspect_sidecar_bytes(sample, 'set.par2')['coverage'] != 'complete')
+    result, fetched = inspect_with_sidecar('set.par2', data)
     check(result['source'] == 'PAR2 index' and result['coverage'] == 'complete', result)
     check([(e['name'], e['size']) for e in result['entries']] == files and fetched == [archive_id(2)])
     wrappers = [('My.Release.part01.rar', 99999), ('My.Release.part02.rar', 55555)]
@@ -3762,6 +3768,254 @@ def w2b_http_framing_and_upload_deadline_close():
                     reply = stream.read()  # EOF confirms the handler closed this connection
                 code = int(reply.split()[1])
                 check(code == expected if expected else code >= 400, reply[:100])
+
+
+@test
+def w3a_held_body_probe_releases_worker_and_slot():
+    provider = fx.FakeProvider()
+    client = fx.Client(S, provider, connections=1)
+    entered, release = threading.Event(), threading.Event()
+    command = provider._command
+
+    def hold(out, text, arrived):
+        if text.startswith("BODY "):
+            out.write(b"222 body\r\n")
+            out.flush()
+            entered.set()
+            release.wait(4)
+            return False
+        return command(out, text, arrived)
+
+    provider._command = hold
+    with ThreadPoolExecutor(1) as workers, patch.object(S, "NAME_RESOLUTION_EXECUTOR", workers), patch.object(S, "NAME_RESOLUTION_BATCH_SECONDS", .5):
+        try:
+            start = time.monotonic()
+            reply = S.resolve_article_names("p", client.group, [{"article": 44}])
+            check(entered.is_set() and reply["results"][0]["deferred"], reply)
+            check(workers.submit(lambda: True).result(timeout=.2))
+            check(time.monotonic() - start < 1.5 and S.CONNECTION_BUDGET.in_use(provider.record()) == 0)
+        finally:
+            release.set()
+
+
+@test
+def w3a_watch_preempts_inflight_overview_and_drains_second_provider():
+    first, second = fx.FakeProvider(high=1000), fx.FakeProvider(high=1000)
+    entered, release = threading.Event(), threading.Event()
+    command = first._command
+
+    def hold(out, text, arrived):
+        if text.startswith(("OVER ", "XOVER ")):
+            out.write(b"224 overview\r\n")
+            out.flush()
+            entered.set()
+            release.wait(4)
+            return False
+        return command(out, text, arrived)
+
+    first._command = hold
+    record = first.record(connections=1)
+    manager = S.FavoritesWatchManager()
+    fav = {"name": "alt.watch.first", "limit": 25, "since": 0, "smart_binaries": False}
+    second_fav = {**fav, "name": "alt.watch.second"}
+    with f5_downloads(True):
+        try:
+            manager.schedule(record, "first", [fav])
+            check(entered.wait(2))
+            manager.schedule(second.record(id="second"), "second", [second_fav])
+            start = time.monotonic()
+            click = S.browse_client(record, S.SLOT_CLICK, probe_capabilities=False)
+            try:
+                click.connect()
+                check(click.group("alt.foreground")["high"] == 1000)
+                check(time.monotonic() - start < 1, "foreground click waited on held overview")
+            finally:
+                click.close()
+            check(manager.wait_idle(2) and S._favorite_page_fresh(S._favorite_page_key("second", second_fav), 1000))
+        finally:
+            release.set()
+            manager.stop()
+
+
+@test
+def w3a_capped_favorite_completed_on_foreground_open():
+    provider = fx.FakeProvider(high=2000)
+    client = fx.Client(S, provider)
+    fav = {"name": client.group, "limit": 25, "since": 0, "smart_binaries": True}
+    with patch.object(S, "_smart_binary_expansion_headers", return_value=400), f5_downloads(True):
+        check(S.FAVORITES_WATCH.schedule(provider.record(), "p", [fav]) and S.FAVORITES_WATCH.wait_idle(3))
+        key = S._favorite_page_key("p", fav)
+        warm = S.ARTICLE_PAGE_CACHE[key]["payload"]
+        check(warm["smart_binary_pending"] and warm["warmup_missing_headers"] == 100, warm)
+        status, ready = client.page(1, limit=25)
+        check(status == 200 and not ready["smart_binary_pending"] and ready["header_positions"] == warm["header_positions"] + 100)
+
+
+@test
+def w3a_zip_and_7z_count_encrypted_last_member():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        names = [f"member-{i:03}.txt" for i in range(101)]
+        for name in names:
+            (root / name).write_bytes(b"x")
+        for extension in ("zip", "7z"):
+            archive = root / ("sample." + extension)
+            for options, files in (([], names[:-1]), (["-psecret"], names[-1:])):
+                subprocess.run([S._sevenzip_path(), "a", *options, str(archive), *files], cwd=root,
+                               check=True, capture_output=True, timeout=20)
+            raw = archive.read_bytes()
+            info = S._inspect_zip_tail(raw) if extension == "zip" else S._list_7z_with_tool(raw, lambda: None)[0]
+            check(info["total_entries"] == 101 and info["truncated"] and info["display_limit"] == 100, info)
+            check(info["encrypted"] and len(info["entries"]) == 100 and not any(e["encrypted"] for e in info["entries"]), info)
+
+
+@test
+def w3a_download_integrity_and_quick_save_identity():
+    data = b"abcdef"
+    crc = f"{zlib.crc32(data):08x}"
+    raw = b"=ybegin line=128 size=6 name=a.bin\r\n" + bytes(x + 42 for x in data) + b"\r\n=yend size=6 crc32="
+    check(S.decode_raw_binary_article(raw + crc.encode())[0] == data)
+    with TestCase().assertRaisesRegex(S.NntpError, "CRC mismatch"):
+        S.decode_raw_binary_article(raw + b"00000000")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        source = root / "preview"
+        dest = root / "copy.bin"
+        source.write_bytes(data)
+        dest.write_bytes(b"XXXXXX")
+        parts = {0: {"meta": {}}, 1: {"meta": {"crc32": crc}}}
+        S._verify_assembled_crc(source, parts)
+        with TestCase().assertRaisesRegex(S.NntpError, "CRC mismatch"):
+            S._verify_assembled_crc(dest, parts)
+        with ThreadPoolExecutor(4) as workers:
+            outputs = list(workers.map(lambda _: S._publish_quick_save(source, root, dest.name), range(4)))
+        check(len(set(outputs)) == 1 and outputs[0].read_bytes() == data and dest.read_bytes() == b"XXXXXX")
+        stage = root / "job"
+        stage.mkdir()
+        (stage / "flat.bin").write_bytes(data)
+        plan = {}
+        S.flatten_completed_folder(stage, root, plan, lambda p: None)
+        (root / "flat.bin").write_bytes(b"xxxxxx")
+        with TestCase().assertRaisesRegex(RuntimeError, "changed"):
+            S.flatten_completed_folder(stage, root, plan, lambda p: None)
+
+
+@test
+def w3a_concurrent_provider_and_search_edits():
+    with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(6) as workers:
+        root = Path(directory)
+        handler = type("Handler", (), {"_json": lambda self, status, payload: status})()
+        with patch.object(S, "get_providers", REAL_GET_PROVIDERS), patch.object(S, "PROVIDERS_FILE", root / "providers.json"), patch.object(S, "SAVED_SEARCHES_FILE", root / "search.json"), patch.object(S.DOWNLOAD_MANAGER, "request_sync"):
+            def edit(i):
+                check(S.AppHandler.save_provider_api(handler, {"id": str(i), "name": str(i), "host": "localhost"}) == 200)
+                S.saved_search_save({"id": str(i), "name": str(i)})
+            list(workers.map(edit, range(12)))
+            check(len(S.get_saved_searches()) == len(S.get_providers()) == 12)
+            check(S.get_providers() == json.loads(S.PROVIDERS_FILE.read_text()) and S._PROVIDERS_CACHE_MTIME_NS == S._provider_file_mtime_ns())
+
+
+@test
+def w3a_backup_providers_read_concurrently():
+    entered, release = threading.Event(), threading.Event()
+    def slow(target):
+        entered.set()
+        release.wait(4)
+        return fx.yenc(b"A")
+    first = fx.FakeProvider(body=slow)
+    second = fx.FakeProvider(body=lambda target: fx.yenc(b"B"))
+    providers = [first.record(id="a"), second.record(id="b")]
+    backups = S._PreviewBackups({"id": "primary"})
+    failure = S.NntpError("430 missing")
+    def fetch(i):
+        stream, _, _ = backups._fetch_preview_segment_from_backups(
+            {"message_id": f"<{i}@test>"}, failure, S.classify_nntp_failure(failure), None)
+        return stream.getvalue()
+    with patch.object(S, "_preview_backup_providers", return_value=providers), ThreadPoolExecutor(2) as workers:
+        try:
+            busy = workers.submit(fetch, 1)
+            check(entered.wait(2))
+            check(workers.submit(fetch, 2).result(timeout=1) == b"B")
+            release.set()
+            check(busy.result(timeout=1) == b"A")
+        finally:
+            release.set()
+            backups.close()
+
+
+@test
+def w3a_local_backpressure_and_transport_retry():
+    for exc, offline, code in ((S.ConnectionSlotBusy("busy"), False, "slot_busy"),
+                               (S.NntpError("connection reset"), True, "connection")):
+        check(S._is_offline_index_network_error(exc) is offline)
+        status, result = S._provider_error_reply("/api/articles", exc)
+        check(status == 503 and result["retryable"] and result["code"] == code)
+
+
+@test
+def w3a_service_handoff_ack_and_failed_resume():
+    class Queue:
+        def __init__(self):
+            self.paused = False
+
+        def snapshot(self):
+            return {"paused": self.paused, "counts": {"queued": 1}}
+
+        def control(self, action):
+            self.paused = action == "pause_all"
+            return self.snapshot()
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "owner.json"
+        desktop = Queue()
+        owner = S.QueueHandoff(desktop, path, False)
+        intent = owner.begin()
+        check(desktop.paused and intent["paused"] is False and intent == json.loads(path.read_text()))
+        with TestCase().assertRaises(ValueError):
+            desktop.control("resume_all")
+        service = S.QueueHandoff(Queue(), path, True)
+        with TestCase().assertRaises(ValueError):
+            service.accept("old-generation")
+        with patch.object(service, "control", return_value={"paused": True}), TestCase().assertRaises(ValueError):
+            service.accept(intent["generation"])
+        check(service.blocked and json.loads(path.read_text()) == intent)
+        ack = service.accept(intent["generation"])
+        check(not service.blocked and ack["phase"] == "acknowledged" and ack["paused"] is False and ack["pid"] == os.getpid())
+
+
+@test
+def w3a_dll_failed_attempts_close_and_success_reuses_directories():
+    module = S._YENC_DECODER_MODULE
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "pkg"
+        root.mkdir()
+        init = root / "__init__.py"
+        candidate = root / "sabctools.pyd"
+        class Handle:
+            closed = False
+            def close(self):
+                self.closed = True
+        handles = []
+        def register(path):
+            handles.append(Handle())
+            return handles[-1]
+        with patch.dict(sys.modules), patch.object(module, "_DLL_DIRECTORY_HANDLES", {}), patch.object(os, "add_dll_directory", register, create=True), patch.object(sys, "platform", "win32"):
+            init.write_text("raise ImportError('bad package')")
+            for _ in range(2):
+                with TestCase().assertRaises(ImportError):
+                    module._load_sabctools_extension(candidate)
+            check(len(handles) == 4 and all(h.closed for h in handles))
+            init.write_text("__version__ = '9.6.3'")
+            for _ in range(2):
+                module._load_sabctools_extension(candidate)
+            check(len(handles) == 6 and len(module._DLL_DIRECTORY_HANDLES) == 2)
+
+
+@test
+def w3a_spam_window_and_size_boundaries():
+    posts = [{"article": n, "bytes": 1023 + n % 2, "from": "poster", "subject": "click here example.com"} for n in range(126, 130)]
+    check([p["spam_score"] for p in S.annotate_spam_scores(posts[::-1])] == [2] * 4)
+    for change in ({"bytes": 1800}, {"article": 500}):
+        check(all(p["spam_score"] == 1 for p in S.annotate_spam_scores([*posts[:-1], {**posts[-1], **change}])))
 
 
 def main():

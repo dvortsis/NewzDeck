@@ -8,6 +8,7 @@ owns the persisted plan and the completion/ownership checks.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -22,8 +23,13 @@ def _is_link(path: Path) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
-                             save_plan: Callable[[dict[str, str]], None], *, windows_rename: bool = False) -> dict[str, str]:
+def _identity(path: Path) -> dict:
+    with path.open("rb") as stream:
+        return {"size": os.fstat(stream.fileno()).st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+
+
+def flatten_completed_folder(source: Path, root: Path, plan: dict,
+                             save_plan: Callable[[dict], None], *, windows_rename: bool = False) -> dict[str, str]:
     """Promote completed payloads to root without overwrites, or fail closed.
 
     `plan` maps the original job-relative path to the unique final basename.
@@ -42,10 +48,11 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
         raise ValueError('Invalid persisted completed-download name plan')
     # Validate every persisted entry, including entries whose source was
     # already removed in a previous pass. No traversal or alternate roots.
-    for rel, name in plan.items():
+    for rel, record in plan.items():
+        name = record.get("name") if isinstance(record, dict) else record
         relpath = Path(rel)
         if (not rel or relpath.anchor or '..' in relpath.parts
-                or not name or ':' in name or Path(name).name != name or name in ('.', '..')):
+                or not isinstance(name, str) or not name or ':' in name or Path(name).name != name or name in ('.', '..')):
             raise ValueError('Unsafe completed-download name plan')
     files = []
     dirs = []
@@ -63,10 +70,18 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
             files.append(child)
     if not files and not plan:
         raise RuntimeError("Completed NZB has no files to finalize")
-    reserved = {name.casefold() for name in plan.values()}
+    reserved = {(value["name"] if isinstance(value, dict) else value).casefold() for value in plan.values()}
     for item in sorted(files, key=lambda entry: entry.relative_to(source).as_posix().casefold()):
         rel = item.relative_to(source).as_posix()
-        name = plan.get(rel)
+        record = plan.get(rel)
+        identity = _identity(item)
+        name = record.get("name") if isinstance(record, dict) else record
+        if isinstance(record, dict) and record != {"name": name, **identity}:
+            raise RuntimeError("Completed staging file no longer matches the persisted identity")
+        if isinstance(record, str):
+            updated = {**plan, rel: {"name": name, **identity}}
+            save_plan(updated)
+            plan.update(updated)
         preferred = item.name
         stem, suffix = Path(preferred).stem, Path(preferred).suffix
         index = 1
@@ -77,7 +92,7 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
                     index += 1
                     continue
                 next_plan = dict(plan)
-                next_plan[rel] = proposed
+                next_plan[rel] = {"name": proposed, **identity}
                 save_plan(next_plan)  # durable before touching source bytes
                 plan.clear()
                 plan.update(next_plan)
@@ -126,12 +141,14 @@ def flatten_completed_folder(source: Path, root: Path, plan: dict[str, str],
             break
     # An earlier pass may have unlinked all sources but crashed before cleanup.
     # Every planned final output must still exist before removing the job folder.
-    for name in plan.values():
-        dest = root / name
-        if not dest.is_file() or _is_link(dest):
-            raise RuntimeError('A previously finalized file is missing; staging folder preserved')
+    for record in plan.values():
+        if not isinstance(record, dict):
+            raise RuntimeError("Legacy name plan lacks file identity and staging source")
+        dest = root / record["name"]
+        if not dest.is_file() or _is_link(dest) or record != {"name": dest.name, **_identity(dest)}:
+            raise RuntimeError('A previously finalized file is missing or changed; staging folder preserved')
     for folder in sorted(dirs, key=lambda value: len(value.parts), reverse=True):
         folder.rmdir()  # fail closed if SAB or another process left any residue
     if source.exists():
         source.rmdir()
-    return dict(plan)
+    return {rel: record["name"] for rel, record in plan.items()}
