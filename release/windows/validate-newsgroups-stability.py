@@ -13,6 +13,8 @@ import sys
 import threading
 import time
 import zipfile
+import zlib
+from unittest import TestCase
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from unittest.mock import patch
@@ -282,7 +284,7 @@ def exercise_search_resume(restart):
         check(manager.jobs[jid]['completed_ranges'] == [[20_001, 25_000]])
         records = json.loads(manager.checkpoint_path.read_text())
         saved = next(r for r in records if r['id'] == jid)
-        check(saved['completed_ranges'] == [[20_001, 25_000]] and 'matches' not in saved)
+        check(saved['completed_ranges'] == [[20_001, 25_000]] and len(saved['matches']) == 50)
         if restart:
             manager.jobs.clear()
         check(post('resumable', **criteria)['id'] == jid)
@@ -294,7 +296,7 @@ def exercise_search_resume(restart):
     scanned = [n for lo, hi in requested for n in range(lo, hi+1)]
     check(len(scanned) == len(remaining) and set(scanned) == remaining, requested)
     status, results = client.post('/api/group-search/results', {'id': jid, 'page_size': 500})
-    expected = remaining if restart else range(1, 30_001)
+    expected = range(1, 30_001)
     check(status == 200 and [r['article'] for r in results['articles']] == sorted((n for n in expected if n % 100 == 0), reverse=True))
     check(not any(r['id'] == jid for r in json.loads(manager.checkpoint_path.read_text())))
 
@@ -430,7 +432,7 @@ def f3_search_stops_at_the_date_limit():
     provider = fx.FakeProvider(high=400_000, row=lambda n: fx.header_row(n, date=new if n > 380_000 or n % 997 == 0 else old))
     job, found = run_search(provider, kind='images', age_days=30)
     check(job['status'] == 'completed', job)
-    check(job['reached_date_limit'], job)
+    check(job['reached_date_limit'] and job['can_resume'] and job['percent'] < 100, job)
     check(job['scanned_headers'] < 120_000, f"scanned {job['scanned_headers']:,}")
     check(job['match_headers'] >= 20_000, job['match_headers'])
 
@@ -1318,7 +1320,13 @@ def s1_page_cache_is_limited_by_size():
 
 
 def part_body(target):
-    return fx.yenc(b'x' * 20000, 'photo.jpg', part=1, total=1)
+    part = int(target) % 100 if target.isdigit() else 0
+    if target.startswith('<t') and '.' in target:
+        part = int(target.split('.')[1].split('@')[0])
+    if 1 <= part <= 6:
+        return fx.yenc(b'x' * 20000, 'photo.jpg', part=part, total=6,
+                       begin=(part - 1) * 20000 + 1, size=120000)
+    return fx.yenc(b'x' * 20000, 'photo.jpg')
 
 
 def use_everything(client, provider, record, seconds=0, only=''):
@@ -3494,6 +3502,266 @@ def f5_favorites_watch_yields_when_downloading_or_busy_or_disabled():
     page = lambda name: S._favorite_page_key('p', {**fav, 'name': name})
     check(S._favorite_page_fresh(page(other), 10_000) and not S._favorite_page_fresh(page(client.group), 10_000))
     check(S.CONNECTION_BUDGET.in_use(record) == in_use and not S.CONNECTION_BUDGET._waiting, 'the watch kept its connection')
+
+
+@test
+def w2b_hard_stop_restores_completed_range_and_matches():
+    provider = fx.FakeProvider(high=15000, row=lambda n: fx.header_row(n) if n % 500 == 0 else None)
+    record = provider.record()
+    checkpoint = ROOT / 'killed-search.json'
+    requested = []
+    blocked = threading.Event()
+    release = threading.Event()
+    original = provider._command
+
+    def gate(out, command, arrived):
+        if command.startswith('OVER '):
+            bounds = tuple(map(int, command.split()[1].split('-')))
+            requested.append(bounds)
+            if bounds[1] < 15000:
+                blocked.set()
+                release.wait(20)
+        return original(out, command, arrived)
+
+    # The child uses the parent's isolated profile. Termination skips all
+    # worker finally blocks, atexit handlers and graceful cancel paths.
+    child = """
+import json, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import server as s
+s.get_providers = lambda: [json.loads(sys.argv[2])]
+manager = s.GroupSearchManager(Path(sys.argv[3]))
+manager.MAX_LANES = 1
+manager.start('p', 'alt.crash', 'IMG_')
+time.sleep(60)
+"""
+    with patch.object(provider, '_command', gate):
+        process = subprocess.Popen([sys.executable, '-B', '-c', child, str(fx.APP), json.dumps(record), str(checkpoint)])
+        try:
+            check(blocked.wait(10) and checkpoint.exists(), 'no durable in-flight checkpoint')
+            process.kill()
+            process.wait(5)
+        finally:
+            release.set()
+            if process.poll() is None:
+                process.kill()
+                process.wait(5)
+        requested.clear()
+        manager = S.GroupSearchManager(checkpoint)
+        with patch.object(S, 'get_providers', return_value=[record]):
+            recovered = manager.resumable('p', 'alt.crash')
+            check(recovered['scanned_headers'] == 5000 and recovered['match_posts'] == 10, recovered)
+            jid = manager.resume(recovered['id'])['id']
+            deadline = time.monotonic() + 10
+            while manager.status(jid)['status'] == 'scanning' and time.monotonic() < deadline:
+                time.sleep(.01)
+        check(manager.status(jid)['status'] == 'completed')
+        check(sorted(n for lo, hi in requested for n in range(lo, hi + 1)) == list(range(1, 10001)), requested)
+        check(sorted(r['article'] for r in manager.jobs[jid]['matches']) == list(range(500, 15001, 500)))
+
+
+@test
+def w2b_search_frontier_resets_between_old_pockets():
+    old, recent = 'Tue, 01 Jan 2019 12:00:00 +0000', fx.recent_date()
+    def row(n):
+        return fx.header_row(n, date=old if 200 < n <= 300 or 400 < n <= 500 else recent)
+    with patch.multiple(S.GroupSearchManager, CHUNK_SIZE=100, MAX_CHUNK_SIZE=100, MAX_LANES=1):
+        job, rows = run_search(fx.FakeProvider(high=500, row=row), kind='images', age_days=30)
+    check(job['scanned_headers'] == 500 and not job['reached_date_limit'], job)
+    check(any(r['article'] == 1 for r in rows))
+
+
+@test
+def w2b_date_boundary_resume_after_results_and_slow_checkpoint():
+    old, recent = 'Tue, 01 Jan 2019 12:00:00 +0000', fx.recent_date()
+    provider = fx.FakeProvider(high=500, row=lambda n: fx.header_row(n, date=old if 100 < n <= 400 else recent))
+    client = fx.Client(S, provider)
+    manager = S.GroupSearchManager(ROOT / 'age-search.json')
+    manager.CHUNK_SIZE = manager.MAX_CHUNK_SIZE = 100
+    manager.MAX_LANES = 1
+    writing, release = threading.Event(), threading.Event()
+    write = S._atomic_text_write
+
+    def slow_write(path, *args, **kwargs):
+        if path == manager.checkpoint_path:
+            writing.set()
+            check(release.wait(5), 'status polling blocked during checkpoint I/O')
+        return write(path, *args, **kwargs)
+
+    def wait_done(jid):
+        until = time.monotonic() + 10
+        while manager.status(jid)['status'] in ('queued', 'scanning') and time.monotonic() < until:
+            time.sleep(.01)
+        return manager.status(jid)
+
+    with patch.object(S, '_atomic_text_write', slow_write):
+        jid = manager.start('p', client.group, 'IMG_', {'age_days': 30})['id']
+        try:
+            check(writing.wait(5))
+            check(manager.status(jid)['scanned_headers'] == 100)
+        finally:
+            release.set()
+        paused = wait_done(jid)
+        check(paused['can_resume'] and paused['remaining_headers'] == 200, paused)
+        check(len(manager.results(jid, 1, 500)['articles']) == 100)
+        manager.resume(jid)
+        done = wait_done(jid)
+        rows = manager.results(jid, 1, 500)['articles']
+        check(done['percent'] == 100 and not done['can_resume'], done)
+        check(sorted(r['article'] for r in rows) == [*range(1, 101), *range(401, 501)])
+
+
+@test
+def w2b_jump_date_retention_and_right_flank():
+    provider = fx.FakeProvider(high=1000, row=lambda n: f5_date_row(n) if n == 15 else None)
+    client = fx.Client(S, provider)
+    def jump(date):
+        status, data = client.post('/api/group/jump-date', dict(provider_id='p', group=client.group, date=date))
+        check(status == 200, data)
+        return data
+    for n, date in [(15, '2000-01-01'), (750, '2030-01-01')]:
+        provider.row = lambda number: f5_date_row(number) if number == n else None
+        result = jump(date)
+        check((result['article'], result['date']) == (n, f5_date_row(n).split(b'\t')[3].decode()), result)
+
+
+@test
+def w2b_thumbnail_batch_rollback_and_stale_worker():
+    channels = S.ThumbnailChannels()
+    tasks = []
+    def queue(*args):
+        tasks.append(args)
+        if len(tasks) == 2:
+            raise RuntimeError('executor unavailable')
+    first = {'id': 'a', 'request': {'version': 1}}
+    try:
+        with patch.object(channels.workers, 'submit', side_effect=queue):
+            with TestCase().assertRaises(ValueError):
+                channels.start('x', [first, {}])
+            check(not tasks)
+            with TestCase().assertRaises(RuntimeError):
+                channels.start('x', [first, {**first, 'id': 'b'}])
+            check(not channels.channels['x']['jobs'])
+        started, release = threading.Event(), threading.Event()
+        def render(request, **kw):
+            if request['version'] == 1:
+                started.set()
+                release.wait(5)
+            return 200, request['version']
+        with patch.object(S, 'image_thumbnail_reply', render):
+            channels.start('x', [first])
+            check(started.wait(2))
+            channels.forget('x', ['a'])
+            channels.start('x', [{'id': 'a', 'request': {'version': 2}}])
+            check(channels.collect('x', ['a'])[0][0]['data'] == 2)
+            release.set()
+            channels.workers.shutdown(wait=True)
+            check(channels.collect('x', ['a'])[0][0]['data'] == 2)
+    finally:
+        channels.workers.shutdown()
+
+
+@test
+def w2b_parallel_unlink_returns_permits_and_slots():
+    _, record, _ = parts_provider('unlink')
+    lanes = threading.BoundedSemaphore(2)
+    budget = S.ConnectionBudget()
+    output = ROOT / 'locked.jpg'
+    with patch.object(S, 'THUMB_EXTRA_LANE_SEMAPHORE', lanes), patch.object(S, 'CONNECTION_BUDGET', budget), \
+         patch.object(S, '_preview_worker_client'), patch.object(Path, 'unlink', side_effect=PermissionError):
+        with TestCase().assertRaises(PermissionError):
+            S._assemble_segments_parallel(record, 'alt.parts', [{}] * 4, output, 3)
+    check(lanes.acquire(False) and lanes.acquire(False) and not lanes.acquire(False))
+    check(not any(budget._slots.values()), budget._slots)
+
+
+@test
+def w2b_preview_bounds_and_overlaps():
+    _, record, bodies = parts_provider('intervals')
+    _, segments = in_parts(b'abcdefgh', 4, 'interval')
+    for lanes in (1, 3):
+        for begin, error in ((100000000, 'offset'), (0, 'offset'), (2, 'Overlapping')):
+            for i, seg in enumerate(segments):
+                bodies[seg['message_id']] = fx.wire(fx.yenc(b'ab', part=i+1, total=4,
+                                                   begin=begin if i == 1 else 1+i*2, size=8))
+            output = ROOT / 'interval.jpg'
+            with TestCase().assertRaisesRegex(ValueError, error):
+                S.run_preview_task(S._assemble_segments, record, 'alt.parts', segments, output,
+                                   8, None, None, lanes, provider=record)
+            check(not output.exists() and not output.with_suffix('.jpg.part').exists())
+
+
+@test
+def w2b_preview_token_checks_final_size_and_cached_file():
+    _, provider, _ = parts_provider('final-size')
+    segments, media = [{'article': 1}], {'filename': 'disk.jpg', 'kind': 'image'}
+    token = S.preview_cache_token(provider, 'alt.parts', segments, media)
+    output = S.CACHE_DIR / (token + '.jpg')
+    limit = 1024 * 1024
+    def assemble(*args, **kwargs):
+        with output.open('wb') as out:
+            out.truncate(limit + 1)
+        return 1, 1
+    with patch.object(S, '_assemble_segments', assemble):
+        with TestCase().assertRaisesRegex(ValueError, 'safety limit'):
+            S.prepare_preview(provider, 'alt.parts', segments, media, 1)
+    check(token not in S._preview_tokens and not output.exists())
+    assemble()
+    with TestCase().assertRaisesRegex(ValueError, 'Cached preview'):
+        S.prepare_preview(provider, 'alt.parts', segments, media, 1)
+    check(token not in S._preview_tokens)
+    output.unlink()
+
+
+@test
+def w2b_nntp_reader_budgets_retire_connection():
+    def reader(data):
+        client = S.NntpClient('fixture', 119, False)
+        client.sock = socket.socket()
+        client.file = io.BytesIO(data)
+        return client
+    with patch.multiple(S, NNTP_LINE_LIMIT=64, NNTP_WIRE_LIMIT=80, NNTP_DECODED_LIMIT=120):
+        for data in (b'x' * 65, b'abc', fx.wire([b'abc'] * 20)):
+            c = reader(data)
+            with TestCase().assertRaises(S.NntpError):
+                c._read_multiline()
+            check(not c.is_connected() and c.file is None)
+        for data in (fx.wire(fx.yenc(b'X' * 100)), zlib.compress(b'A' * 121 + b'\r\n.\r\n'),
+                     zlib.compress(b'A' * 65 + b'\r\n.\r\n'), zlib.compress(b'truncated')):
+            c = reader(data)
+            with patch.object(c, 'command', return_value=(224, '')), TestCase().assertRaises(S.NntpError):
+                c.compressed_overview(1, 10)
+            check(not c.is_connected())
+        # Incompressible legal short lines exhaust compressed wire before decoded bytes.
+        for data in (b'A' * 1000, fx.wire([b'abc'] * 32),
+                     fx.wire([bytes(range(65, 105)), bytes(range(20, 60)), b'0123456789'])):
+            compressor = zlib.compressobj(wbits=-15)
+            c = reader(compressor.compress(data) + compressor.flush(zlib.Z_SYNC_FLUSH))
+            c.file = io.BufferedReader(S._InflatedReader(c.file, ('fixture', 119)))
+            c._deflater = compressor
+            with TestCase().assertRaises(S.NntpError):
+                c._read_multiline()
+            check(not c.is_connected())
+
+
+@test
+def w2b_http_framing_and_upload_deadline_close():
+    client = fx.Client(S, fx.FakeProvider())
+    cases = [(b'Content-Length: -1', 400), (b'Content-Length: x', 400),
+             (b'Content-Length: 1\r\nContent-Length: 1', 400),
+             (b'Content-Length: 2\r\nContent-Length: 3', 400),
+             (b'Content-Length: -1\r\nExpect: 100-continue', 400),
+             (b'Content-Length: 2\r\nTransfer-Encoding: chunked', 400),
+             (b'', 411), (b'Content-Length: 2000001', 413), (b'Content-Length: 2', None)]
+    with patch.object(S.AppHandler, 'UPLOAD_SECONDS', .15):
+        for header, expected in cases:
+            with socket.create_connection(('127.0.0.1', client.httpd.server_port), timeout=2) as conn:
+                conn.sendall(b'POST /api/settings HTTP/1.1\r\nHost: localhost\r\n' + header + b'\r\n\r\n')
+                with conn.makefile('rb') as stream:
+                    reply = stream.read()  # EOF confirms the handler closed this connection
+                code = int(reply.split()[1])
+                check(code == expected if expected else code >= 400, reply[:100])
 
 
 def main():

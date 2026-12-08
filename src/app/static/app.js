@@ -2979,9 +2979,9 @@ function renderEntireGroupSearchStatus(job){
     els.entireGroupSearchProgress.classList.add('hidden');els.cancelEntireGroupSearchBtn.classList.add('hidden');els.viewEntireGroupSearchResultsBtn.classList.add('hidden');els.startEntireGroupSearchBtn.classList.remove('hidden');els.startEntireGroupSearchBtn.disabled=false;return;
   }
   state.groupSearchJob=job;const status=String(job.status||'queued');const running=['queued','scanning','cancelling'].includes(status);const pct=Math.max(0,Math.min(100,Number(job.percent||0)));
-  els.entireGroupSearchProgress.classList.remove('hidden');els.entireGroupSearchPercent.textContent=`${pct.toFixed(pct<10?1:0)}%`;els.entireGroupSearchProgressFill.style.width=`${pct}%`;
+  els.entireGroupSearchProgress.classList.remove('hidden');els.entireGroupSearchPercent.textContent=`${pct.toFixed(pct<10||(pct>99&&pct<100)?1:0)}%`;els.entireGroupSearchProgressFill.style.width=`${pct}%`;
   const labels={queued:'Preparing search…',scanning:'Scanning retained headers…',cancelling:'Cancelling scan…',completed:'Search complete',cancelled:'Search cancelled',failed:'Search failed'};
-  els.entireGroupSearchStatus.textContent=status==='completed'&&job.reached_match_limit?'Stopped at the match limit. Narrow the search to see more.':status==='completed'&&job.reached_date_limit?'Search complete. Older posts were skipped.':labels[status]||status;
+  els.entireGroupSearchStatus.textContent=status==='completed'&&job.reached_match_limit?'Stopped at the match limit. Narrow the search to see more.':status==='completed'&&job.reached_date_limit?'Paused after consecutive older ranges. Resume to search the remaining headers.':labels[status]||status;
   const scanned=Number(job.scanned_headers||0),total=Number(job.total_headers||0),matches=Number(job.match_posts||0),headerMatches=Number(job.match_headers||0);
   const lanes=Number(job.workers||1),active=Number(job.active_workers||0),requests=Number(job.overview_requests||0);
   els.entireGroupSearchStats.textContent=`${scanned.toLocaleString()}${total?' / '+total.toLocaleString():''} headers scanned • ${matches.toLocaleString()} matching post${matches===1?'':'s'} (${headerMatches.toLocaleString()} matching headers) • ${running?`${active}/${lanes} live lanes • `:''}${requests.toLocaleString()} requests`;

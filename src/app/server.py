@@ -1043,7 +1043,7 @@ def find_group_article_for_date(client, low, high, target_ts, *, limit=DEFAULT_A
             if (label == "newest" and sample[0] < median[0]) or (label == "oldest" and sample[0] > median[0]):
                 sample = median
             if (label == "oldest" and target_ts < sample[0]) or (label == "newest" and target_ts > sample[0]):
-                return edge, sample[2], probes, label
+                return sample[1], sample[2], probes, label
             consider(sample)
 
     lo, hi = low, high
@@ -1051,8 +1051,14 @@ def find_group_article_for_date(client, low, high, target_ts, *, limit=DEFAULT_A
         mid = (lo + hi) // 2
         rows = probe(mid)
         if not rows:
-            # A larger retention gap can swallow both windows. Try one flank.
-            rows = probe((lo + mid) // 2)
+            rows = probe((lo + mid) // 2) or probe((mid + hi) // 2)
+            if not rows:
+                # Distribute the remaining two-window probes across the right half.
+                count = min((budget - probes) // 2, (hi - mid) // 24)
+                for i in range(count):
+                    rows = probe(mid + (2 * i + 1) * (hi - mid) // (2 * count))
+                    if rows:
+                        break
         if not rows:
             break
         sample = rows[len(rows) // 2]
@@ -2769,10 +2775,17 @@ def _disable_compression(server):
     _COMPRESSION_DISABLED[server] = time.monotonic()
 
 
+NNTP_LINE_LIMIT = 256 * 1024
+NNTP_WIRE_LIMIT = 32 * 1024 * 1024
+NNTP_DECODED_LIMIT = 24 * 1024 * 1024
+NNTP_MULTILINE_MAX_LINES = 500_000
+
+
 class _InflatedReader(io.RawIOBase):
     """Adapt raw DEFLATE to BufferedReader without consuming the next response."""
 
     def __init__(self, source, server):
+        self.wire_left = NNTP_WIRE_LIMIT
         self.source = source
         self.server = server
         self.inflater = zlib.decompressobj(-zlib.MAX_WBITS)
@@ -2782,7 +2795,12 @@ class _InflatedReader(io.RawIOBase):
 
     def readinto(self, target):
         while True:
-            chunk = self.inflater.unconsumed_tail or self.source.read1(65536)
+            chunk = self.inflater.unconsumed_tail
+            if not chunk:
+                chunk = self.source.read1(min(65536, self.wire_left + 1))
+                self.wire_left -= len(chunk)
+                if self.wire_left < 0:
+                    raise NntpError("NNTP compressed wire budget exceeded")
             if not chunk:
                 return 0
             try:
@@ -2811,6 +2829,8 @@ class NntpClient:
         self.timeout = timeout
         self.sock: socket.socket | ssl.SSLSocket | None = None
         self.file = None
+        self._decoded_left = NNTP_DECODED_LIMIT
+        self._wire_left = NNTP_WIRE_LIMIT
         self._deflater = None
         self.last_overview_compressed = False
         self._group_name = None
@@ -2899,6 +2919,8 @@ class NntpClient:
                 if code == 101:
                     self.capabilities = [line.decode("utf-8", errors="replace") for line in lines]
             except Exception:
+                if not self.is_connected():
+                    raise
                 self.capabilities = []
         return self
 
@@ -2966,33 +2988,43 @@ class NntpClient:
         sock = self.sock
         if not sock:
             raise NntpConnectionLost("Not connected")
+        self._decoded_left = NNTP_DECODED_LIMIT
+        self._wire_left = NNTP_WIRE_LIMIT
         data = command.encode("utf-8") + b"\r\n"
         if self._deflater is not None:
+            self.file.raw.wire_left = NNTP_WIRE_LIMIT
             data = self._deflater.compress(data) + self._deflater.flush(zlib.Z_SYNC_FLUSH)
         sock.sendall(data)
 
     def _readline(self) -> bytes:
         if not self.file:
             raise NntpConnectionLost("Not connected")
-        if self._read_ahead:
-            nl = self._read_ahead.find(b"\n")
-            if nl >= 0:
-                line = bytes(self._read_ahead[:nl + 1])
-                del self._read_ahead[:nl + 1]
-            else:
-                prefix = bytes(self._read_ahead)
-                self._read_ahead.clear()
-                tail = self.file.readline()
-                line = prefix + tail
-        else:
-            line = self.file.readline()
-        if not line:
-            raise NntpConnectionLost("Connection closed by server")
-        return line.rstrip(b"\r\n")
+        limit = min(NNTP_LINE_LIMIT, self._decoded_left)
+        if self._deflater is None:
+            limit = min(limit, self._wire_left)
+        try:
+            ahead = self._read_ahead
+            take = ahead.find(b"\n", 0, limit + 1) + 1 or min(len(ahead), limit + 1)
+            line = bytes(ahead[:take])
+            del ahead[:take]
+            if not line.endswith(b"\n") and len(line) <= limit:
+                line += self.file.readline(limit + 1 - len(line))
+            if len(line) > limit:
+                raise NntpError("NNTP line or response byte budget exceeded")
+            if not line.endswith(b"\r\n"):
+                raise NntpConnectionLost("Connection closed with incomplete NNTP line")
+            self._decoded_left -= len(line)
+            if self._deflater is None:
+                self._wire_left -= len(line)
+            return line[:-2]
+        except (NntpError, OSError, zlib.error):
+            self.close(graceful=False)
+            raise
 
     def _read_status(self) -> tuple[int, str]:
         line = self._readline()
         if len(line) < 3 or not line[:3].isdigit():
+            self.close(graceful=False)
             raise NntpError("Invalid NNTP response")
         return int(line[:3]), line[4:].decode("utf-8", errors="replace") if len(line) > 4 else ""
 
@@ -3004,6 +3036,9 @@ class NntpClient:
                 break
             if line.startswith(b".."):
                 line = line[1:]
+            if len(lines) >= NNTP_MULTILINE_MAX_LINES:
+                self.close(graceful=False)
+                raise NntpError("NNTP multiline line count exceeded")
             lines.append(line)
         return lines
 
@@ -3190,7 +3225,7 @@ class NntpClient:
                     rows = self._plain_ranges(start, end, chunk_size, search_filter)
                     self.last_overview_compressed = True
                     return rows
-                except zlib.error:
+                except (NntpError, zlib.error):
                     pass
         if self._aborted:
             raise BrowseSessionCancelled("Header connection cancelled")
@@ -3254,46 +3289,65 @@ class NntpClient:
             return []
         if code >= 400:
             return None
-        if code != 224 or self.file is None or self._read_ahead:
-            raise NntpError("Unexpected compressed overview reply")
-        prefix = self.file.read(2)
-        if prefix != b"=y":
-            return self._read_binary_overview(prefix, search_filter)
-        self._read_ahead.extend(prefix)
         try:
+            if code != 224 or self.file is None or self._read_ahead:
+                raise NntpError("Unexpected compressed overview reply")
+            prefix = self.file.read(2)
+            if prefix != b"=y":
+                return self._read_binary_overview(prefix, search_filter)
+            self._read_ahead.extend(prefix)
             payload, metadata = parse_yenc(self._read_multiline())
-        except NntpError:
-            return None
-        if not metadata.get("saw_end"):
-            return None
-        for window in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
-            try:
-                inflater = zlib.decompressobj(window)
-                overview = inflater.decompress(payload, 24 * 1024 * 1024)
-            except zlib.error:
-                continue
-            if inflater.eof and not inflater.unused_data:
-                return parse_overview((line.rstrip(b"\r") for line in overview.split(b"\n")), search_filter=search_filter)
-        return None
+            if not metadata.get("saw_end"):
+                raise NntpError("Incomplete XZVER yEnc payload")
+            if metadata.get("end_size", len(payload)) != len(payload):
+                raise NntpError("Incorrect XZVER yEnc payload size")
+            checksum = metadata.get("pcrc32") or metadata.get("crc32")
+            if checksum and int(checksum, 16) != zlib.crc32(payload):
+                raise NntpError("Incorrect XZVER yEnc checksum")
+            for window in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
+                try:
+                    inflater = zlib.decompressobj(window)
+                    overview = inflater.decompress(payload, self._decoded_left + 1)
+                except zlib.error:
+                    continue
+                if len(overview) <= self._decoded_left and inflater.eof and not inflater.unused_data:
+                    return self._parse_inflated_overview(overview, search_filter)
+            raise NntpError("Corrupt XZVER stream or decoded byte budget exceeded")
+        except (NntpError, OSError, ValueError, zlib.error):
+            self.close(graceful=False)
+            raise
+
+    @staticmethod
+    def _parse_inflated_overview(overview, search_filter):
+        def lines():
+            stream = io.BytesIO(overview)
+            for index, line in enumerate(iter(lambda: stream.readline(NNTP_LINE_LIMIT + 1), b"")):
+                if len(line) > NNTP_LINE_LIMIT or index >= NNTP_MULTILINE_MAX_LINES:
+                    raise NntpError("Inflated NNTP overview line limit exceeded")
+                yield line.rstrip(b"\r\n")
+        return parse_overview(lines(), search_filter=search_filter)
 
     def _read_binary_overview(self, prefix: bytes, search_filter: dict[str, Any] | None) -> list[dict[str, Any]]:
         # Some providers compress the complete NNTP multiline reply, including
         # the terminating dot. The zlib EOF marks the end on the wire.
         if len(prefix) != 2 or prefix[0] & 0x0f != 8 or int.from_bytes(prefix, "big") % 31:
             raise NntpError("Unrecognized compressed overview format")
-        limit = 24 * 1024 * 1024
+        limit = self._decoded_left
         inflater = zlib.decompressobj()
         overview = bytearray()
         chunk = prefix
         while chunk:
+            self._wire_left -= len(chunk)
+            if self._wire_left < 0:
+                raise NntpError("Compressed overview wire budget exceeded")
             overview.extend(inflater.decompress(chunk, limit - len(overview) + 1))
             if len(overview) > limit or inflater.unconsumed_tail:
                 raise NntpError("Compressed overview exceeds the size limit")
             if inflater.eof:
                 if inflater.unused_data or (overview != b".\r\n" and not overview.endswith(b"\r\n.\r\n")):
                     raise NntpError("Invalid compressed overview termination")
-                return parse_overview(overview[:-3].split(b"\r\n"), search_filter=search_filter)
-            chunk = self.file.read1(64 * 1024)
+                return self._parse_inflated_overview(overview[:-3], search_filter)
+            chunk = self.file.read1(min(64 * 1024, self._wire_left + 1))
         raise NntpError("Incomplete compressed overview stream")
 
     def overview_chunked(self, start: int, end: int, *, chunk_size: int = BROWSE_OVERVIEW_CHUNK_HEADERS, search_filter: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -4244,12 +4298,12 @@ def parse_overview(lines: Iterable[bytes], *, search_filter: dict[str, Any] | No
             bytes_count = int(re.sub(r"\D", "", cols[6])) if len(cols) > 6 else 0
         except ValueError:
             bytes_count = 0
+        if dates is not None and len(dates) < 4000:
+            dates.append(date)
         if query and query not in subject.casefold() and query not in sender.casefold() and query not in message_id.casefold():
             continue
         if poster and poster not in sender.casefold():
             continue
-        if dates is not None and len(dates) < 4000:
-            dates.append(date)
         # One part larger than the limit already makes the post too large.
         if max_bytes and bytes_count > max_bytes: continue
         mp = None
@@ -4902,7 +4956,7 @@ def _parse_yenc_begin(control: bytes, meta: dict[str, Any]) -> None:
 def _parse_yenc_part(control: bytes, meta: dict[str, Any]) -> None:
     text = control.decode("latin-1", errors="replace")
     for key in ("begin", "end"):
-        m = re.search(rf"\b{key}=(\d+)", text, flags=re.I)
+        m = re.search(rf"\b{key}=(-?\d+)", text, flags=re.I)
         if m:
             meta[key] = int(m.group(1))
 
@@ -8219,15 +8273,26 @@ def store_thumbnail_data(token: str, data_url: str) -> dict[str, Any]:
     cleanup_thumbnail_cache()
     return {"thumbnail_token": token, "thumbnail_url": thumbnail_cache_url(token, path), "cached": True, "size": len(raw)}
 
-def cached_preview_result(token: str, filename: str, media: dict[str, Any]) -> dict[str, Any] | None:
+def cached_preview_result(token: str, filename: str, media: dict[str, Any], max_bytes: int | None = None) -> dict[str, Any] | None:
     suffix = Path(filename).suffix or (".jpg" if media.get("kind") == "image" else ".mp4")
     output_path = CACHE_DIR / f"{token}{suffix}"
-    if not output_path.exists() or output_path.stat().st_size <= 0:
+    try:
+        size = output_path.stat().st_size
+    except FileNotFoundError:
         return None
+    if size <= 0:
+        return None
+    if max_bytes is None:
+        settings = current_settings()
+        max_bytes = max(10, min(4096, int(settings.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB)))) * 1024 * 1024
+        if size > max_bytes:
+            return None
+    elif size > max_bytes:
+        raise ValueError("Cached preview exceeds the preview size limit")
     mime = sniff_mime(output_path, media.get("mime") or mimetypes.guess_type(filename)[0] or "application/octet-stream")
     with _preview_lock:
         _preview_tokens[token] = {"path": str(output_path), "mime": mime, "filename": filename, "created": time.time()}
-    return {"token": token, "url": f"/media/{token}", "download_url": f"/download/{token}", "filename": filename, "mime": mime, "size": output_path.stat().st_size, "kind": media.get("kind"), "cached": True}
+    return {"token": token, "url": f"/media/{token}", "download_url": f"/download/{token}", "filename": filename, "mime": mime, "size": size, "kind": media.get("kind"), "cached": True}
 
 def _track_browse_client(cancel_check, client):
     return cancel_check.track(client) if isinstance(cancel_check, BrowseCancellation) else nullcontext()
@@ -8275,6 +8340,19 @@ def _fetch_preview_parts_together(provider: dict[str, Any], group: str, batch: l
     return {id(seg): result["raw"] for seg, result in zip(batch, results) if result.get("ok")}
 
 
+def _write_preview_part(stream, payload, meta, intervals, max_bytes):
+    offset = int(meta["begin"]) - 1 if "begin" in meta else stream.seek(0, io.SEEK_END)
+    end = offset + len(payload)
+    if offset < 0 or (max_bytes is not None and end > max_bytes):
+        raise ValueError("Preview part offset exceeds the preview size limit")
+    pos = bisect_left(intervals, (offset, end))
+    if (pos and intervals[pos - 1][1] > offset) or (pos < len(intervals) and intervals[pos][0] < end):
+        raise ValueError("Overlapping preview parts")
+    intervals.insert(pos, (offset, end))
+    stream.seek(offset)
+    stream.write(payload)
+
+
 def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments: list[dict[str, Any]], output_path: Path, max_bytes: int | None = None, max_segments: int | None = None, cancel_check=None) -> tuple[int, int]:
     """Assemble preview segments without letting one bad part stall the gallery.
 
@@ -8289,17 +8367,13 @@ def _assemble_segments_sequential(provider: dict[str, Any], group: str, segments
     written = 0
     fetched = 0
     try:
+        intervals = []
         with temp_path.open("w+b") as f:
             for payload, meta, part_written in _preview_parts(provider, group, segments_sorted, cancel_check, max_segments):
-                begin = int(meta.get("begin", 0) or 0)
-                if begin > 0:
-                    f.seek(begin - 1)
-                else:
-                    f.seek(0, io.SEEK_END)
-                f.write(payload)
+                _write_preview_part(f, payload, meta, intervals, max_bytes)
                 written += part_written
                 fetched += 1
-                if max_bytes is not None and written >= max_bytes:
+                if max_segments is not None and max_bytes is not None and written >= max_bytes:
                     break
                 if max_segments is not None and fetched >= max_segments:
                     break
@@ -8426,39 +8500,35 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
     latency-sensitive large images without changing the normal gallery socket budget.
     """
     requested = max(1, min(3, int(lanes or 1)))
-    acquired = 0
-    for _ in range(requested - 1):
-        if THUMB_EXTRA_LANE_SEMAPHORE.acquire(blocking=False):
-            acquired += 1
-        else:
-            break
-    extra_clients: list[NntpClient] = []
-    if acquired and len(segments) >= 4:
-        # The first lane connects before the others ask, and the others never wait.
-        try:
-            _preview_worker_client(provider, group, cancel_check=cancel_check)
-            for _ in range(acquired):
-                slot = CONNECTION_BUDGET.slot(provider, SLOT_WORK)
-                if not CONNECTION_BUDGET.try_take(slot):
-                    break
-                extra_clients.append(browse_client(provider, slot=slot))
-        except BrowseSessionCancelled:
-            for client in extra_clients:
-                client.close()
-            for _ in range(acquired):
-                THUMB_EXTRA_LANE_SEMAPHORE.release()
-            raise
-        except (NntpError, OSError):
-            _close_worker_client()  # one lane tries again below
-    for _ in range(acquired - len(extra_clients)):
-        THUMB_EXTRA_LANE_SEMAPHORE.release()
-    acquired = len(extra_clients)
-    actual = 1 + acquired
-    if actual <= 1 or len(segments) < 4:
-        for _ in range(acquired):
-            THUMB_EXTRA_LANE_SEMAPHORE.release()
-        return _assemble_segments_sequential(provider, group, segments, output_path, max_bytes=max_bytes, cancel_check=cancel_check)
+    with ExitStack() as resources:
+        extra_clients = []
+        if requested > 1 and len(segments) >= 4:
+            try:
+                _preview_worker_client(provider, group, cancel_check=cancel_check)
+                for _ in range(requested - 1):
+                    with ExitStack() as lane:
+                        if not THUMB_EXTRA_LANE_SEMAPHORE.acquire(blocking=False):
+                            break
+                        lane.callback(THUMB_EXTRA_LANE_SEMAPHORE.release)
+                        slot = CONNECTION_BUDGET.slot(provider, SLOT_WORK)
+                        if not CONNECTION_BUDGET.try_take(slot):
+                            break
+                        lane.callback(slot.release)
+                        client = browse_client(provider, slot=slot)
+                        lane.callback(client.close)
+                        extra_clients.append(client)
+                        resources.enter_context(lane.pop_all())
+            except BrowseSessionCancelled:
+                raise
+            except (NntpError, OSError):
+                _close_worker_client()
+        if not extra_clients:
+            return _assemble_segments_sequential(provider, group, segments, output_path, max_bytes=max_bytes, cancel_check=cancel_check)
+        return _assemble_preview_lanes(provider, group, segments, output_path, extra_clients, max_bytes, cancel_check)
 
+
+def _assemble_preview_lanes(provider, group, segments, output_path, extra_clients, max_bytes, cancel_check):
+    actual = 1 + len(extra_clients)
     ordered = sorted(segments, key=lambda seg: int(seg.get("part", 1) or 1))
     buckets = [ordered[i::actual] for i in range(actual)]
 
@@ -8521,16 +8591,10 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
                 pieces.extend(fut.result())
         pieces.sort(key=lambda item: item[0])
         written = 0
+        intervals = []
         with temp_path.open("w+b") as f:
             for _, payload, meta in pieces:
-                begin = int(meta.get("begin", 0) or 0)
-                if begin > 0:
-                    f.seek(begin - 1)
-                else:
-                    f.seek(0, io.SEEK_END)
-                f.write(payload); written += len(payload)
-                if max_bytes is not None and written >= max_bytes:
-                    break
+                _write_preview_part(f, payload, meta, intervals, max_bytes); written += len(payload)
         _replace_browse_output(temp_path, output_path, cancel_check)
         elapsed_ms = (time.monotonic() - started) * 1000.0
         global _THUMB_TRANSFER_RUNS, _THUMB_TRANSFER_BYTES, _THUMB_TRANSFER_MS, _THUMB_TRANSFER_PARALLEL_RUNS, _THUMB_TRANSFER_MAX_LANES
@@ -8543,10 +8607,6 @@ def _assemble_segments_parallel(provider: dict[str, Any], group: str, segments: 
         raise
     finally:
         backups.close()
-        for client in extra_clients:
-            client.close()
-        for _ in range(acquired):
-            THUMB_EXTRA_LANE_SEMAPHORE.release()
 
 def _assemble_segments(provider: dict[str, Any], group: str, segments: list[dict[str, Any]], output_path: Path, max_bytes: int | None = None, max_segments: int | None = None, cancel_check=None, parallel_lanes: int = 1) -> tuple[int, int]:
     if parallel_lanes > 1 and max_segments is None and len(segments) >= 4:
@@ -8578,18 +8638,19 @@ def prepare_preview(provider: dict[str, Any], group: str, segments: list[dict[st
         raise ValueError(f"Preview is larger than the {max_mb} MB preview safety limit")
 
     token = preview_cache_token(provider, group, segments, media)
-    cached = cached_preview_result(token, filename, media)
+    max_bytes = max_mb * 1024 * 1024
+    cached = cached_preview_result(token, filename, media, max_bytes)
     if cached:
         return cached
     lock = _preview_build_lock(token)
     with lock:
-        cached = cached_preview_result(token, filename, media)
+        cached = cached_preview_result(token, filename, media, max_bytes)
         if cached:
             return cached
         suffix = Path(filename).suffix or (".jpg" if media.get("kind") == "image" else ".mp4")
         output_path = CACHE_DIR / f"{token}{suffix}"
-        written, _ = _assemble_segments(provider, group, segments, output_path, max_bytes=max_mb * 1024 * 1024 + 1, cancel_check=cancel_check)
-        if written > max_mb * 1024 * 1024:
+        written, _ = _assemble_segments(provider, group, segments, output_path, max_bytes=max_bytes, cancel_check=cancel_check)
+        if output_path.stat().st_size > max_bytes or written > max_bytes:
             output_path.unlink(missing_ok=True)
             raise ValueError(f"Preview exceeded the {max_mb} MB preview safety limit")
         mime = sniff_mime(output_path, media.get("mime") or mimetypes.guess_type(filename)[0] or "application/octet-stream")
@@ -8877,7 +8938,7 @@ def prepare_image_thumbnail(provider: dict[str, Any], group: str, segments: list
             return {"kind": "image", "filename": filename, **cached}
 
         full_token = preview_cache_token(provider, group, segments, media)
-        existing = cached_preview_result(full_token, filename, media)
+        existing = cached_preview_result(full_token, filename, media, max_mb * 1024 * 1024)
         if existing:
             with _preview_lock:
                 existing_item = _preview_tokens.get(full_token)
@@ -8899,14 +8960,14 @@ def prepare_image_thumbnail(provider: dict[str, Any], group: str, segments: list
             transfer_started = time.monotonic()
             written, _ = _assemble_segments(
                 provider, group, segments, source_path,
-                max_bytes=max_mb * 1024 * 1024 + 1, cancel_check=cancel_check, parallel_lanes=parallel_lanes,
+                max_bytes=max_mb * 1024 * 1024, cancel_check=cancel_check, parallel_lanes=parallel_lanes,
             )
             # Nothing below uses the network, so a photo waiting to shrink does not hold a connection.
             _preview_network_done()
             transfer_ms = (time.monotonic() - transfer_started) * 1000.0
             _browse_perf_add(_BROWSER_PERF_SERVER, perf_mode, "thumbnail_body", transfer_ms)
             _browse_perf_counter(perf_mode, "thumbnail_body_bytes", int(written))
-            if written > max_mb * 1024 * 1024:
+            if max(written, source_path.stat().st_size) > max_mb * 1024 * 1024:
                 raise ValueError(f"Preview exceeded the {max_mb} MB preview safety limit")
 
             decode_started = time.perf_counter(); native = create_native_thumbnail(source_path, thumb_token, cancel_check)
@@ -8916,7 +8977,7 @@ def prepare_image_thumbnail(provider: dict[str, Any], group: str, segments: list
                     if thumbnail_only:
                         return {'deferred': True}
                     preview_path = CACHE_DIR / f"{full_token}{suffix}"
-                    if preview_path.exists() and preview_path.stat().st_size > 0:
+                    if preview_path.exists() and 0 < preview_path.stat().st_size <= max_mb * 1024 * 1024:
                         source_path.unlink(missing_ok=True)
                     else:
                         _replace_browse_output(source_path, preview_path, cancel_check)
@@ -8932,7 +8993,7 @@ def prepare_image_thumbnail(provider: dict[str, Any], group: str, segments: list
             if thumbnail_only:
                 return {'deferred': True}
             preview_path = CACHE_DIR / f"{full_token}{suffix}"
-            if preview_path.exists() and preview_path.stat().st_size > 0:
+            if preview_path.exists() and 0 < preview_path.stat().st_size <= max_mb * 1024 * 1024:
                 source_path.unlink(missing_ok=True)
             else:
                 _replace_browse_output(source_path, preview_path, cancel_check)
@@ -9328,7 +9389,7 @@ class PostProcessingCancelled(RuntimeError):
 _GROUP_SEARCH_LANES = threading.BoundedSemaphore(4)
 
 class GroupSearchManager:
-    """Live, bounded full-group scanning; no persistent header index or result history."""
+    """Bounded full-group scanning with resumable coverage and match checkpoints."""
 
     CHUNK_SIZE = 5000
     MIN_CHUNK_SIZE = 2500
@@ -9349,6 +9410,7 @@ class GroupSearchManager:
         self.lock = threading.RLock()
         self.jobs: dict[str, dict[str, Any]] = {}
         self.checkpoint_path = checkpoint_path
+        self.checkpoint_lock = threading.Lock()
 
     @staticmethod
     def _subtract_ranges(low, high, completed_ranges):
@@ -9365,14 +9427,16 @@ class GroupSearchManager:
     def _public(self, job: dict[str, Any]) -> dict[str, Any]:
         total = max(0, int(job.get("total_headers", 0) or 0))
         scanned = max(0, int(job.get("scanned_headers", 0) or 0))
-        remaining = max(0, total - scanned) if job.get("status") != "completed" else 0
-        pct = 100.0 if job.get("status") == "completed" and (total == 0 or job.get("reached_date_limit")) else (min(100.0, scanned * 100.0 / total) if total else 0.0)
+        remaining = max(0, total - scanned)
+        pct = 100.0 if job.get("status") == "completed" and total == 0 else (min(100.0, scanned * 100.0 / total) if total else 0.0)
+        resumable_stop = job.get("status") in {"cancelled", "failed"} or (
+            job.get("status") == "completed" and job.get("reached_date_limit"))
         return {
             "remaining_headers": remaining,
             "position_only": bool(job.get("position_only")),
-            "can_resume": bool(remaining and job.get("status") in {"cancelled", "failed"}
+            "can_resume": bool(remaining and resumable_stop
                                and job["high"] >= job["low"] > 0
-                               and not (job.get("reached_date_limit") or job.get("reached_match_limit"))),
+                               and not job.get("reached_match_limit")),
             "reached_date_limit": bool(job.get("reached_date_limit")),
             "reached_match_limit": bool(job.get("reached_match_limit")),
             "id": job.get("id", ""),
@@ -9388,7 +9452,7 @@ class GroupSearchManager:
             "scanned_headers": scanned,
             "match_headers": int(job.get("match_headers", 0) or 0),
             "match_posts": len(job.get("match_keys", set())),
-            "percent": round(pct, 1),
+            "percent": min(99.9, round(pct, 1)) if remaining else round(pct, 1),
             "started_at": job.get("started_at", 0),
             "completed_at": job.get("completed_at", 0),
             "elapsed_ms": int((time.time() - float(job.get("started_at", time.time()))) * 1000) if job.get("started_at") else 0,
@@ -9526,45 +9590,67 @@ class GroupSearchManager:
     def _checkpoints(self):
         return json_read(self.checkpoint_path, []) if self.checkpoint_path else []
 
-    def _save_position(self, job):
+    @staticmethod
+    def _checkpoint_key(job):
+        # Include the run ID to keep concurrent scans of identical criteria independent.
+        return (job["provider_id"], job["group"], job["query"], job["filters"],
+                job["low"], job["high"], job["id"])
+
+    def _save_position(self, job, *, terminal_status=None):
         if not self.checkpoint_path:
             return
-        records = self._checkpoints()
-        kept = [row for row in records if row["id"] != job["id"]]
-        if self._public(job)["can_resume"]:
-            record = {key: job[key] for key in ("id", "provider_id", "group", "query", "filters", "low",
-                                                "high", "completed_ranges", "scanned_headers", "status")}
-            kept.insert(0, {**record, "updated_at": time.time()})
-        if kept != records:
-            _atomic_text_write(self.checkpoint_path, json.dumps(kept[:10], separators=(",", ":")))
+        # Serialize read/modify/replace across jobs. Only copy mutable scan state
+        # under the status lock. A record's coverage and matches are one snapshot.
+        with self.checkpoint_lock:
+            with self.lock:
+                state = self._public({**job, "status": terminal_status or "cancelled"})
+                record = None
+                if state["can_resume"]:
+                    record = {key: job[key] for key in ("id", "provider_id", "group", "query", "filters",
+                              "low", "high", "completed_ranges", "scanned_headers", "reached_date_limit")}
+                    record.update(matches=list(job["matches"]), match_keys=list(job["match_keys"]),
+                                  match_headers=job["match_headers"], position_only=bool(job.get("position_only")),
+                                  ignore_date_boundary=bool(job.get("ignore_date_boundary")),
+                                  status=terminal_status or "cancelled", updated_at=time.time())
+            records = self._checkpoints()
+            key = self._checkpoint_key(job)
+            kept = [row for row in records if self._checkpoint_key(row) != key]
+            if record:
+                kept.insert(0, record)
+            if record or len(kept) != len(records):
+                _atomic_text_write(self.checkpoint_path, json.dumps(kept[:10], separators=(",", ":")))
 
     def resumable(self, provider_id, group):
+        records = self._checkpoints()
         with self.lock:
             candidates = [job for job in self.jobs.values() if job["provider_id"] == provider_id
                           and job["group"] == group and self._public(job)["can_resume"]]
-            for row in self._checkpoints():
+            for row in records:
                 if row["id"] not in self.jobs and row["provider_id"] == provider_id and row["group"] == group:
-                    candidates.append({**row, "position_only": True, "completed_at": row["updated_at"],
+                    candidates.append({**row, "position_only": row.get("position_only", "matches" not in row), "completed_at": row["updated_at"],
                                        "total_headers": row["high"] - row["low"] + 1})
             latest = max(candidates, key=lambda job: job["completed_at"], default=None)
             return self._public(latest) if latest else None
 
     def resume(self, job_id: str) -> dict[str, Any]:
+        records = self._checkpoints()
         with self.lock:
             job = self.jobs.get(job_id)
             if job is None:
-                row = next((r for r in self._checkpoints() if r["id"] == job_id), None)
+                row = next((r for r in records if r["id"] == job_id), None)
                 if not row:
                     raise ValueError("Search job not found")
                 self._prune()
                 if len(self.jobs) >= self.MAX_JOBS:
                     raise ValueError("Too many full-group searches are active")
                 job = self._new_job(job_id, row["provider_id"], row["group"], row["query"], row["filters"])
-                job.update(row, position_only=True, total_headers=row["high"] - row["low"] + 1)
+                job.update(row, position_only=row.get("position_only", "matches" not in row), match_keys=set(row.get("match_keys", [])), total_headers=row["high"] - row["low"] + 1)
             if not self._public(job)["can_resume"]:
                 raise ValueError("Search has no resumable scan")
             self.jobs[job_id] = job
             job["cancel_event"].clear()
+            if job.get("reached_date_limit"):
+                job.update(ignore_date_boundary=True, reached_date_limit=False)
             job.update(status="scanning", completed_at=0, error="", last_used=time.time())
             threading.Thread(target=self._run, args=(job_id, True), name=f"group-search-{job_id[:6]}", daemon=True).start()
             return self._public(job)
@@ -9618,7 +9704,10 @@ class GroupSearchManager:
         # Enough was found. Lanes finish the block they are reading, then stop.
         enough = threading.Event()
         age_days = int(filters.get("age_days", 0) or 0)
-        old_blocks = [0]
+        frontier = 0
+        old_streak = 0
+        date_blocks = {}
+        next_checkpoint = 0.0
         errors: list[BaseException] = []
         errors_lock = threading.Lock()
         cursor_lock = threading.Lock()
@@ -9666,6 +9755,7 @@ class GroupSearchManager:
                 except Exception: pass
 
         def worker():
+            nonlocal frontier, old_streak, next_checkpoint
             client: NntpClient | None = None
             acquired = False
             chunk = self.CHUNK_SIZE
@@ -9751,14 +9841,23 @@ class GroupSearchManager:
                         # Progress counts probed article-number positions, including
                         # unavailable numbers; no range is omitted or double counted.
                         job["scanned_headers"] += end - start + 1
-                        if age_days and self._block_is_older(dates, age_days):
-                            old_blocks[0] += 1
-                            if old_blocks[0] >= self.OLD_BLOCKS_TO_STOP:
-                                job["reached_date_limit"] = True
-                                enough.set()
+                        if age_days and not job.get("ignore_date_boundary"):
+                            date_blocks[end] = (start, self._block_is_older(dates, age_days))
+                            while frontier in date_blocks:
+                                lower, old = date_blocks.pop(frontier)
+                                frontier = lower - 1
+                                old_streak = old_streak + 1 if old else 0
+                                if old_streak >= self.OLD_BLOCKS_TO_STOP and frontier >= low:
+                                    job["reached_date_limit"] = True
+                                    enough.set()
+                        checkpoint = self.checkpoint_path and time.monotonic() >= next_checkpoint
+                        if checkpoint:
+                            next_checkpoint = time.monotonic() + 5
                         if job["match_headers"] >= self.MAX_MATCH_HEADERS:
                             job["reached_match_limit"] = True
                             enough.set()
+                    if checkpoint:
+                        self._save_position(job)
                     max_chunk = self.MAX_COMPRESSED_CHUNK_SIZE if used_compression else self.MAX_CHUNK_SIZE
                     growth = 4000 if used_compression else 1000
                     chunk = min(chunk, max_chunk)
@@ -9813,6 +9912,9 @@ class GroupSearchManager:
                                (total + self.CHUNK_SIZE - 1) // self.CHUNK_SIZE))
             with self.lock:
                 job.update({"low": low, "high": high, "total_headers": total, "workers": lanes})
+            frontier = high
+            # A restored interval has unknown age evidence and resets the streak.
+            date_blocks.update((end, (start, False)) for start, end in job["completed_ranges"])
             if total:
                 pending = list(reversed(self._subtract_ranges(low, high, job["completed_ranges"])))
             threads = [threading.Thread(target=worker, name=f"group-scan-{job_id[:6]}-{i}", daemon=True)
@@ -9827,13 +9929,17 @@ class GroupSearchManager:
                 with self.lock: job["error"] = str(exc)
         finally:
             with self.lock:
+                if job["scanned_headers"] == job["total_headers"]:
+                    job["reached_date_limit"] = False
+                status = "cancelled" if cancel_event.is_set() else status
+            try:
+                self._save_position(job, terminal_status=status)
+            except OSError as exc:
+                DIAGNOSTICS.event("error", "search", f"Could not save search position: {exc}", group=group)
+            with self.lock:
                 job["clients"].clear()
-                job["status"] = "cancelled" if cancel_event.is_set() else status
+                job["status"] = status
                 job["completed_at"] = time.time()
-                try:
-                    self._save_position(job)
-                except OSError as exc:
-                    DIAGNOSTICS.event("error", "search", f"Could not save search position: {exc}", group=group)
 
     def status(self, job_id: str) -> dict[str, Any]:
         with self.lock:
@@ -9951,8 +10057,8 @@ class GroupSearchManager:
             with job["grouping_lock"]:
                 with self.lock:
                     new_matches = job["matches"][job["grouped_watermark"]:]
-                    completed = job["status"] == "completed"
                     public = self._public(job)
+                    completed = job["status"] == "completed" and not public["can_resume"]
                     job["last_used"] = time.time()
                 if new_matches:
                     self._refresh_groups(job, new_matches)
@@ -17641,7 +17747,7 @@ class ThumbnailChannels:
 
     def __init__(self) -> None:
         self.cond = threading.Condition()
-        # Channel name -> last use, and job name -> None while it runs, then its answer.
+        # Each job holds its submission token until its answer is ready.
         self.channels: dict[str, dict[str, Any]] = {}
         self.workers = ThreadPoolExecutor(max_workers=PREVIEW_WORKER_COUNT, thread_name_prefix="thumb-channel")
 
@@ -17649,35 +17755,46 @@ class ThumbnailChannels:
         now = time.monotonic()
         for key in [k for k, v in self.channels.items() if k != name and now - v["used"] > self.IDLE_SECONDS]:
             self.channels.pop(key)["jobs"].clear()
+            self.cond.notify_all()
         channel = self.channels.setdefault(name, {"used": now, "jobs": {}})
         channel["used"] = now
         while len(self.channels) > self.MOST_CHANNELS:
             self.channels.pop(min((k for k in self.channels if k != name), key=lambda k: self.channels[k]["used"]))["jobs"].clear()
+            self.cond.notify_all()
         return channel
 
     def start(self, name: str, jobs: list[Any]) -> list[str]:
         """Start jobs and return the names of those there is no room for."""
-        refused, ready = [], []
+        validated = []
+        for job in jobs:
+            if not isinstance(job, dict) or not job.get("id") or not isinstance(job.get("request"), dict):
+                raise ValueError("Invalid thumbnail request")
+            validated.append((str(job["id"])[:40], job["request"]))
+        refused, installed = [], []
         with self.cond:
-            channel = self._open(name)
-            for job in jobs:
-                key, request = str(job.get("id") or "")[:40], job.get("request")
-                if not key or not isinstance(request, dict):
-                    raise ValueError("Invalid thumbnail request")
-                if key in channel["jobs"]:
-                    continue
-                if len(channel["jobs"]) >= self.MOST_JOBS:
-                    refused.append(key)
-                    continue
-                channel["jobs"][key] = None
-                ready.append((key, request))
-        for key, request in ready:
-            self.workers.submit(self._run, channel["jobs"], key, request)
+            entries = self._open(name)["jobs"]
+            try:
+                for key, request in validated:
+                    if key in entries:
+                        continue
+                    if len(entries) >= self.MOST_JOBS:
+                        refused.append(key)
+                        continue
+                    token = object()
+                    entries[key] = token
+                    installed.append(key)
+                    self.workers.submit(self._run, entries, key, token, request)
+            except BaseException:
+                for key in installed:
+                    del entries[key]
+                self.cond.notify_all()
+                raise
         return refused
 
-    def _run(self, jobs: dict[str, Any], key: str, request: dict[str, Any]) -> None:
-        if key not in jobs:
-            return  # nobody wants it any more
+    def _run(self, jobs, key, token, request):
+        with self.cond:
+            if jobs.get(key) is not token:
+                return
         path = "/api/thumbnail/image"
         try:
             # Background previews watch their own connection, so they keep the single request.
@@ -17690,7 +17807,7 @@ class ThumbnailChannels:
         except Exception as exc:
             status, reply = _unexpected_error_reply(path, exc)
         with self.cond:
-            if key in jobs:
+            if jobs.get(key) is token:
                 jobs[key] = {"id": key, "status": status, "data": reply}
                 self.cond.notify_all()
 
@@ -17702,7 +17819,7 @@ class ThumbnailChannels:
             jobs = channel["jobs"]
             while True:
                 lost = [key for key in map(str, wanted) if key not in jobs]
-                done = [item for item in jobs.values() if item is not None]
+                done = [item for item in jobs.values() if isinstance(item, dict)]
                 left = deadline - time.monotonic()
                 if done or lost or left <= 0 or not jobs:
                     channel["used"] = time.monotonic()
@@ -17714,6 +17831,7 @@ class ThumbnailChannels:
             channel = self._open(name)
             for key in keys:
                 channel["jobs"].pop(str(key), None)
+            self.cond.notify_all()
 
 
 THUMBNAIL_CHANNELS = ThumbnailChannels()
@@ -17725,16 +17843,55 @@ class AppHandler(SimpleHTTPRequestHandler):
     # Longer than Chromium keeps an unused connection, so the browser closes first.
     IDLE_SECONDS = 360.0
 
+    UPLOAD_SECONDS = 60.0
+
     def handle_one_request(self):
         self.connection.settimeout(self.IDLE_SECONDS)
         super().handle_one_request()
 
+    def handle_expect_100(self):
+        # BaseHTTPRequestHandler calls this before our length validation.
+        self._expect_continue = True
+        return True
+
     def parse_request(self):
-        ok = super().parse_request()
-        # Only waiting for the next request is limited. Uploads, long answers and
-        # paused videos may take as long as they need.
-        self.connection.settimeout(None)
-        return ok
+        self._expect_continue = False
+        if not super().parse_request():
+            return False
+        lengths = self.headers.get_all("Content-Length", [])
+        path = urllib.parse.urlsplit(self.path).path
+        limit = {"/api/update/install": 150 * 1024 * 1024,
+                 "/api/nzb/import": 100 * 1024 * 1024, "/api/nzb/inspect": 100 * 1024 * 1024,
+                 "/api/config/restore": 25_000_000}.get(path, 2_000_000)
+        error = None
+        if self.headers.defects or "Transfer-Encoding" in self.headers or len(lengths) > 1:
+            error = (400, "Ambiguous request framing")
+        elif lengths and not re.fullmatch(r"[0-9]+", lengths[0]):
+            error = (400, "Invalid Content-Length")
+        elif self.command == "POST" and not lengths:
+            error = (411, "Content-Length required")
+        else:
+            digits = lengths[0].lstrip("0") if lengths else ""
+            if len(digits) > len(str(limit)) or int(digits or 0) > limit:
+                error = (413, "Request is too large")
+            elif digits and self.command != "POST":
+                error = (400, "Unexpected request body")
+        if error:
+            self.close_connection = True
+            self.send_error(*error)
+            return False
+        if self._expect_continue and not super().handle_expect_100():
+            return False
+        self._body_length = int(digits or 0)
+        if self._body_length:
+            self._upload_deadline = time.monotonic() + self.UPLOAD_SECONDS
+            self._close_after_body = self.close_connection
+            # Returning early from a handler leaves an unread body on this socket.
+            self.close_connection = True
+            self.connection.settimeout(self.UPLOAD_SECONDS)
+        else:
+            self.connection.settimeout(None)
+        return True
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(STATIC_DIR), **kwargs)
@@ -17837,12 +17994,29 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return None
             raise
 
-    def _body_json(self, max_bytes: int = 2_000_000) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or 0)
-        if length > max(1, int(max_bytes)):
+    def _read_upload(self, max_bytes):
+        remaining = self._body_length
+        if remaining > max_bytes:
+            self.close_connection = True
             raise ValueError("Request is too large")
-        raw = self.rfile.read(length) if length else b"{}"
-        return json.loads(raw.decode("utf-8"))
+        raw = bytearray()
+        while remaining:
+            timeout = self._upload_deadline - time.monotonic()
+            if timeout <= 0:
+                raise TimeoutError("Upload deadline exceeded")
+            self.connection.settimeout(timeout)
+            chunk = self.rfile.read1(min(remaining, 64 * 1024))
+            if not chunk:
+                raise ValueError("Incomplete request body")
+            raw.extend(chunk)
+            remaining -= len(chunk)
+        if self._body_length:
+            self.close_connection = self._close_after_body
+            self.connection.settimeout(None)
+        return raw
+
+    def _body_json(self, max_bytes: int = 2_000_000) -> dict[str, Any]:
+        return json.loads((self._read_upload(max_bytes) or b"{}").decode("utf-8"))
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -19595,11 +19769,11 @@ class AppHandler(SimpleHTTPRequestHandler):
         filename = media.get("filename") or f"preview.{media.get('extension', 'bin')}"
         filename = re.sub(r"[^A-Za-z0-9._ -]+", "_", filename).strip() or "preview.bin"
         full_token = preview_cache_token(provider, group, segments, media)
-        cached = cached_preview_result(full_token, filename, media)
-        if cached:
-            return self._json(200, cached)
         settings = current_settings()
         max_mb = max(10, min(4096, int(settings.get("preview_limit_mb", DEFAULT_PREVIEW_LIMIT_MB))))
+        cached = cached_preview_result(full_token, filename, media, max_mb * 1024 * 1024)
+        if cached:
+            return self._json(200, cached)
         preload = bool(data.get("preload"))
         try:
             watch = cancel_check.watch_disconnect(self.connection) if cancel_check is not None else nullcontext()
@@ -19801,13 +19975,10 @@ class AppHandler(SimpleHTTPRequestHandler):
             raise ValueError("Choose a provider before importing an NZB")
         provider_by_id(provider_id)
         name = safe_download_name(urllib.parse.unquote(self.headers.get("X-Filename", "Imported.nzb")) or "Imported.nzb")
-        try:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-        except ValueError:
-            length = 0
+        length = self._body_length
         if length <= 0 or length > 100 * 1024 * 1024:
             raise ValueError("NZB file must be between 1 byte and 100 MB")
-        raw = self.rfile.read(length)
+        raw = self._read_upload(100 * 1024 * 1024)
         parsed = parse_nzb_bytes(raw, name)
         parsed["source_name"] = name
         token = _nzb_inspect_store(parsed, name)
@@ -19940,13 +20111,10 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not provider_id:
             raise ValueError("Choose a provider before importing an NZB")
         name = safe_download_name(urllib.parse.unquote(self.headers.get("X-Filename", "Imported.nzb")) or "Imported.nzb")
-        try:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-        except ValueError:
-            length = 0
+        length = self._body_length
         if length <= 0 or length > 100 * 1024 * 1024:
             raise ValueError("NZB file must be between 1 byte and 100 MB")
-        raw = self.rfile.read(length)
+        raw = self._read_upload(100 * 1024 * 1024)
         return self._json(200, DOWNLOAD_MANAGER.add_nzb(provider_id, name, raw))
 
     def downloads_control_api(self, data: dict[str, Any]):
@@ -20496,10 +20664,10 @@ class AppHandler(SimpleHTTPRequestHandler):
         valid_setup_name = (low_name.startswith("newzdeck") or low_name.startswith("usenetbrowser")) and "setup" in low_name and low_name.endswith(".exe")
         if not valid_setup_name:
             raise ValueError("Select a NewzDeck Setup.exe update package")
-        length = int(self.headers.get("Content-Length", "0") or 0)
+        length = self._body_length
         if length <= 0 or length > 150 * 1024 * 1024:
             raise ValueError("Update package is empty or too large")
-        raw = self.rfile.read(length)
+        raw = self._read_upload(150 * 1024 * 1024)
         if len(raw) != length or raw[:2] != b"MZ":
             raise ValueError("The selected file is not a valid Windows executable package")
         UPDATE_DIR.mkdir(parents=True, exist_ok=True)
