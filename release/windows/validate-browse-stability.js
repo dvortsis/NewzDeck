@@ -1216,6 +1216,179 @@ async function workspaceAuditFixture(makeImage) {
   return { ...coverage, viewport: [innerWidth, innerHeight] };
 }
 
+async function wave2aFixture(makeImage) {
+  const check = (condition, message) => { if (!condition) throw Error(message); };
+  const equal = (actual, expected, message) =>
+    check(JSON.stringify(actual) === JSON.stringify(expected), message + ' • ' + JSON.stringify(actual));
+  const turn = () => new Promise(resolve => setTimeout(resolve, 0));
+  const pending = new Map();
+  function hold(route) {
+    let resolve, reject, requested;
+    const response = new Promise((yes, no) => { resolve = yes; reject = no; });
+    const request = new Promise(yes => { requested = yes; });
+    const queue = pending.get(route) || [];
+    queue.push(payload => { requested(payload); return response; });
+    pending.set(route, queue);
+    return {resolve, reject, request};
+  }
+  api = async (route, payload) => {
+    const next = pending.get(route)?.shift();
+    if (next) return next(payload);
+    if (route === '/api/providers') return {providers: state.providers};
+    if (route === '/api/providers/save') return {provider: payload};
+    return {};
+  };
+  const show = {id:'series', title:'Series', kind:'tv', seasons:[{season_number:1, episodes:[{episode_number:2}]}]};
+  state.automation = {library:[show]};
+  openManualMediaImport(show);
+  const source = $('manualImportSource');
+  const folder = name => { source.value = name; source.dispatchEvent(new Event('input')); };
+  const previewRoute = '/api/automation/manual-import/preview';
+  const previewA = hold(previewRoute), previewB = hold(previewRoute);
+  folder('Folder A');
+  const inspectA = $('manualImportInspect').onclick();
+  folder('Folder B');
+  check($('manualImportCommit').disabled, 'Editing invalidates Commit');
+  const inspectB = $('manualImportInspect').onclick();
+  const accepted = await previewB.request;
+  equal(accepted, {item_id:'series',source_folder:'Folder B',season:1,episode:null}, 'Accepted preview selection');
+  previewB.resolve({ok:true,can_import:true,files_found:2}); await inspectB;
+  const previewHtml = $('manualImportPreview').innerHTML;
+  previewA.resolve({ok:false,reason:'old folder'}); await inspectA;
+  check(!$('manualImportCommit').disabled && $('manualImportPreview').innerHTML === previewHtml, 'Only B enables Commit');
+  source.value = 'Unreviewed';
+  const start = hold('/api/automation/manual-import/start');
+  const commit = $('manualImportCommit').onclick();
+  equal(await start.request, accepted, 'Commit sends the accepted preview verbatim');
+  start.reject(Error('fixture end')); await commit; closeManualMediaImport();
+
+  state.providers = ['A','B'].map(id => ({id,name:id,host:id+'.example',connections:4}));
+  state.providerId = 'A'; renderProviderSelect(); els.providerSelect.value = 'A';
+  state.selectedGroup = 'alt.A'; state.articles = [makeImage(1)];
+  editProvider('B');
+  await els.providerForm.onsubmit({preventDefault(){}});
+  equal([state.providerId,els.providerSelect.value,state.selectedGroup,state.articles[0].message_id],
+    ['A','A','alt.A','<fixture-1@test>'], 'Saving provider B preserves the A workspace');
+  editProvider('A');
+  const testA = hold('/api/providers/test'), testB = hold('/api/providers/test');
+  const testingA = $('testProviderBtn').onclick();
+  $('providerHost').value = 'B.example'; $('providerHost').dispatchEvent(new Event('input',{bubbles:true}));
+  check(els.providerTestResult.classList.contains('hidden'), 'Editing invalidates the provider test');
+  const testingB = $('testProviderBtn').onclick();
+  testB.resolve({latency_ms:42,capabilities:[]}); await testingB;
+  testA.reject(Error('A failed')); await testingA;
+  check(els.providerTestResult.textContent.includes('B.example') && els.providerTestResult.textContent.includes('42'), 'Latest tested host and latency');
+
+  // Change provider before the initial paint yield finishes, including a filename probe and a complete set.
+  els.contentFilter.value='all';
+  const packageItems=[makeImage(20,'set.rar'),makeImage(21,'set.par2')];
+  packageItems.forEach(article=>delete article.group);
+  state.binarySetGroups=new Map([['set',{health:{queueReady:true},displayTitle:'Reviewed set',members:packageItems.map(a=>({a}))}]]);
+  const unresolved={...makeImage(22),media:null,unknown_inspection:{can_queue:true}};
+  delete unresolved.group;
+  const probe=hold('/api/articles/resolve-names'), pack=hold('/api/downloads/add'), loose=hold('/api/downloads/add');
+  const preparing=downloadItems([...packageItems,unresolved]);
+  els.providerSelect.value='B';els.providerSelect.onchange();state.binarySetGroups.clear();
+  const probeBody=await probe.request;
+  equal([probeBody.provider_id,probeBody.group,probeBody.items[0].client_key],['A','alt.A',articleKey(unresolved)],'Filename probe retains provider, group and item');
+  probe.resolve({results:[{client_key:articleKey(unresolved),resolved:true,media:{filename:'found.jpg',kind:'image'}}]});
+  const packBody=await pack.request;
+  check(packBody.items.length===2 && packBody.items.every(row=>row.source==='browser_set'&&row.collection_name==='Reviewed set'&&row.collection_id===packBody.items[0].collection_id),'Package retains its reviewed membership');
+  pack.resolve({added:packBody.items});
+  const looseBody=await loose.request;
+  equal([looseBody.provider_id,looseBody.group,looseBody.items[0].media.filename],['A','alt.A','found.jpg'],'Resolved filename belongs to original queue submission');
+  loose.resolve({added:looseBody.items}); await preparing;
+  els.providerSelect.value='A';els.providerSelect.onchange();state.selectedGroup='alt.A';
+
+  const articles = Array.from({length:13}, (_, i) => {const article=makeImage(i+1);delete article.group;return article;});
+  const addA = hold('/api/downloads/add'), addB = hold('/api/downloads/add');
+  const queueing = downloadItems(articles);
+  const first = await addA.request;
+  state.favorites = new Set(['alt.shared']);
+  const watchA = hold('/api/groups/watch-favorites'), watchB = hold('/api/groups/watch-favorites');
+  const watchingA = refreshTrackedGroupStatus({quiet:false});
+  els.providerSelect.value = 'B'; els.providerSelect.onchange();
+  state.groups = [{name:'alt.shared'}];
+  const watchingB = refreshTrackedGroupStatus({quiet:false});
+  watchB.resolve({groups:[{name:'alt.shared',high:22,warmed:false}]}); await watchingB;
+  watchA.resolve({groups:[{name:'alt.shared',high:11,warmed:true}],watching:true}); await watchingA;
+  equal([state.providerId,state.groups[0].high,trackedStatusFor('alt.shared').warmed,favoritesWatchFollowUp],['B',22,false,null],'Favorites follow active provider');
+  state.selectedItems.set(articles[0].message_id,makeImage(1));
+  addA.resolve({added:first.items});
+  const second = await addB.request;
+  addB.resolve({added:second.items}); await queueing;
+  equal([first.provider_id,second.provider_id,first.group,second.group],['A','A','alt.A','alt.A'],'Every batch retains its original provider and group');
+  equal([...first.items,...second.items].map(i=>i.client_key),articles.map(articleKey),'Every selected item queued exactly once');
+  check(state.selectedItems.has(articles[0].message_id),'Completion preserves the new provider selection');
+
+  const discover = {tmdb_id:2,title:'Discover B',kind:'movie'};
+  const searchA = hold('/api/discover/releases/search'), searchB = hold('/api/automation/releases/search');
+  const searchingA = openDiscoverReleaseSearch(discover);
+  const searchingB = openReleaseSearch(show.id,1,2);
+  const release = {title:'Episode 2',accepted:true,item_id:show.id,season:1,episode:2};
+  searchB.resolve({releases:[release]}); await searchingB;
+  searchA.resolve({releases:[{title:'Wrong release'}]}); await searchingA;
+  const grab = hold('/api/automation/releases/grab');
+  document.querySelector('[data-grab-release]').click();
+  const grabbed = await grab.request;
+  equal([$('releaseSearchTitle').textContent,grabbed.title,grabbed.item_id,grabbed.season,grabbed.episode],
+    ['Series · S01E02','Episode 2','series',1,2],'Rendered heading and Grab target');
+  const closing = hold('/api/automation/releases/search');
+  const searching = openReleaseSearch(show.id,1,3);
+  $('releaseSearchClose').click();
+  const closedBody = $('releaseSearchBody').innerHTML;
+  closing.reject(Error('late failure')); await searching;
+  check($('releaseSearchBody').innerHTML === closedBody, 'Closed release search drops stale errors');
+
+  const person = hold('/api/discover/person'), title = hold('/api/discover/detail');
+  const loadingPerson = openDiscoverPerson(1), loadingTitle = openDiscoverDetail(discover);
+  title.resolve({item:discover}); await loadingTitle;
+  person.resolve({person:{name:'Old person'}}); await loadingPerson;
+  equal([$('discoverDetailTitle').textContent,state.discoverCurrentDetail.tmdb_id,state.discoverPersonReturn],
+    ['Discover B',2,null], 'Current Discover title and back destination');
+  const preference = hold('/api/discover/preference');
+  const likeButton = $('discoverLikeBtn');
+  likeButton.click(); preference.resolve({}); await turn();
+  check(likeButton.textContent === 'More like this', 'Like updates its captured button after awaiting');
+  closeDiscoverDetail();
+  for(let id=0;id<100;id++)storeDiscoverDetail('movie:'+id,{id});
+  discoverCachedDetail({kind:'movie',tmdb_id:1});
+  storeDiscoverDetail('movie:100',{id:100});
+  check(state.discoverDetailCache.size===100 && state.discoverDetailCache.has('movie:1') && !state.discoverDetailCache.has('movie:0'),'Cache evicts the least recently used detail');
+  state.discoverDetailCache.get('movie:1').expires=0;
+  discoverCachedDetail(discover);
+  check(!state.discoverDetailCache.has('movie:1'),'Cache removes expired details on access');
+
+  state.activeView='downloads';
+  const history=(scope,offset=0)=>hold('/api/downloads?scope='+scope+'&limit=50&offset='+offset);
+  const done=history('completed'), failed=history('failed');
+  const filter=name=>document.querySelector('[data-download-filter="'+name+'"]').click();
+  const snapshot=(scope,id,seq,more=false)=>({jobs:[{id,name:id,status:scope}],snapshot_seq:seq,view:{scope,has_more:more,total:2,returned:1}});
+  filter('completed'); filter('failed');
+  failed.resolve(snapshot('failed','failed-one',4,true)); await turn();
+  done.resolve(snapshot('completed','completed-one',5)); await turn();
+  const more=history('failed',1);
+  document.querySelector('[data-download-history-more]').click();
+  await more.request; more.resolve(snapshot('failed','failed-two',6)); await turn();
+  equal([state.downloadFilter,state.downloadHistoryOffset,state.downloadSnapshot.jobs.map(j=>j.id),state.downloadHistoryByFilter.completed],
+    ['failed',1,['failed-one','failed-two'],[]],'Load more paginates Failed only');
+
+  const oldSnapshot=history('failed',1), loadingOld=loadDownloads();
+  oldSnapshot.resolve(snapshot('failed','stale-backend-row',3)); await loadingOld;
+  equal(state.downloadHistoryLoaded.map(j=>j.id),['failed-one','failed-two'],'Earlier backend snapshot leaves the cache intact');
+
+  state.selectedGroup='alt.tick'; state.articlePaging={page:1,page_count:1};renderArticleSummary();
+  setMainView('browse'); await new Promise(requestAnimationFrame);
+  check(browseLiveTickAllowed() && browseLiveTick!==null,'Returning to Browse arms its status tick');
+  setMainView('downloads');
+  check(!browseLiveTickAllowed() && browseLiveTick===null,'Leaving Browse cancels its status tick');
+  setMainView('browse'); setMainView('downloads'); await new Promise(requestAnimationFrame);
+  check(!browseLiveTickAllowed() && browseLiveTick===null,'Deferred Browse entry cannot rearm a hidden tick');
+  setMainView('browse'); await new Promise(requestAnimationFrame);
+  check(browseLiveTickAllowed() && browseLiveTick!==null,'Second Browse visit resumes its status tick');
+  return 'Passed';
+}
+
 async function runBrowserFixture(executable, fixtureFunctionCall, {
   portable = false, blockedStorage = false, windowSize = '1600,1000', viewport, screenshots, accessibility
 } = {}) {
@@ -1325,6 +1498,7 @@ if (require.main === module) {
       .then(async result => ({ ...result, automaticPages: await runBrowserFixture(browser, `(${phase6Fixture})(${image})`, { portable: true, blockedStorage: true }) }))
       .then(async result => ({ ...result, workspaceAudit: await runBrowserFixture(browser,
         `(${workspaceAuditFixture})(${image})`, { windowSize: '1024,820' }) }))
+      .then(async result => ({ ...result, wave2a: await runBrowserFixture(browser, `(${wave2aFixture})(${image})`) }))
       .then(result => console.log(JSON.stringify(result)))
       .catch(error => {
         console.error(error);

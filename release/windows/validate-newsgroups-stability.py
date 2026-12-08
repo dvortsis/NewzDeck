@@ -3231,6 +3231,18 @@ def f5_jump_date_large_range():
 
 
 @test
+def f5_jump_date_dst():
+    client = fx.Client(S, fx.FakeProvider(row=f5_date_row))
+    # Denver clocks advance on March 9. Compare consecutive local day ends in UTC.
+    for date, offset, utc_end in [('2025-03-08', 420, '2025-03-09T06:59:59+00:00'),
+                                  ('2025-03-09', 360, '2025-03-10T05:59:59+00:00')]:
+        status, jump = client.post('/api/group/jump-date', dict(provider_id='p', group=client.group,
+                                                               date=date, tz_offset_minutes=offset))
+        expected = int(S.datetime.fromisoformat(utc_end).timestamp()) - 1735689600
+        check(status == 200 and jump['article'] == expected, (date, jump))
+
+
+@test
 def f5_jump_date_boundaries():
     provider = fx.FakeProvider(high=1000, row=f5_date_row)
     client = fx.Client(S, provider)

@@ -647,7 +647,7 @@ async function resumeSearch(){
   const label = prop({}, 'textContent', 'label'), metrics = prop({}, 'textContent', 'metrics');
   const chip = prop(prop({ children: [label, metrics] }, 'className', 'className'), 'title', 'title');
   let chipShown = true, lookups = 0, batchFull = false, hasNext = true, downloading = false, connections = 5;
-  const state = { selectedGroup: 'alt.one', providerId: 'p', searchMode: false, articles: { length: 1200 }, thumbActive: 0, thumbQueue: [],
+  const state = { activeView: 'browse', selectedGroup: 'alt.one', providerId: 'p', searchMode: false, articles: { length: 1200 }, thumbActive: 0, thumbQueue: [],
     continuousLoading: false, smartBinaryPending: false, browseStopped: false, continuousMode: true, browseRequestsInFlight: 0 };
   const summary = { html: '', writes: 0, get innerHTML() { return this.html; }, set innerHTML(v) { this.html = v; this.writes++; }, classList: { remove() {} } };
   const ctx = { state, ...time, document: { hidden: false }, els: { articleSummary: summary, articlesList: { classList: { add() {} } } },
@@ -871,7 +871,38 @@ async function favoritesWatch(){
   assert(select.indexOf('await loadArticles({page:1,append:false,refresh:true})')<warmAt,'clicking the open group still refreshes');
 }
 
+async function pollRecovery(){
+  let now=0,timer,callback;
+  const requests=[],state={groupSearchJob:{id:'running',status:'scanning'}};
+  const els={entireGroupSearchStatus:{},startEntireGroupSearchBtn:{classList:{remove(){}}}};
+  const ctx={state,els,Date:{now:()=>now},setInterval:fn=>{callback=fn;return ++timer},
+    clearInterval(){},toast(){},renderEntireGroupSearchStatus(){},
+    api:(route,body)=>new Promise((resolve,reject)=>requests.push({route,body,resolve,reject}))};
+  timer=0;vm.createContext(ctx);
+  vm.runInContext(source('async function startEntireGroupSearch()', 'async function cancelEntireGroupSearch()'),ctx);
+  ctx.startEntireGroupSearchPolling();
+  for(const delay of [1500,3000,6000,12000,15000,15000]){
+    const before=requests.length,latest=requests.at(-1);
+    latest.reject(Error('temporary outage'));await new Promise(setImmediate);
+    assert.strictEqual(els.entireGroupSearchStatus.textContent,'Reconnecting…');
+    assert.strictEqual(els.startEntireGroupSearchBtn.disabled,false);
+    now+=delay-1;await callback();
+    assert.strictEqual(requests.length,before,'retry respects its backoff');
+    now++;void callback();
+    assert.strictEqual(requests.length,before+1,'retry occurs when the delay expires');
+  }
+  const stale=requests.at(-1);
+  await ctx.startEntireGroupSearch(); // The modal's Refresh status button.
+  requests.at(-1).resolve({search:{id:'running',status:'completed'}});await new Promise(setImmediate);
+  stale.resolve({search:{id:'running',status:'scanning'}});await new Promise(setImmediate);
+  assert.strictEqual(state.groupSearchJob.status,'completed');
+  assert.strictEqual(state.groupSearchPollTimer,null);
+  assert(requests.every(r=>r.route==='/api/group-search/status'&&r.body.id==='running'),'refresh reuses the job ID');
+}
+
 async function jumpDate(){
+  const priorZone=process.env.TZ;process.env.TZ='America/Denver';
+  try{
   const pages=[], notices=[], calls=[];
   const state={selectedGroup:'alt.one',providerId:'p',galleryGeneration:1,loadedPages:new Set(),
     articlePaging:{page:1,page_count:5,high:1500,low:1}};
@@ -894,12 +925,14 @@ async function jumpDate(){
   const [route,payload,options]=calls[0];
   assert.strictEqual(route,'/api/group/jump-date');
   assert.deepStrictEqual({...payload},{group:'alt.one',provider_id:'p',limit:300,anchor:1500,
-    direction:'newest',date:'2026-06-15',tz_offset_minutes:new Date().getTimezoneOffset(),browse_session:'visit'});
+    direction:'newest',date:'2026-06-15',tz_offset_minutes:360,browse_session:'visit'});
   assert.strictEqual(options.signal,'signal');
   finish({page:4});
   await pending;
   assert.deepStrictEqual(pages,[4]);
+  els.articleJumpDateInput.value='2026-11-01';
   const stale=ctx.jumpToBrowseDate();
+  assert.strictEqual(calls.at(-1)[1].tz_offset_minutes,420,'use the offset after the fall transition that day');
   state.selectedGroup='alt.two';
   ctx.updateArticlePaging();
   assert.strictEqual(els.articleJumpDateInput.value,'');
@@ -910,6 +943,7 @@ async function jumpDate(){
   state.searchMode=true;
   ctx.updateArticlePaging();
   assert(els.articleJumpDateWrap.classList.hidden);
+  }finally{if(priorZone===undefined)delete process.env.TZ;else process.env.TZ=priorZone}
 }
 
-jumpDate().then(favoritesWatch).then(resumeSearch).then(streamNames).then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
+jumpDate().then(pollRecovery).then(favoritesWatch).then(resumeSearch).then(streamNames).then(archiveAvailabilityAndNames).then(archiveWarming).then(thumbnailChannel).then(videoFrames).then(() => console.log('PASS: Newsgroups page behavior'), e => { console.error(e); process.exitCode = 1; });
