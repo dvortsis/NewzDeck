@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { runBrowserFixture } = require('./validate-browse-stability.js');
+const { browserCommand, runBrowserFixture } = require('./validate-browse-stability.js');
 
 async function layoutFixture() {
   const check = (ok, message) => { if (!ok) throw Error(`${innerWidth}x${innerHeight}: ${message}`); };
@@ -93,6 +93,7 @@ async function layoutFixture() {
     const after = pinned('saveProviderBtn').bottom;
     metrics.providerFooterClearance = $('providerModal').firstElementChild.getBoundingClientRect().bottom - after;
 
+    check(metrics.providerFooterClearance > 0, 'Provider footer clearance');
     const previous = calls.length;
     $('saveProviderBtn').click();
     for (let i = 0; i < 60 && $('saveProviderBtn').disabled; i++) await frame();
@@ -205,6 +206,12 @@ async function layoutFixture() {
     metrics.articleListHeight = list.height;
     metrics.previewHeight = document.querySelector('.preview-pane').getBoundingClientRect().height;
     check(list.height >= 150, 'Article list height ' + list.height);
+    state.searchMode = false;
+    state.articlePaging.mode = 'browse';
+    updateArticlePaging();
+    pinned('browseModeSelect');
+    metrics.browseArticleListHeight = pinned('articlesList').height;
+    check(metrics.browseArticleListHeight >= 150, 'Article list height with browse position control');
   }
   return metrics;
 }
@@ -224,14 +231,24 @@ async function designFixture(runLayout) {
     return [...colors.getImageData(0, 0, 1, 1).data];
   }
   function luminance(color) {
-    return rgba(color).slice(0, 3).reduce((sum, value, i) => {
+    return color.slice(0, 3).reduce((sum, value, i) => {
       const channel = value / 255;
       return sum + [0.2126, 0.7152, 0.0722][i] * (channel <= 0.04045 ?
         channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
     }, 0);
   }
-  function contrast(first, second) {
-    const a = luminance(first), b = luminance(second);
+  function composite(front, back) {
+    const alpha = front[3] / 255;
+    return front.slice(0, 3).map((c,i) => c * alpha + back[i] * (1-alpha)).concat(255);
+  }
+  function surface(element) {
+    if (!element) return [255,255,255,255];
+    const color = rgba(getComputedStyle(element).backgroundColor);
+    return color[3] === 255 ? color : composite(color, surface(element.parentElement));
+  }
+  function contrast(first, second, backing = surface(root)) {
+    const background = composite(rgba(second), backing);
+    const a = luminance(composite(rgba(first), background)), b = luminance(background);
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   }
   function within(element, axis = 'both') {
@@ -310,6 +327,29 @@ async function designFixture(runLayout) {
       ['--accent','--panel2',4.5],['--accent2','--panel2',4.5]];
     const actionColor = values('--nz-accent-contrast') || '#06131b';
     const minimum = Math.min(contrast(actionColor, values('--accent')), contrast(actionColor, values('--accent2')));
+    const error = $('providerTestResult'), host = $('providerHost');
+    openAppDialog($('providerModal'));
+    editProvider(state.providers[0].id);
+    error.className = 'test-result error';
+    error.textContent = 'Connection failed';
+    host.focus();
+    const rendered = (element, label, property='color', threshold=4.5) => {
+      const style = getComputedStyle(element);
+      const ratio = contrast(style[property], style.backgroundColor, surface(element.parentElement));
+      if (ratio < threshold) problems.add(option.value+' '+label+' '+ratio.toFixed(2));
+    };
+    rendered(error,'provider test error');
+    rendered($('providerList').querySelector('.active b'),'selected provider');
+    const ring = getComputedStyle(host);
+    check(document.activeElement === host && ring.outlineStyle === 'solid' && parseFloat(ring.outlineWidth) >= 2,
+      `Host focus indicator (${option.value}, ${innerWidth}x${innerHeight}, active=${document.activeElement.id}, outline=${ring.outline}, inert=${!!host.closest('[inert]')})`);
+    rendered(host,'focus outline','outlineColor',3);
+    closeProviderModal();
+    openAppDialog($('mediaViewer'));
+    rendered($('viewerTitle'),'viewer overlay title');
+    rendered($('viewerCloseBtn'),'viewer overlay action');
+    $('mediaViewer').classList.add('hidden');
+    finishAppDialog($('mediaViewer'));
     const saveStyle = getComputedStyle($('settingsSaveBtn'));
     if (saveStyle.backgroundImage !== 'none' || contrast(saveStyle.color, saveStyle.backgroundColor) < 4.5)
       problems.add(`${option.value} rendered Save settings fill or contrast`);
@@ -380,6 +420,103 @@ async function designFixture(runLayout) {
   return record;
 }
 
+// Drive native keyboard activation and pointer hit-testing through Chromium.
+async function checkInteractions(socket) {
+  const evaluate = async expression => {
+    const {result,exceptionDetails} = await browserCommand(socket,'Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+    assert(!exceptionDetails, JSON.stringify(exceptionDetails));
+    return result.value;
+  };
+  const verify = async expression => {
+    const matched = await evaluate(`(async () => {
+      const deadline = performance.now() + 2000;
+      while (!(${expression}) && performance.now() < deadline)
+        await new Promise(requestAnimationFrame);
+      return !!(${expression});
+    })()`);
+    assert(matched, expression);
+  };
+  const key = async (name,shift=false) => {
+    const code={Enter:13,Escape:27,Tab:9,End:35}[name];
+    for(const type of ['keyDown','keyUp'])
+      await browserCommand(socket,'Input.dispatchKeyEvent',{type,key:name,code:name,windowsVirtualKeyCode:code,modifiers:shift?8:0,
+        ...(name==='Enter' && type==='keyDown' ? {text:'\r'} : {})});
+  };
+  const click = async selector => {
+    const point=await evaluate(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+    for(const type of ['mousePressed','mouseReleased'])
+      await browserCommand(socket,'Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+  };
+  await evaluate("setMainView('browse');$('settingsBtn').focus()");
+  for(const step of ['intro','folder','ready']){
+    await evaluate(`showWelcomeStep('${step}')`);
+    await verify("activeAppDialog()===$('welcomeModal') && !!$('settingsBtn').closest('[inert]')");
+    if(step==='intro'){
+      await evaluate(`const clip=document.createElement('div');
+        clip.style.cssText='position:relative;height:2px;overflow:hidden';
+        clip.innerHTML='<button style="position:absolute;top:50px">Clipped</button>';
+        $('welcomeLaterBtn').before(clip);
+        document.querySelector('#welcomeModal [data-close]').focus()`);
+      await key('Tab');
+      await verify("document.activeElement===$('welcomeLaterBtn')");
+      await evaluate("clip.remove()");
+    }
+    await evaluate("appDialogControls(activeAppDialog()).at(-1).focus()");
+    await key('Tab');
+    await verify("document.activeElement===appDialogControls(activeAppDialog())[0]");
+    await key('Tab',true);
+    await verify("document.activeElement===appDialogControls(activeAppDialog()).at(-1)");
+    await key('Escape');
+    await verify("!activeAppDialog() && document.activeElement===$('settingsBtn')");
+  }
+  await evaluate(`const transient=document.createElement('button'); document.body.append(transient);
+    transient.focus();openProviderModal();transient.remove();$('testProviderBtn').focus();
+    void askUser({title:'Continue?'});`);
+  await verify("document.activeElement===document.querySelector('.ask-dialog button')");
+  await key('Escape');
+  await verify("activeAppDialog()===$('providerModal') && document.activeElement===$('testProviderBtn')");
+  await evaluate("$('providerHost').value='';$('testProviderBtn').click()");
+  await verify("$('providerHost').getAttribute('aria-invalid')==='true' && $('providerHost').getAttribute('aria-describedby')==='providerTestResult' && !!$('providerTestResult').textContent");
+  await key('Escape');
+  await verify("document.activeElement===$('settingsBtn')");
+  await evaluate(`openAppDialog($('discoverDetailModal'));
+    renderDiscoverDetail({kind:'movie',title:'Movie',cast:[{tmdb_id:7,name:'Person'}]});
+    document.querySelector('[data-discover-person]').focus()`);
+  await verify("document.activeElement.matches('button[data-discover-person]')");
+  await key('Enter');
+  await verify("document.activeElement.id==='discoverPersonBack'");
+  await key('Enter');
+  await verify("document.activeElement.dataset.discoverPerson==='7'");
+  await key('Escape');
+  await evaluate(`(async()=>{state.selectedGroup='alt.test';state.groupSearchJob=null;openEntireGroupSearch();
+    window.fetch=async()=>new Response(JSON.stringify({items:[{id:'kept',name:'Saved query'}]}));
+    await loadSavedSearches();
+    window.fetch=async()=>new Response('{}',{status:503});await loadSavedSearches();await loadResumableSearch()})()`);
+  await verify("$('savedSearchSelect').options[1].value==='kept' && $('savedSearchRetry').checkVisibility()");
+  await evaluate(`window.fetch=async()=>new Response(JSON.stringify({items:[{id:'new',name:'Updated'}]}));$('savedSearchRetry').click()`);
+  await verify("$('savedSearchSelect').options[1].value==='new' && !$('savedSearchRetry').checkVisibility()");
+  await verify("$('resumeLookupRetry').checkVisibility()");
+  await evaluate(`window.fetch=async()=>new Response(JSON.stringify({search:{id:'resume-test',can_resume:true,status:'cancelled'}}));
+    $('resumeLookupRetry').click()`);
+  await verify("state.groupSearchJob?.id==='resume-test' && $('resumeEntireGroupSearchBtn').checkVisibility() && !$('resumeLookupRetry').checkVisibility()");
+  await key('Escape');
+  await evaluate(`window.fetch=async()=>new Response('{}');state.searchMode=false;
+    state.browserTabs=Array.from({length:20},(_,i)=>({id:'t'+i,group:'alt.long.tab.name.'+i,provider_id:state.providerId}));
+    state.activeBrowserTabId='t0';renderBrowserTabs();`);
+  const last='.browser-tab:last-of-type .browser-tab-main';
+  await verify("$('tabsNext').checkVisibility() && $('browserTabs').scrollLeft===0");
+  await browserCommand(socket,'Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  for(let i=0;i<30 && !await evaluate("els.browserTabs.scrollLeft+els.browserTabs.clientWidth>=els.browserTabs.scrollWidth-1");i++)
+    await click('#tabsNext');
+  await click(last);
+  await verify("state.activeBrowserTabId==='t19'");
+  await evaluate("state.activeBrowserTabId='t0';renderBrowserTabs();els.browserTabs.querySelector('button').focus()");
+  await key('End');
+  await key('Enter');
+  await verify("state.activeBrowserTabId==='t19'");
+}
+
 (async () => {
   const executable = process.env.NEWZDECK_BENCH_BROWSER;
   const output = process.env.NEWZDECK_DESIGN_SCREENSHOTS;
@@ -389,13 +526,14 @@ async function designFixture(runLayout) {
       directory: path.join(output, String(viewport[0])),
       labels: ['settings-black', 'settings-light', 'browse-night', 'discover-light', 'downloads-black', 'automation-light', 'diagnostics-night'],
     } : null;
-    const accessibility = viewport[0] === 1366 ? {
+    const accessibility = [1366,1280,1024,910].includes(viewport[0]) ? {
       screen: 'settings-black',
       named: [['dialog', 'Settings'], ['radio', 'Black'], ['radio', 'Sea Glass'], ['button', 'Save settings']],
       radios: 30,
     } : undefined;
     checks.push(await runBrowserFixture(executable, `(${designFixture})(${layoutFixture})`, {
       viewport, screenshots, accessibility, blockedStorage: true,
+      interaction: ['1280,720','1024,600','910,512'].includes(viewport.join()) ? checkInteractions : null,
     }));
     if (viewport[0] >= 910 && viewport[1] <= 768) {
       const portable = await runBrowserFixture(executable, `(${layoutFixture})()`, { viewport, portable: true });

@@ -27,6 +27,8 @@ tree = ast.parse(source)
 cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GroupSearchManager')
 helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('_multipart_signature', '_opaque_filename_mix', '_part_may_fit_size', '_post_fits_size', 'classify_nntp_failure')]
 class NntpError(RuntimeError): pass
+class ConnectionSlotBusy(TimeoutError): pass
+class NntpConnectionLost(RuntimeError): pass
 class BrowseSessionCancelled(RuntimeError): pass
 class Diagnostic:
     def provider_result(self, *a, **kw): pass

@@ -95,6 +95,22 @@ def process_use(pid):
         kernel.CloseHandle(handle)
 
 
+PLAN = {'auto': (1, 0.05), 'page': (2, 0.5), 'preview': (2, 0.3), 'thumbnail': (2, 0.2), 'channel': (2, 0.2), 'names': (1, 1), 'counters': (1, 20), 'archive': (1, 1), 'search': (1, 30)}
+CONNECTION_LIMIT = 20
+MAX_PAGE_SECONDS = 10
+
+
+def load_failures(success, errors, slow, peak):
+    failures = [f"no successful {op}" for op in PLAN if success.get(op, 0) < 1]
+    if sum(errors.values()) > sum(success.values()) * 0.01:
+        failures.append("error budget exceeded (1% of successful operations)")
+    if slow > MAX_PAGE_SECONDS:
+        failures.append(f"slowest page {slow:.2f}s exceeded {MAX_PAGE_SECONDS}s")
+    if peak > CONNECTION_LIMIT:
+        failures.append(f"provider peak {peak} exceeded {CONNECTION_LIMIT}")
+    return failures
+
+
 class Load:
     """Everything a busy person would do, repeated with new posts each time."""
 
@@ -187,9 +203,10 @@ class Load:
             if status != 200 or data['search']['status'] not in ('queued', 'scanning'):
                 break
             time.sleep(0.5)
-        state = data.get('search', {}).get('status')
         self.post('/api/group-search/cancel', {'id': job})
-        return (200 if state in ('completed', None) else 599), data
+        if status != 200:
+            return status, data
+        return (200 if data.get('search', {}).get('status') == 'completed' else 599), data
 
     def run(self, name, pause):
         while not self.stop.wait(pause):
@@ -201,7 +218,10 @@ class Load:
                 status, data = 0, f'{type(exc).__name__}: {exc}'
             took = time.perf_counter() - started
             with self.lock:
-                self.done[name] = self.done.get(name, 0) + 1
+                if self.stop.is_set():
+                    return
+                if status == 200:
+                    self.done[name] = self.done.get(name, 0) + 1
                 if name == 'page':
                     self.slow = max(self.slow, took)
                 # A busy or broken connection is expected now and then. The page asks again.
@@ -211,8 +231,7 @@ class Load:
                     self.detail.setdefault(key, str(data)[:300])
 
     def start(self):
-        plan = {'auto': (1, 0.05), 'page': (2, 0.5), 'preview': (2, 0.3), 'thumbnail': (2, 0.2), 'channel': (2, 0.2), 'names': (1, 1), 'counters': (1, 20), 'archive': (1, 1), 'search': (1, 30)}
-        for name, (count, pause) in plan.items():
+        for name, (count, pause) in PLAN.items():
             for _ in range(count):
                 threading.Thread(target=self.run, args=(name, pause), daemon=True).start()
 
@@ -233,12 +252,13 @@ def main():
             return named
         return parts[hash(target) % len(parts)]
     provider = fx.FakeProvider(delay=0.01, high=120_000, body=body)
-    child = subprocess.Popen([sys.executable, '-B', __file__, '--serve', json.dumps(provider.record(connections=20))],
+    child = subprocess.Popen([sys.executable, '-B', __file__, '--serve', json.dumps(provider.record(connections=CONNECTION_LIMIT))],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     hello = json.loads(child.stdout.readline())
     load = Load(hello['port'])
     load.start()
     rows, started, drops = [], time.monotonic(), 0
+    slowest_page = 0.0
     out = open(options.out, 'w', encoding='utf8') if options.out else None
     try:
         while time.monotonic() - started < options.minutes * 60:
@@ -249,7 +269,8 @@ def main():
                 provider.drop_all()
             with load.lock:
                 errors, slow, load.slow = dict(load.errors), load.slow, 0.0
-                total = sum(load.done.values())
+                slowest_page = max(slowest_page, slow)
+                total = sum(load.done.values()) + sum(errors.values())
             memory, handles = process_use(hello['pid'])
             child.stdin.write('stats\n')
             child.stdin.flush()
@@ -273,10 +294,14 @@ def main():
             child.wait()
         # Work that was still running may have written files while the child cleaned up.
         shutil.rmtree(hello['root'], ignore_errors=True)
+    with load.lock:
+        failures = load_failures(load.done, load.errors, max(slowest_page, load.slow), provider.peak)
+    for reason in failures:
+        print('FAIL', reason)
     settled = rows[len(rows) // 2:]
     third = max(1, len(settled) // 3)
-    failed = not settled
-    for name in ('memory_mb', 'handles', 'threads'):
+    failed = bool(failures) or not settled
+    for name in ('memory_mb', 'handles', 'threads') if settled else ():
         early = statistics.median(row[name] for row in settled[:third])
         late = statistics.median(row[name] for row in settled[-third:])
         growth = (late - early) / early * 100

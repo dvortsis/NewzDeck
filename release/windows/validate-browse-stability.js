@@ -1272,12 +1272,25 @@ async function wave2aFixture(makeImage) {
   editProvider('A');
   const testA = hold('/api/providers/test'), testB = hold('/api/providers/test');
   const testingA = $('testProviderBtn').onclick();
+  const status = els.providerTestResult;
+  check(status.textContent.includes('Testing') && status.textContent.includes('A.example'), 'Announce the host being tested');
   $('providerHost').value = 'B.example'; $('providerHost').dispatchEvent(new Event('input',{bubbles:true}));
-  check(els.providerTestResult.classList.contains('hidden'), 'Editing invalidates the provider test');
+  check(status.textContent === '' && status.className === 'test-result' &&
+    status.getAttribute('role') === 'status' && status.getAttribute('aria-live') === 'polite',
+    'Editing clears the test outcome and preserves the provider live region');
   const testingB = $('testProviderBtn').onclick();
   testB.resolve({latency_ms:42,capabilities:[]}); await testingB;
   testA.reject(Error('A failed')); await testingA;
   check(els.providerTestResult.textContent.includes('B.example') && els.providerTestResult.textContent.includes('42'), 'Latest tested host and latency');
+  for (const [id, value] of [['providerPort','119'], ['providerSsl',false], ['providerUsername','user'], ['providerPassword','password']]) {
+    status.textContent = 'Previous failure';
+    status.classList.add('error');
+    const field = $(id);
+    if (field.type === 'checkbox') field.checked = value;
+    else field.value = value;
+    field.dispatchEvent(new Event(field.type === 'checkbox' ? 'change' : 'input', {bubbles:true}));
+    check($('providerTestResult') === status && !status.textContent && status.className === 'test-result', id + ' clears stale status');
+  }
 
   // Change provider before the initial paint yield finishes, including a filename probe and a complete set.
   els.contentFilter.value='all';
@@ -1390,7 +1403,7 @@ async function wave2aFixture(makeImage) {
 }
 
 async function runBrowserFixture(executable, fixtureFunctionCall, {
-  portable = false, blockedStorage = false, windowSize = '1600,1000', viewport, screenshots, accessibility
+  portable = false, blockedStorage = false, windowSize = '1600,1000', viewport, screenshots, accessibility, interaction
 } = {}) {
   assert(executable, 'Set NEWZDECK_BENCH_BROWSER to a Chrome or Edge executable');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'newzdeck-browse-fixture-'));
@@ -1425,6 +1438,7 @@ async function runBrowserFixture(executable, fixtureFunctionCall, {
     socket = new WebSocket(endpoint);
     await once(socket, 'open');
     await browserCommand(socket, 'Page.enable');
+    await browserCommand(socket, 'Emulation.setFocusEmulationEnabled', { enabled: true });
     if (viewport) {
       await browserCommand(socket, 'Emulation.setDeviceMetricsOverride', {
         width: viewport[0], height: viewport[1], deviceScaleFactor: 1, mobile: false,
@@ -1449,6 +1463,7 @@ async function runBrowserFixture(executable, fixtureFunctionCall, {
     }, 45000);
     assert(!exceptionDetails, JSON.stringify(exceptionDetails));
     assert(result.value?.result, result.value?.error || 'Browser fixture did not initialize');
+    if (interaction) await interaction(socket);
     if (accessibility) {
       const { exceptionDetails: accessibilityError } = await browserCommand(socket, 'Runtime.evaluate', {
         expression: `window.reviewScreen(${JSON.stringify(accessibility.screen)})`, awaitPromise: true,

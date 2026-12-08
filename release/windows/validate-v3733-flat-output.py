@@ -64,7 +64,8 @@ with tempfile.TemporaryDirectory(prefix='nz3733-output-') as temp:
     dest=root/'video (3).mkv'
     os.link(source/'video.mkv',dest)
     plan={'video.mkv':'video (3).mkv'}
-    assert flat(source,root,plan,lambda p:None)==plan
+    assert flat(source,root,plan,lambda p:None)=={'video.mkv':dest.name}
+    assert plan['video.mkv']['name']==dest.name
     assert dest.read_bytes()==b'resumed' and not source.exists()
     print('PASS: interrupted hard-link move is idempotent and leaves one output')
 
@@ -146,6 +147,7 @@ with tempfile.TemporaryDirectory(prefix='nz3733-output-') as temp:
     recovered={'name':'Recovered','output_hint':str(root/'Recovered'),'flat_output_requested':True,
                'flat_output_plan':{'nested/recovered.mkv':'recovered.mkv'},'automation_context':{}}
     (root/'recovered.mkv').write_bytes(b'complete')
+    recovered['flat_output_plan']['nested/recovered.mkv']={'name':'recovered.mkv',**mod._identity(root/'recovered.mkv')}
     assert sab(Sab(recovered),'id1',recovered,{'storage':str(root/'Recovered')}) is True
     assert recovered['flat_output_done']
     print('PASS: source-folder removal before final state save can be recovered')

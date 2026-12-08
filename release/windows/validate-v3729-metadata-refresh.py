@@ -40,7 +40,7 @@ class Harness(Extracted):
                             'tmdb_id':9000+i,'metadata_provider':'tmdb','monitored':True,
                             'year':2026,'release_date':'2026-07-01','monitor_mode':'all' if tv else 'movie',
                             'seasons':[],'movie_file':None,'metadata_refreshed_at':'2026-01-01T00:00:00+00:00'})
-    def _library(self):return copy.deepcopy(self.db)
+    def _library(self, *, for_update=False):return copy.deepcopy(self.db)
     def _save_library(self,rows):self.db=copy.deepcopy(rows);self.last_saved+=1
     def public_config(self):return {'automatic_metadata_refresh_hours':6,'automatic_movie_availability':'digital_physical','automatic_grab_enabled':True,'automatic_queue_depth':25}
     def _iso_epoch(self,value):return datetime.fromisoformat(value.replace('Z','+00:00')).timestamp() if value else 0

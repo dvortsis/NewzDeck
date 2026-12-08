@@ -911,7 +911,8 @@ async function jumpDate(){
   }});
   els.articleLimit.value='300';
   let finish;
-  const ctx={els,state,browseForegroundLoading:false,groupStateKey:()=>state.selectedGroup,
+  els.browseModeSelect.options=[{},{},{}];state.groupVisitBaseline={};
+  const ctx={els,state,$:id=>els[id],savedBrowsePosition:()=>0,seenKey:s=>s,browseForegroundLoading:false,groupStateKey:()=>state.selectedGroup,
     browsePayload:p=>({...p,browse_session:'visit'}),browseRequestOptions:()=>({signal:'signal'}),
     hasNextBrowsePage:()=>true,goToArticlePage:p=>pages.push(p),toast:m=>notices.push(m),scheduleBrowseLiveStatus:()=>{},
     api:(...args)=>{calls.push(args);return new Promise(resolve=>{finish=resolve})}};

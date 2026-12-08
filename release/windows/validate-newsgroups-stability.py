@@ -4019,11 +4019,13 @@ def w3a_spam_window_and_size_boundaries():
 
 
 def main():
-    wanted = sys.argv[1] if len(sys.argv) > 1 else ''
+    filters = sys.argv[1:]
     failed = 0
-    for item in TESTS:
-        if wanted not in item.__name__:
-            continue
+    selected = [item for item in TESTS if not filters or any(term in item.__name__ for term in filters)]
+    if not selected:
+        print(f'No tests matched {filters!r}')
+        fx.finish(ROOT, 2)
+    for item in selected:
         started = time.perf_counter()
         try:
             item()

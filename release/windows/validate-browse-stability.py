@@ -714,7 +714,7 @@ def check_sprint1_reconnect_capacity_cache(app, port, provider):
         with mock_patch.object(app, 'DOWNLOAD_MANAGER', sync_mock):
             bad = request(port, '/api/providers/save', {
                 'id': 'fixture', 'name': 'BrowseMain', 'host': '127.0.0.1',
-                'port': closed_port, 'ssl': False, 'username': 'user-a',
+                'port': closed_port, 'ssl': False, 'username': 'user-a', 'password': 'fixture',
                 'verify_credentials': True,
             }, status=422)
             assert bad.get('code'), bad
